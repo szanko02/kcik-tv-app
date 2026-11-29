@@ -27,6 +27,7 @@ import dev.xacnio.kciktv.shared.data.model.BrowseClip
 import dev.xacnio.kciktv.shared.util.ShimmerDrawable
 import dev.xacnio.kciktv.shared.util.dpToPx
 import dev.xacnio.kciktv.shared.util.ThumbnailCacheHelper
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -268,6 +269,7 @@ class BrowseClipsManager(private val activity: MobilePlayerActivity) {
             override fun getItemCount(): Int = browseClipsList.size
             
             override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+                ThemeEngine.applyToViewTree(holder.itemView, ThemeEngine.resolve(activity, prefs))
                 if (holder !is ViewHolder) return
                 val clip = browseClipsList[position] ?: return
                 
@@ -567,6 +569,9 @@ class BrowseClipsManager(private val activity: MobilePlayerActivity) {
             }
         }
         
+        val palette = ThemeEngine.resolve(activity, prefs)
+        ThemeEngine.applyToViewTree(dialogView, palette)
+        ThemeEngine.styleBottomSheet(dialog, palette)
         dialog.show()
     }
     

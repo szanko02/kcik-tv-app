@@ -586,6 +586,7 @@ class PlayerManager(
 
     fun updateAudioOnlyVisual(active: Boolean) {
         isAudioOnlyActive = active
+        activity.updatePipButtonVisibility()
         binding.playerView.visibility = if (active) View.INVISIBLE else View.VISIBLE
         binding.audioOnlyPlaceholder.visibility = if (active) View.VISIBLE else View.GONE
         if (active) {

@@ -29,6 +29,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 
 /**
  * Manager class for TikTok-style vertical stream feed.
@@ -188,6 +189,9 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
 
     fun resumeFeed() {
         if (!isFeedActive) return
+        if (activity.miniPlayerManager.isMiniPlayerMode || binding.playerScreenContainer.visibility == View.VISIBLE) {
+            activity.miniPlayerManager.closeMiniPlayer()
+        }
         feedBinding?.root?.visibility = View.VISIBLE
         feedBinding?.root?.bringToFront()
         
@@ -205,7 +209,11 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
             Toast.makeText(activity, activity.getString(R.string.no_streams_available), Toast.LENGTH_SHORT).show()
             return
         }
-        
+
+        if (activity.miniPlayerManager.isMiniPlayerMode || binding.playerScreenContainer.visibility == View.VISIBLE) {
+            activity.miniPlayerManager.closeMiniPlayer()
+        }
+
         if (feedBinding == null) {
             feedBinding = LayoutStreamFeedBinding.inflate(
                 LayoutInflater.from(activity),
@@ -215,7 +223,7 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
             (binding.root as ViewGroup).addView(feedBinding!!.root)
             setupGlobalListeners()
         }
-        
+
         streamsList.clear()
         streamsList.addAll(channels)
         clearCaches()
@@ -224,14 +232,14 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
         showFeed()
         hideOtherViews()
         initializePlayers()
-        
+
         // Capture origin
         this.activeOriginScreen = activity.currentScreen
-        
+
         activity.setCurrentScreen(MobilePlayerActivity.AppScreen.STREAM_FEED)
-        
+
         updateHeaderTitle()
-        
+
         if (streamsList.isNotEmpty()) {
             playStreamAtPosition(startIndex)
         }
@@ -248,26 +256,37 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
         initialCursor: String? = null,
         categoryName: String? = null
     ) {
+        if (initialStreams.isEmpty()) {
+            Toast.makeText(activity, activity.getString(R.string.no_streams_available), Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        if (activity.miniPlayerManager.isMiniPlayerMode || binding.playerScreenContainer.visibility == View.VISIBLE) {
+            activity.miniPlayerManager.closeMiniPlayer()
+        }
+
         this.currentSort = sort
         this.currentCategoryId = categoryId
         this.currentCategoryName = categoryName
-        
+
         // Force Category Details origin if we have category info (more reliable than currentScreen snapshot)
         if (categoryId != null || categoryName != null) {
             this.activeOriginScreen = MobilePlayerActivity.AppScreen.CATEGORY_DETAILS
         } else {
             this.activeOriginScreen = activity.currentScreen
         }
-        
+
         // Signal activity that we are in category context
-        if (categoryId != null) {
+        if (categoryId != null || categoryName != null || activity.browseManager.isCategoryDetailsVisible) {
             activity.returnToCategoryDetails = true
         }
 
         activity.setCurrentScreen(MobilePlayerActivity.AppScreen.STREAM_FEED)
-        
+
         this.nextCursor = initialCursor
-        
+        this.hasMore = !initialCursor.isNullOrEmpty()
+        this.isLoading = false
+
         if (feedBinding == null) {
             feedBinding = LayoutStreamFeedBinding.inflate(
                 LayoutInflater.from(activity),
@@ -277,19 +296,19 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
             (binding.root as ViewGroup).addView(feedBinding!!.root)
             setupGlobalListeners()
         }
-        
+
         showFeed()
         feedBinding?.feedLoadingOverlay?.visibility = View.GONE
         hideOtherViews()
-        
+
         streamsList = initialStreams.toMutableList()
         clearCaches()
         setupAdapter()
         setupViewPager(startIndex)
         initializePlayers()
-        
+
         updateHeaderTitle()
-        
+
         if (streamsList.isNotEmpty()) {
             playStreamAtPosition(startIndex)
         }
@@ -765,9 +784,9 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
         feedAdapter = StreamFeedAdapter(
             streams = streamsList,
             onStreamClick = { stream ->
-                // Pause current player
-                getPlayerForPosition(currentPosition)?.second?.pause()
-                
+                // Pause all feed players and hide feed cleanly before opening main player
+                pauseAndHideFeed()
+
                 // Directly call playChannel with explicit origin screen to ensure correct return behavior
                 activity.playChannel(stream, MobilePlayerActivity.AppScreen.STREAM_FEED)
             },
@@ -910,12 +929,13 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
 
         if (currentStatus) {
             // Confirm Unfollow
-            androidx.appcompat.app.AlertDialog.Builder(activity)
+            val unfollowDialog = androidx.appcompat.app.AlertDialog.Builder(activity)
                 .setTitle(activity.getString(R.string.unfollow))
                 .setMessage(activity.getString(R.string.unfollow_confirm_message, stream.slug))
                 .setPositiveButton(activity.getString(R.string.yes)) { _, _ -> executeAction() }
                 .setNegativeButton(activity.getString(R.string.cancel), null)
-                .show()
+                .create()
+            ThemeEngine.styleAlertDialog(unfollowDialog, ThemeEngine.resolve(activity, prefs)).show()
         } else {
             executeAction()
         }
@@ -993,8 +1013,10 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
      * Feed can be resumed later with resumeFeed().
      */
     fun pauseAndHideFeed() {
-        // Pause current playback
-        getPlayerForPosition(currentPosition)?.second?.pause()
+        // Pause all feed players defensively to guarantee no background audio continues
+        player1?.pause()
+        player2?.pause()
+        player3?.pause()
         
         // Clear screen on flag when hidden
         activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -1061,10 +1083,7 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
         binding.channelProfileContainer.root.visibility = View.GONE
         binding.categoryDetailsContainer.root.visibility = View.GONE
         binding.mobileHeader.visibility = View.GONE
-        
-        if (!activity.miniPlayerManager.isMiniPlayerMode) {
-            binding.playerScreenContainer.visibility = View.GONE
-        }
+        binding.playerScreenContainer.visibility = View.GONE
         binding.bottomNavContainer.visibility = View.GONE
         binding.bottomNavGradient.visibility = View.GONE
     }
@@ -1190,13 +1209,14 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
         
         chipGroup?.visibility = View.VISIBLE
         
+        val palette = ThemeEngine.resolve(activity, prefs)
         languageCodes.zip(languageNames).forEach { (code, name) ->
             val chip = com.google.android.material.chip.Chip(activity).apply {
                 text = name
                 isCheckable = true
                 isChecked = selectedLanguages.contains(code)
-                setChipBackgroundColorResource(R.color.chip_background_color)
-                setTextColor(android.graphics.Color.WHITE)
+                chipBackgroundColor = ThemeEngine.makeChipBackgroundTint(palette)
+                setTextColor(ThemeEngine.makeChipTextTint(palette))
                 chipStrokeWidth = 0f
                 
                 setOnCheckedChangeListener { _, isChecked ->
@@ -1209,9 +1229,11 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
                     reloadFeed()
                 }
             }
-            chipGroup.addView(chip)
+            chipGroup?.addView(chip)
         }
         
+        ThemeEngine.applyToViewTree(dialogView, palette)
+        ThemeEngine.styleBottomSheet(dialog, palette)
         dialog.show()
         
         // Force expand on wide screens

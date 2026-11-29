@@ -16,6 +16,7 @@ import androidx.lifecycle.lifecycleScope
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.model.ChatMessage
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.util.TimeUtils
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -33,14 +34,17 @@ class ChatModerationManager(private val activity: MobilePlayerActivity) {
     private val currentChatroom get() = activity.chatStateManager.currentChatroom
 
     fun pinMessageToChannel(message: ChatMessage) {
-        AlertDialog.Builder(activity)
-            .setTitle(R.string.mod_pin_confirm_title)
-            .setMessage(R.string.mod_pin_confirm_msg)
-            .setPositiveButton(R.string.action_pin) { _, _ ->
-                performPinMessage(message)
-            }
-            .setNegativeButton(R.string.cancel, null)
-            .show()
+        ThemeEngine.styleAlertDialog(
+            AlertDialog.Builder(activity)
+                .setTitle(R.string.mod_pin_confirm_title)
+                .setMessage(R.string.mod_pin_confirm_msg)
+                .setPositiveButton(R.string.action_pin) { _, _ ->
+                    performPinMessage(message)
+                }
+                .setNegativeButton(R.string.cancel, null)
+                .show(),
+            ThemeEngine.resolve(activity, prefs)
+        )
     }
 
     private fun performPinMessage(message: ChatMessage) {
@@ -87,25 +91,28 @@ class ChatModerationManager(private val activity: MobilePlayerActivity) {
         val token = prefs.authToken ?: return
         val chatroomId = currentChatroom?.id ?: return
         
-        AlertDialog.Builder(activity)
-            .setTitle(R.string.action_delete_message)
-            .setMessage(R.string.delete_message_confirm_msg)
-            .setPositiveButton(R.string.action_delete) { _, _ ->
-                activity.lifecycleScope.launch {
-                    repository.deleteMessage(chatroomId, message.id, token).onSuccess {
-                        activity.runOnUiThread {
-                            Toast.makeText(activity, R.string.mod_delete_success, Toast.LENGTH_SHORT).show()
-                            activity.chatUiManager.chatAdapter.markMessageAsDeleted(message.id)
-                        }
-                    }.onFailure { error ->
-                        activity.runOnUiThread {
-                            Toast.makeText(activity, activity.getString(R.string.chat_error_generic, error.message ?: ""), Toast.LENGTH_SHORT).show()
+        ThemeEngine.styleAlertDialog(
+            AlertDialog.Builder(activity)
+                .setTitle(R.string.action_delete_message)
+                .setMessage(R.string.delete_message_confirm_msg)
+                .setPositiveButton(R.string.action_delete) { _, _ ->
+                    activity.lifecycleScope.launch {
+                        repository.deleteMessage(chatroomId, message.id, token).onSuccess {
+                            activity.runOnUiThread {
+                                Toast.makeText(activity, R.string.mod_delete_success, Toast.LENGTH_SHORT).show()
+                                activity.chatUiManager.chatAdapter.markMessageAsDeleted(message.id)
+                            }
+                        }.onFailure { error ->
+                            activity.runOnUiThread {
+                                Toast.makeText(activity, activity.getString(R.string.chat_error_generic, error.message ?: ""), Toast.LENGTH_SHORT).show()
+                            }
                         }
                     }
                 }
-            }
-            .setNegativeButton(R.string.cancel, null)
-            .show()
+                .setNegativeButton(R.string.cancel, null)
+                .show(),
+            ThemeEngine.resolve(activity, prefs)
+        )
     }
 
     fun timeoutUserFromChat(username: String, durationMinutes: Int) {
@@ -128,14 +135,17 @@ class ChatModerationManager(private val activity: MobilePlayerActivity) {
     }
 
     fun showBanConfirmationDialog(username: String) {
-        AlertDialog.Builder(activity)
-            .setTitle(R.string.mod_ban_confirm_title)
-            .setMessage(activity.getString(R.string.mod_ban_confirm_msg, username))
-            .setPositiveButton(R.string.confirm) { _, _ ->
-                banUserFromChat(username)
-            }
-            .setNegativeButton(R.string.cancel, null)
-            .show()
+        ThemeEngine.styleAlertDialog(
+            AlertDialog.Builder(activity)
+                .setTitle(R.string.mod_ban_confirm_title)
+                .setMessage(activity.getString(R.string.mod_ban_confirm_msg, username))
+                .setPositiveButton(R.string.confirm) { _, _ ->
+                    banUserFromChat(username)
+                }
+                .setNegativeButton(R.string.cancel, null)
+                .show(),
+            ThemeEngine.resolve(activity, prefs)
+        )
     }
 
     fun banUserFromChat(username: String) {

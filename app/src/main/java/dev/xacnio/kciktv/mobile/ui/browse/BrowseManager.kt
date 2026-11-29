@@ -39,6 +39,8 @@ import kotlinx.coroutines.Job
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import dev.xacnio.kciktv.shared.data.model.ChannelClip
 import dev.xacnio.kciktv.shared.ui.adapter.ChannelClipAdapter
+import dev.xacnio.kciktv.shared.ui.theme.AppThemePalette
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.util.ThumbnailCacheHelper
 
 class BrowseManager(private val activity: MobilePlayerActivity) {
@@ -90,6 +92,7 @@ class BrowseManager(private val activity: MobilePlayerActivity) {
     private var categoryClipsList = mutableListOf<dev.xacnio.kciktv.shared.data.model.ChannelClip>()
     private var isClipsLoaded = false
     private var currentCategoryTab = CATEGORY_TAB_LIVE
+    private var isCurrentCategoryFollowed = false
 
     private companion object {
         const val CATEGORY_TAB_LIVE = 0
@@ -305,13 +308,14 @@ class BrowseManager(private val activity: MobilePlayerActivity) {
                 chipGroup.visibility = View.VISIBLE
                 chipGroup.removeAllViews() // Clear to avoid duplicates
                 
+                val chipPalette = ThemeEngine.resolve(activity, prefs)
                 languageCodes.zip(languageNames).forEach { (code, name) ->
                     val chip = com.google.android.material.chip.Chip(activity).apply {
                         text = name
                         isCheckable = true
                         isChecked = selectedLanguages.contains(code)
-                        setChipBackgroundColorResource(R.color.chip_background_color)
-                        setTextColor(android.graphics.Color.WHITE)
+                        chipBackgroundColor = ThemeEngine.makeChipBackgroundTint(chipPalette)
+                        setTextColor(ThemeEngine.makeChipTextTint(chipPalette))
                         chipStrokeWidth = 0f
                         
                         setOnCheckedChangeListener { _, isChecked ->
@@ -329,6 +333,9 @@ class BrowseManager(private val activity: MobilePlayerActivity) {
             }
         }
         
+        val sheetPalette = ThemeEngine.resolve(activity, prefs)
+        ThemeEngine.applyToViewTree(dialogView, sheetPalette)
+        ThemeEngine.styleBottomSheet(dialog, sheetPalette)
         dialog.show()
     }
     
@@ -565,13 +572,14 @@ class BrowseManager(private val activity: MobilePlayerActivity) {
         
         val selectedLanguages = prefs.streamLanguages.toMutableSet()
         
+        val palette = ThemeEngine.resolve(activity, prefs)
         languageCodes.zip(languageNames).forEach { (code, name) ->
             val chip = com.google.android.material.chip.Chip(activity).apply {
                 text = name
                 isCheckable = true
                 isChecked = selectedLanguages.contains(code)
-                setChipBackgroundColorResource(R.color.chip_background_color)
-                setTextColor(android.graphics.Color.WHITE)
+                chipBackgroundColor = ThemeEngine.makeChipBackgroundTint(palette)
+                setTextColor(ThemeEngine.makeChipTextTint(palette))
                 chipStrokeWidth = 0f
                 
                 setOnCheckedChangeListener { _, isChecked ->
@@ -587,6 +595,8 @@ class BrowseManager(private val activity: MobilePlayerActivity) {
             chipGroup.addView(chip)
         }
         
+        ThemeEngine.applyToViewTree(dialogView, palette)
+        ThemeEngine.styleBottomSheet(dialog, palette)
         dialog.show()
     }
 
@@ -617,12 +627,39 @@ class BrowseManager(private val activity: MobilePlayerActivity) {
         switchBrowseTab(initialTab)
     }
 
+    fun applyTheme(palette: AppThemePalette) {
+        val browseBinding = binding.browseScreenContainer
+        ThemeEngine.applyToViewTree(browseBinding.root, palette)
+        ThemeEngine.applyToViewTree(binding.categoryDetailsContainer.root, palette)
+        val grey = if (palette.isMaterialYou) palette.textSecondary else Color.parseColor("#AAAAAA")
+        browseBinding.tabLiveIndicator.setBackgroundColor(palette.accent)
+        browseBinding.tabCategoriesIndicator.setBackgroundColor(palette.accent)
+        browseBinding.tabClipsIndicator.setBackgroundColor(palette.accent)
+        browseBinding.tabLive.setTextColor(if (currentBrowseTab == 0) palette.accent else grey)
+        browseBinding.tabCategories.setTextColor(if (currentBrowseTab == 1) palette.accent else grey)
+        browseBinding.tabClips.setTextColor(if (currentBrowseTab == 2) palette.accent else grey)
+        browseBinding.browseSwipeRefresh.setColorSchemeColors(palette.accent)
+        binding.categoryDetailsContainer.categoryDetailsSwipeRefresh.setColorSchemeColors(palette.accent)
+        (browseLiveAdapter as? dev.xacnio.kciktv.shared.ui.adapter.MobileChannelAdapter)?.updateTheme(palette)
+            ?: browseLiveAdapter?.notifyDataSetChanged()
+        (binding.categoryDetailsContainer.categoryStreamsRecycler.adapter as? dev.xacnio.kciktv.shared.ui.adapter.MobileChannelAdapter)?.updateTheme(palette)
+            ?: binding.categoryDetailsContainer.categoryStreamsRecycler.adapter?.notifyDataSetChanged()
+        browseCategoriesAdapter?.notifyDataSetChanged()
+        browseBinding.browseClipsRecycler.adapter?.notifyDataSetChanged()
+        categoryClipsAdapter?.notifyDataSetChanged()
+        if (isCategoryDetailsVisible) {
+            styleCategoryTabs()
+            updateFollowButtonState(isCurrentCategoryFollowed)
+        }
+    }
+
     fun switchBrowseTab(index: Int) {
         if (currentBrowseTab == index && index != 0) return
         currentBrowseTab = index
         
-        val themeColor = prefs.themeColor
-        val grey = Color.parseColor("#AAAAAA")
+        val palette = ThemeEngine.resolve(activity, prefs)
+        val themeColor = palette.accent
+        val grey = if (palette.isMaterialYou) palette.textSecondary else Color.parseColor("#AAAAAA")
         val browseBinding = binding.browseScreenContainer
         
         browseBinding.tabLive.setTextColor(grey)
@@ -976,7 +1013,7 @@ class BrowseManager(private val activity: MobilePlayerActivity) {
             private fun updateHeartIcon(btn: android.widget.ImageButton, isFollowed: Boolean) {
                 if (isFollowed) {
                     btn.setImageResource(R.drawable.ic_heart)
-                    btn.setColorFilter(Color.parseColor("#53FC18"))
+                    btn.setColorFilter(ThemeEngine.resolveAccentColor(activity, prefs))
                 } else {
                     btn.setImageResource(R.drawable.ic_heart_outline)
                     btn.setColorFilter(Color.parseColor("#666666"))
@@ -1116,6 +1153,7 @@ class BrowseManager(private val activity: MobilePlayerActivity) {
             override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
                 if (holder !is ViewHolder) return
                 val channel = channels[position]
+                ThemeEngine.applyToViewTree(holder.itemView, ThemeEngine.resolve(activity, prefs))
                 
                 val thumbnailUrl = channel.thumbnailUrl ?: "https://images.kick.com/video_thumbnails/${channel.slug}/uuid/fullsize"
                 val profileUrl = channel.getEffectiveProfilePicUrl()
@@ -1163,8 +1201,23 @@ class BrowseManager(private val activity: MobilePlayerActivity) {
                 }
                 
                 holder.itemView.setOnClickListener {
-                    // activity.openChannel(channel)
-                    activity.streamFeedManager.openFeedFromBrowse(channels, position, sortContext, categoryIdContext, cursorProvider(), categoryNameContext)
+                    if (prefs.streamFeedEnabled) {
+                        activity.streamFeedManager.openFeedFromBrowse(
+                            channels,
+                            position,
+                            sortContext,
+                            categoryIdContext,
+                            cursorProvider(),
+                            categoryNameContext
+                        )
+                    } else {
+                        if (isCategoryDetailsVisible) {
+                            activity.returnToCategoryDetails = true
+                        }
+                        binding.categoryDetailsContainer.root.visibility = View.GONE
+                        binding.browseScreenContainer.root.visibility = View.GONE
+                        activity.openChannel(channel)
+                    }
                 }
                 
                 holder.itemView.setOnLongClickListener {
@@ -1392,6 +1445,7 @@ class BrowseManager(private val activity: MobilePlayerActivity) {
     /** Highlights the selected tab and shows the Drops tab only when it applies. */
     private fun styleCategoryTabs() {
         val container = binding.categoryDetailsContainer
+        val activeColor = ThemeEngine.resolveAccentColor(activity, prefs)
         container.tabDrops.visibility = if (categoryHasDrops) View.VISIBLE else View.GONE
         listOf(
             CATEGORY_TAB_LIVE to container.tabLive,
@@ -1399,7 +1453,7 @@ class BrowseManager(private val activity: MobilePlayerActivity) {
             CATEGORY_TAB_DROPS to container.tabDrops
         ).forEach { (index, tab) ->
             if (index == currentCategoryTab) {
-                tab.setTextColor(Color.parseColor("#53FC18"))
+                tab.setTextColor(activeColor)
                 tab.setBackgroundResource(R.drawable.bg_item_ripple)
             } else {
                 tab.setTextColor(Color.parseColor("#888888"))
@@ -1620,15 +1674,17 @@ class BrowseManager(private val activity: MobilePlayerActivity) {
     }
 
     private fun updateFollowButtonState(isFollowed: Boolean) {
+        isCurrentCategoryFollowed = isFollowed
+        val palette = ThemeEngine.resolve(activity, prefs)
         val followBtn = binding.categoryDetailsContainer.categoryFollowButton
         if (isFollowed) {
              followBtn.text = activity.getString(R.string.unfollow)
-             followBtn.setBackgroundColor(Color.parseColor("#333333"))
+             followBtn.setBackgroundColor(if (palette.isMaterialYou) palette.surfaceElevated else Color.parseColor("#333333"))
              followBtn.setTextColor(Color.WHITE)
         } else {
              followBtn.text = activity.getString(R.string.follow)
-             followBtn.setBackgroundColor(Color.parseColor("#53FC18"))
-             followBtn.setTextColor(Color.BLACK)
+             followBtn.setBackgroundColor(palette.accent)
+             followBtn.setTextColor(palette.onAccent)
         }
     }
 
@@ -1716,8 +1772,10 @@ class BrowseManager(private val activity: MobilePlayerActivity) {
             return
         }
 
+        val palette = ThemeEngine.resolve(activity, prefs)
         val bottomSheet = BottomSheetDialog(activity, R.style.BottomSheetDialogTheme)
         val view = activity.layoutInflater.inflate(R.layout.bottom_sheet_blocked_categories, null)
+        ThemeEngine.applyToViewTree(view, palette)
         bottomSheet.setContentView(view)
 
         val recycler = view.findViewById<RecyclerView>(R.id.blockedCategoriesRecycler)
@@ -1737,6 +1795,7 @@ class BrowseManager(private val activity: MobilePlayerActivity) {
 
             override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
                 if (holder !is ViewHolder) return
+                ThemeEngine.applyToViewTree(holder.itemView, ThemeEngine.resolve(activity, prefs))
                 val categoryName = blockedList[position]
                 holder.name.text = categoryName
                 
@@ -1768,6 +1827,7 @@ class BrowseManager(private val activity: MobilePlayerActivity) {
             override fun getItemCount() = blockedList.size
         }
 
+        ThemeEngine.styleBottomSheet(bottomSheet, palette)
         bottomSheet.show()
     }
 

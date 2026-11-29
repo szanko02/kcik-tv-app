@@ -16,6 +16,7 @@ import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.model.ChatroomEvent
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -50,10 +51,7 @@ class ModLogAdapter(private val context: Context) :
     RecyclerView.Adapter<ModLogAdapter.ViewHolder>() {
 
     private val RED = Color.parseColor("#FF4444")
-    private val GREEN = Color.parseColor("#53fc18")
     private val ORANGE = Color.parseColor("#FF8800")
-    private val GRAY = Color.parseColor("#888888")
-    private val WHITE = Color.WHITE
 
     private var allEvents = listOf<ChatroomEvent>()
     private val displayed = mutableListOf<ChatroomEvent>()
@@ -94,9 +92,17 @@ class ModLogAdapter(private val context: Context) :
         private val time: TextView = itemView.findViewById(R.id.eventTime)
 
         fun bind(event: ChatroomEvent) {
+            val palette = ThemeEngine.resolve(itemView.context)
+            val accentColor = palette.accent
+            val textPrimary = palette.textPrimary
+            val textMuted = palette.textMuted
+
             emoji.visibility = View.GONE
             subtitle.visibility = View.GONE
             icon.clearColorFilter()
+            title.setTextColor(textPrimary)
+            subtitle.setTextColor(palette.textSecondary)
+            time.setTextColor(textMuted)
 
             val actor = event.eventData?.user?.username ?: "Unknown"
             val target = event.eventData?.banned?.username
@@ -112,10 +118,10 @@ class ModLogAdapter(private val context: Context) :
                 }
                 "BannedUserDeleted" -> {
                     icon.setImageResource(R.drawable.ic_block)
-                    icon.setColorFilter(GREEN)
-                    // title = the unbanned user, subtitle = "unbanned by [green: mod]"
+                    icon.setColorFilter(accentColor)
+                    // title = the unbanned user, subtitle = "unbanned by [accent: mod]"
                     title.text = target ?: actor
-                    subtitle.text = buildSuffixTitle(context.getString(R.string.mod_log_unbanned_by), actor, GREEN)
+                    subtitle.text = buildSuffixTitle(context.getString(R.string.mod_log_unbanned_by), actor, accentColor)
                     subtitle.visibility = View.VISIBLE
                 }
                 "UserTimeouted" -> {
@@ -129,14 +135,14 @@ class ModLogAdapter(private val context: Context) :
                 }
                 "UserTimeoutRemoved" -> {
                     icon.setImageResource(R.drawable.ic_hourglass)
-                    icon.setColorFilter(GRAY)
+                    icon.setColorFilter(textMuted)
                     title.text = target ?: actor
-                    subtitle.text = buildSuffixTitle("timeout removed by", actor, WHITE)
+                    subtitle.text = buildSuffixTitle("timeout removed by", actor, textPrimary)
                     subtitle.visibility = View.VISIBLE
                 }
                 "MessagePinned" -> {
                     icon.setImageResource(R.drawable.ic_pin)
-                    icon.setColorFilter(WHITE)
+                    icon.setColorFilter(textPrimary)
                     title.text = "$actor ${context.getString(R.string.mod_log_pinned)}"
                     val content = event.eventData?.pinnedMessage?.content
                     if (!content.isNullOrBlank()) {
@@ -146,7 +152,7 @@ class ModLogAdapter(private val context: Context) :
                 }
                 "MessageUnpinned" -> {
                     icon.setImageResource(R.drawable.ic_pin)
-                    icon.setColorFilter(GRAY)
+                    icon.setColorFilter(textMuted)
                     title.text = "$actor ${context.getString(R.string.mod_log_unpinned)}"
                 }
                 "MessageDeleted" -> {
@@ -161,17 +167,17 @@ class ModLogAdapter(private val context: Context) :
                 }
                 "BannedWordRemoved" -> {
                     icon.setImageResource(R.drawable.ic_block)
-                    icon.setColorFilter(GRAY)
+                    icon.setColorFilter(textMuted)
                     title.text = "$actor ${context.getString(R.string.mod_log_word_removed)}"
                 }
                 "PollCreated" -> {
                     icon.setImageResource(R.drawable.ic_poll)
-                    icon.setColorFilter(GREEN)
+                    icon.setColorFilter(accentColor)
                     title.text = "$actor ${context.getString(R.string.mod_log_created_poll)}"
                 }
                 "PollCompleted", "PollUpdated" -> {
                     icon.setImageResource(R.drawable.ic_poll)
-                    icon.setColorFilter(GRAY)
+                    icon.setColorFilter(textMuted)
                     title.text = "$actor ${context.getString(R.string.mod_log_ended_poll)}"
                 }
                 "PollCancelled", "PollDeleted" -> {
@@ -181,21 +187,21 @@ class ModLogAdapter(private val context: Context) :
                 }
                 "CategoryChanged", "CategoryUpdated" -> {
                     icon.setImageResource(R.drawable.ic_category)
-                    icon.setColorFilter(WHITE)
-                    // title = "Category", subtitle = "changed to [green: catName] by [green: actor]"
+                    icon.setColorFilter(textPrimary)
+                    // title = "Category", subtitle = "changed to [accent: catName] by [accent: actor]"
                     title.text = context.getString(R.string.mod_log_filter_category)
                     val catName = event.eventData?.category?.name ?: ""
-                    subtitle.text = buildCategorySubtitle(catName, actor)
+                    subtitle.text = buildCategorySubtitle(catName, actor, accentColor)
                     subtitle.visibility = View.VISIBLE
                 }
                 "TitleUpdated", "TitleChanged", "StreamTitleUpdated" -> {
                     icon.setImageResource(R.drawable.ic_info)
-                    icon.setColorFilter(WHITE)
+                    icon.setColorFilter(textPrimary)
                     title.text = "$actor ${context.getString(R.string.mod_log_changed_title)}"
                 }
                 "LanguageChanged", "LanguageUpdated" -> {
                     icon.setImageResource(R.drawable.ic_language)
-                    icon.setColorFilter(WHITE)
+                    icon.setColorFilter(textPrimary)
                     title.text = "$actor ${context.getString(R.string.mod_log_changed_language)}"
                 }
                 "MatureContentEnabled", "MatureContentDisabled", "MatureContentUpdated", "MatureModeUpdated" -> {
@@ -214,7 +220,7 @@ class ModLogAdapter(private val context: Context) :
                 }
                 else -> {
                     icon.setImageResource(R.drawable.ic_info)
-                    icon.setColorFilter(WHITE)
+                    icon.setColorFilter(textPrimary)
                     title.text = "$actor · $eventType"
                 }
             }
@@ -222,7 +228,7 @@ class ModLogAdapter(private val context: Context) :
             time.text = formatRelativeTime(event.createdAt)
         }
 
-        // "prefix [color: value]" — e.g. "unbanned by [green: Sucre67]"
+        // "prefix [color: value]" — e.g. "unbanned by [accent: Sucre67]"
         private fun buildSuffixTitle(prefix: String, value: String, color: Int): SpannableString {
             val text = "$prefix $value"
             val span = SpannableString(text)
@@ -232,17 +238,17 @@ class ModLogAdapter(private val context: Context) :
             return span
         }
 
-        // "changed to [green: catName] by [green: actor]"
-        private fun buildCategorySubtitle(catName: String, actor: String): SpannableString {
+        // "changed to [accent: catName] by [accent: actor]"
+        private fun buildCategorySubtitle(catName: String, actor: String, accentColor: Int): SpannableString {
             val prefix = "changed to "
             val middle = " by "
             val text = "$prefix$catName$middle$actor"
             val span = SpannableString(text)
             val catStart = prefix.length
-            span.setSpan(ForegroundColorSpan(GREEN), catStart, catStart + catName.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            span.setSpan(ForegroundColorSpan(accentColor), catStart, catStart + catName.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             span.setSpan(StyleSpan(Typeface.BOLD), catStart, catStart + catName.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             val actorStart = catStart + catName.length + middle.length
-            span.setSpan(ForegroundColorSpan(GREEN), actorStart, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            span.setSpan(ForegroundColorSpan(accentColor), actorStart, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             span.setSpan(StyleSpan(Typeface.BOLD), actorStart, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             return span
         }

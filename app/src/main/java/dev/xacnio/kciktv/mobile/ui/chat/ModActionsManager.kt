@@ -35,6 +35,7 @@ import dev.xacnio.kciktv.shared.data.model.BannerInfo
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
 import dev.xacnio.kciktv.shared.data.repository.ChannelRepository
 import dev.xacnio.kciktv.mobile.ui.sheet.CategoryPickerSheetHelper
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import kotlinx.coroutines.launch
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -66,23 +67,17 @@ class ModActionsManager(
         val switchEmotesMode = view.findViewById<androidx.appcompat.widget.SwitchCompat>(R.id.switchEmotesMode)
         val switchMatureContent = view.findViewById<androidx.appcompat.widget.SwitchCompat>(R.id.switchMatureContent)
         
-        // Apply theme color to switches
-        val themeColor = prefs.themeColor
-        val themeColorStateList = android.content.res.ColorStateList(
-            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(themeColor, 0xFF333333.toInt())
-        )
-        val thumbColorStateList = android.content.res.ColorStateList(
-            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(themeColor, 0xFFFFFFFF.toInt())
-        )
+        // Apply theme palette to switches
+        val palette = ThemeEngine.resolve(activity, prefs)
+        val themeColorStateList = ThemeEngine.makeSwitchTrackTint(palette)
+        val thumbColorStateList = ThemeEngine.makeSwitchThumbTint(palette)
         listOf(switchSlowMode, switchFollowersMode, switchSubscribersMode, switchEmotesMode, switchMatureContent).forEach { switch ->
             switch.trackTintList = themeColorStateList
             switch.thumbTintList = thumbColorStateList
         }
         
         // Apply theme color to loading indicator and icon
-        val colorStateList = android.content.res.ColorStateList.valueOf(themeColor)
+        val colorStateList = android.content.res.ColorStateList.valueOf(palette.accent)
         view.findViewById<android.widget.ProgressBar>(R.id.modActionsLoading)?.indeterminateTintList = colorStateList
         view.findViewById<android.widget.ImageView>(R.id.modActionsHeaderIcon)?.imageTintList = colorStateList
         
@@ -279,7 +274,8 @@ class ModActionsManager(
                 sheetDialog.dismiss()
             }
             
-            // trackBottomSheet(sheetDialog) // Assuming not critical or handled by internal logic of activity if needed, but here it's manager class
+            activity.trackBottomSheet(sheetDialog)
+            ThemeEngine.styleBottomSheet(sheetDialog, ThemeEngine.resolve(activity, prefs))
             sheetDialog.show()
             
             // Auto open keyboard
@@ -462,11 +458,14 @@ class ModActionsManager(
             overlayManager.openCreatePollSheet()
         }
         
+        dialog.setContentView(view)
+        activity.trackBottomSheet(dialog)
         dialog.setOnDismissListener {
+            activity.activeBottomSheets.remove(dialog)
             modActionsDialog = null
             modActionsUpdateCallback = null
         }
-        dialog.setContentView(view)
+        ThemeEngine.styleBottomSheet(dialog, palette)
         dialog.show()
     }
 
@@ -535,12 +534,15 @@ class ModActionsManager(
         onConfirm: (Int) -> Unit,
         onCancel: (() -> Unit)? = null
     ) {
+        val palette = ThemeEngine.resolve(activity, prefs)
+        val density = activity.resources.displayMetrics.density
         val dialogView = activity.layoutInflater.inflate(R.layout.dialog_duration_picker, null)
         val dialog = AlertDialog.Builder(activity, R.style.Theme_KcikTV_Dialog)
             .setView(dialogView)
             .create()
         
         dialog.show()
+        ThemeEngine.styleAlertDialog(dialog, palette)
         
         // Expand dialog width
         dialog.window?.let { window ->
@@ -605,10 +607,11 @@ class ModActionsManager(
                     selectedUnit = position
                     selectedPresetValue = null
                     // Clear preset selection
+                    val curPalette = ThemeEngine.resolve(activity, prefs)
                     for (i in 0 until presetContainer.childCount) {
                         val c = presetContainer.getChildAt(i) as TextView
-                        c.setBackgroundResource(R.drawable.bg_chip)
-                        c.setTextColor(0xFFFFFFFF.toInt())
+                        c.background = ThemeEngine.makeRoundedBg(curPalette.surfaceElevated, 16f, density)
+                        c.setTextColor(curPalette.textPrimary)
                     }
                 }
                 override fun onNothingSelected(parent: AdapterView<*>?) {}
@@ -626,8 +629,13 @@ class ModActionsManager(
         presets.forEach { (value, label) ->
             val chip = TextView(activity).apply {
                 text = label
-                setTextColor(if (value == currentValue) 0xFF000000.toInt() else 0xFFFFFFFF.toInt())
-                setBackgroundResource(if (value == currentValue) R.drawable.bg_chip_selected else R.drawable.bg_chip)
+                val isSelected = value == currentValue
+                setTextColor(if (isSelected) palette.onAccent else palette.textPrimary)
+                background = if (isSelected) {
+                    ThemeEngine.makeRoundedBg(palette.accent, 16f, density)
+                } else {
+                    ThemeEngine.makeRoundedBg(palette.surfaceElevated, 16f, density)
+                }
                 setPadding(32, 16, 32, 16)
                 
                 val params = LinearLayout.LayoutParams(
@@ -639,13 +647,14 @@ class ModActionsManager(
                 
                 setOnClickListener {
                     // Update all chips
+                    val curPalette = ThemeEngine.resolve(activity, prefs)
                     for (i in 0 until presetContainer.childCount) {
                         val c = presetContainer.getChildAt(i) as TextView
-                        c.setBackgroundResource(R.drawable.bg_chip)
-                        c.setTextColor(0xFFFFFFFF.toInt())
+                        c.background = ThemeEngine.makeRoundedBg(curPalette.surfaceElevated, 16f, density)
+                        c.setTextColor(curPalette.textPrimary)
                     }
-                    setBackgroundResource(R.drawable.bg_chip_selected)
-                    setTextColor(0xFF000000.toInt())
+                    background = ThemeEngine.makeRoundedBg(curPalette.accent, 16f, density)
+                    setTextColor(curPalette.onAccent)
                     selectedPresetValue = value
                     
                     // Update input field

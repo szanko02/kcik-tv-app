@@ -15,6 +15,7 @@ import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.shared.data.model.SearchResultItem
 import dev.xacnio.kciktv.shared.data.repository.ChannelRepository
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -36,9 +37,12 @@ class ModEmoteChannelsManager(
 
     fun show(existingCategorySlugs: Set<String>) {
         val ctx = activity
+        val palette = ThemeEngine.resolve(ctx, ctx.prefs)
         val view = LayoutInflater.from(ctx).inflate(R.layout.bottom_sheet_mod_emote_channels, null)
         val dlg = BottomSheetDialog(ctx, R.style.BottomSheetDialogTheme)
         dlg.setContentView(view)
+        ctx.trackBottomSheet(dlg)
+        ThemeEngine.styleBottomSheet(dlg, palette)
         dialog = dlg
 
         val recyclerView = view.findViewById<RecyclerView>(R.id.modEmoteChannelList)
@@ -84,6 +88,7 @@ class ModEmoteChannelsManager(
         })
 
         dlg.setOnDismissListener {
+            ctx.activeBottomSheets.remove(dlg)
             dialog = null
             adapter = null
         }

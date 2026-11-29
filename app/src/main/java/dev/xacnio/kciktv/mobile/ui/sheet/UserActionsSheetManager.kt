@@ -33,6 +33,7 @@ import dev.xacnio.kciktv.shared.data.model.ChatMessage
 import dev.xacnio.kciktv.shared.data.model.ChatSender
 import dev.xacnio.kciktv.shared.data.model.MessageType
 import dev.xacnio.kciktv.shared.ui.adapter.UserHistoryAdapter
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.ui.utils.BadgeRenderUtils
 import dev.xacnio.kciktv.shared.util.ShimmerDrawable
 import dev.xacnio.kciktv.shared.util.TimeUtils
@@ -122,14 +123,11 @@ class UserActionsSheetManager(private val activity: MobilePlayerActivity) {
         // Show loading spinner initially
         loadingProgress.visibility = View.VISIBLE
         
+        val palette = ThemeEngine.resolve(activity, prefs)
+
         // Initial user info
         usernameText.text = sender.username
-        try {
-            val color = sender.color?.let { android.graphics.Color.parseColor(it) } ?: 0xFF53FC18.toInt()
-            usernameText.setTextColor(color)
-        } catch (_: Exception) {
-            usernameText.setTextColor(0xFF53FC18.toInt())
-        }
+        usernameText.setTextColor(ThemeEngine.resolveChatterColor(sender.color, palette))
 
         // Setup History Components with REVERSE layout
         // This makes old messages added at "end" (visually top) without scroll jumping
@@ -677,6 +675,7 @@ class UserActionsSheetManager(private val activity: MobilePlayerActivity) {
         }
         
         activity.trackBottomSheet(userActionsSheet)
+        ThemeEngine.styleBottomSheet(userActionsSheet, palette)
         userActionsSheet.show()
     }
 }

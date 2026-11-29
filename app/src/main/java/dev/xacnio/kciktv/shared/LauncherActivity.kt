@@ -27,6 +27,7 @@ import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
 import dev.xacnio.kciktv.shared.data.repository.ChannelRepository
 import dev.xacnio.kciktv.shared.data.util.PreloadCache
 import dev.xacnio.kciktv.shared.data.api.RetrofitClient
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.ui.tv.TvModeRoutingPolicy
 import kotlinx.coroutines.async
 /**
@@ -66,6 +67,7 @@ class LauncherActivity : FragmentActivity() {
         // Restore Splash Theme for Cold Start
         setTheme(R.style.Theme_KCIKTV_Splash)
         val splashScreen = installSplashScreen()
+        ThemeEngine.installInflaterFactory(this)
         super.onCreate(savedInstanceState)
         
         // Edge-to-edge for perfect black background including status/nav bars
@@ -77,10 +79,21 @@ class LauncherActivity : FragmentActivity() {
         
         splashScreen.setOnExitAnimationListener { it.remove() }
 
+        val initialPalette = ThemeEngine.resolve(this, AppPreferences(this))
+        if (initialPalette.isMaterialYou) {
+            window.decorView.setBackgroundColor(initialPalette.background)
+            (findViewById<android.view.ViewGroup>(android.R.id.content)?.getChildAt(0))
+                ?.setBackgroundColor(initialPalette.background)
+        }
+
         val k1 = findViewById<View>(R.id.textK1)
         val c = findViewById<View>(R.id.textC)
         val i = findViewById<View>(R.id.textI)
         val k2 = findViewById<View>(R.id.textK2)
+        (k1 as? android.widget.TextView)?.setTextColor(initialPalette.accent)
+        (c as? android.widget.TextView)?.setTextColor(initialPalette.accent)
+        (i as? android.widget.TextView)?.setTextColor(initialPalette.accent)
+        (k2 as? android.widget.TextView)?.setTextColor(initialPalette.accent)
 
         lifecycleScope.launch {
             // Start background tasks immediately in parallel

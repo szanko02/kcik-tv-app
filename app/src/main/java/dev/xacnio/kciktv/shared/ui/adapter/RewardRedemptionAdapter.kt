@@ -16,9 +16,11 @@ import android.view.ViewGroup
 import android.widget.CheckBox
 import android.widget.ImageButton
 import android.widget.TextView
+import androidx.core.widget.CompoundButtonCompat
 import androidx.recyclerview.widget.RecyclerView
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.model.RewardRedemption
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 
 class RewardRedemptionAdapter(
     private val timeAgoFormatter: (createdAt: String?) -> String,
@@ -72,14 +74,15 @@ class RewardRedemptionAdapter(
     }
 
     override fun onBindViewHolder(holder: VH, position: Int) {
+        val palette = ThemeEngine.resolve(holder.itemView.context)
         val r = items[position]
         val selected = r.id in selectedIds
 
         holder.rewardTitle.text = r.rewardTitle ?: ""
+        holder.rewardTitle.setTextColor(palette.textSecondary)
         holder.username.text = r.username
-        try {
-            r.userColor?.let { holder.username.setTextColor(Color.parseColor(it)) }
-        } catch (_: IllegalArgumentException) {}
+        holder.username.setTextColor(ThemeEngine.resolveChatterColor(r.userColor, palette))
+        CompoundButtonCompat.setButtonTintList(holder.checkbox, ThemeEngine.makeCheckableTint(palette))
 
         if (r.userInput.isNullOrBlank()) {
             holder.userInput.visibility = View.GONE

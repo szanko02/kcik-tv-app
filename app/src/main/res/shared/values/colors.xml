@@ -50,4 +50,11 @@
     <color name="white">#FFFFFF</color>
     <color name="placeholder_grey">#333333</color>
     <color name="chip_background_color">#2A2A2A</color>
+
+    <!-- Material You Launcher Icon Tonal Backgrounds -->
+    <color name="ic_launcher_bg_blue">#111318</color>
+    <color name="ic_launcher_bg_teal">#0E1514</color>
+    <color name="ic_launcher_bg_amber">#1A120D</color>
+    <color name="ic_launcher_bg_rose">#1A1113</color>
+    <color name="ic_launcher_bg_lilac">#151218</color>
 </resources>

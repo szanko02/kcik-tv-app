@@ -1449,6 +1449,20 @@
     <string name="chat_quick_emote_bar_size">Quick Emote Bar Size</string>
     <string name="chat_refresh_rate_instant">Instant</string>
     <string name="chat_refresh_rate_subtitle">How often new chat messages appear (lower is faster)</string>
+    <string name="setting_material_you_theme">Material You Theme</string>
+    <string name="setting_material_you_theme_desc">Use wallpaper colors or a selected palette across the app</string>
+    <string name="setting_material_you_theme_desc_legacy">Apply a Material You color palette across the app</string>
+    <string name="setting_color_palette">Color Palette</string>
+    <string name="palette_wallpaper_colors">Wallpaper colors</string>
+    <string name="palette_preset_blue">Blue</string>
+    <string name="palette_preset_teal">Teal</string>
+    <string name="palette_preset_amber">Amber</string>
+    <string name="palette_preset_rose">Rose</string>
+    <string name="palette_preset_lilac">Lilac</string>
+    <string name="palette_custom_color">Custom color</string>
+    <string name="palette_custom_hex_hint">#RRGGBB</string>
+    <string name="palette_custom_hex_error">Enter a color in #RRGGBB format</string>
+    <string name="palette_preview_label">Preview</string>
     <string name="chat_pinch_to_resize">Pinch to Resize Chat</string>
     <string name="chat_pinch_to_resize_subtitle">Use two fingers in chat to change message scale</string>
     <string name="chat_pinch_scale_toast">Chat scale: %d%%</string>
@@ -1500,4 +1514,43 @@
     <string name="tv_login_code_label">CODE</string>
     <string name="tv_update_check_failed_format">Update check failed: %1$s</string>
     <string name="tv_login_exchange_failed">TV login failed. Please try again.</string>
+
+    <!-- Picture-in-Picture & Stream Feed -->
+    <string name="pip_mode_action">Picture-in-Picture</string>
+    <string name="setting_auto_pip_desc">Automatically enter Picture-in-Picture when pressing Home during playback</string>
+    <string name="setting_stream_feed">Vertical Stream Feed</string>
+    <string name="setting_stream_feed_desc">Swipe vertically between live streams from Browse (experimental)</string>
+
+    <!-- Background Update & Live Stream Notifications -->
+    <string name="notif_channel_updates_name">App Updates</string>
+    <string name="notif_channel_updates_desc">Notifications when a new app version is released</string>
+    <string name="notif_channel_live_name">Live Streams</string>
+    <string name="notif_channel_live_desc">Alerts when followed channels go live</string>
+    <string name="notif_update_title">Update Available</string>
+    <string name="notif_update_text">Version %1$s is available to download</string>
+    <string name="notif_live_title">%1$s is live</string>
+    <string name="notif_live_default_text">Started a live stream</string>
+    <string name="setting_update_notify">Update Notifications</string>
+    <string name="setting_update_notify_desc">Notify in the background when a new version is released</string>
+    <string name="setting_update_check_interval">Update Check Interval</string>
+    <string name="update_interval_startup_only">Startup only</string>
+    <string name="interval_hours_format">Every %1$d hours</string>
+    <string name="settings_section_live_notifications">Live Stream Notifications</string>
+    <string name="setting_live_notifications">Live Stream Notifications</string>
+    <string name="setting_live_notifications_desc">Notify when followed channels go live</string>
+    <string name="setting_live_notifications_interval">Stream Check Interval</string>
+    <string name="interval_minutes_format">Every %1$d min</string>
+    <string name="setting_live_notifications_muted">Muted Channels</string>
+    <string name="live_notifications_muted_none">None</string>
+    <string name="live_notifications_muted_count">%1$d muted</string>
+    <string name="live_notifications_muted_empty">Follow some channels first to manage mute settings</string>
+    <string name="setting_live_notifications_check_now">Check Live Streams Now</string>
+    <string name="setting_live_notifications_check_now_desc">Run a background check for newly live followed channels</string>
+    <string name="live_notifications_checking_now">Checking followed live streams…</string>
+    <string name="live_notifications_enable_first">Enable Live Stream Notifications first</string>
+    <string name="setting_app_icon">App Icon</string>
+    <string name="app_icon_follow_theme">Match App Theme</string>
+    <string name="app_icon_green">Kick Green (Default)</string>
+    <string name="app_icon_dynamic">Dynamic (Wallpaper)</string>
+    <string name="app_icon_updated_toast">App icon updated</string>
 </resources>

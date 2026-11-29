@@ -23,6 +23,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import dev.xacnio.kciktv.shared.ui.adapter.EmoteAdapter
+import dev.xacnio.kciktv.shared.ui.theme.AppThemePalette
+import dev.xacnio.kciktv.shared.ui.theme.MaterialYouPalette
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.util.EmoteCache
 import dev.xacnio.kciktv.shared.ui.utils.EmoteManager
 
@@ -169,6 +172,7 @@ class EmotePanelManager(
             
             panel.visibility = View.VISIBLE
             updatePanelHeight()
+            ThemeEngine.applyToViewTree(panel, ThemeEngine.resolve(activity, activity.prefs))
             activity.chatUiManager.forceScrollToBottomIfEnabled() // Fix chat jumping up
             
             if (!isEmotePanelInitialized) {
@@ -490,32 +494,61 @@ class EmotePanelManager(
         }
         
         // Build Tabs
-        val size = (40 * activity.resources.displayMetrics.density).toInt()
-        val padding = (8 * activity.resources.displayMetrics.density).toInt()
+        val palette = ThemeEngine.resolve(activity, activity.prefs)
+        ThemeEngine.applyToViewTree(panel, palette)
+        val density = activity.resources.displayMetrics.density
+        val size = (40 * density).toInt()
+        val padding = (8 * density).toInt()
+        val isVectorFlags = BooleanArray(displayCategories.size)
+
+        fun styleCategoryTab(
+            tabView: android.widget.ImageView,
+            isSelected: Boolean,
+            isVectorIcon: Boolean,
+            tabPalette: AppThemePalette
+        ) {
+            if (isSelected) {
+                tabView.alpha = 1.0f
+                tabView.background = ThemeEngine.makeRoundedBg(
+                    MaterialYouPalette.withAlpha(tabPalette.accent, 0.18f),
+                    8f,
+                    density,
+                    tabPalette.accent,
+                    1f
+                )
+                if (isVectorIcon) {
+                    tabView.setColorFilter(tabPalette.accent)
+                }
+            } else {
+                tabView.alpha = if (isVectorIcon) 0.85f else 0.55f
+                tabView.background = null
+                if (isVectorIcon) {
+                    tabView.setColorFilter(tabPalette.textSecondary)
+                }
+            }
+        }
 
         displayCategories.forEachIndexed { index, category ->
              val tabView = android.widget.ImageView(activity)
              tabView.layoutParams = android.widget.LinearLayout.LayoutParams(size, size)
              tabView.setPadding(padding, padding, padding, padding)
              tabView.scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+             val isVectorIcon = category.isRecents || category.isGlobal || category.isEmoji || category.isCollectibles
+             isVectorFlags[index] = isVectorIcon
              
              // Load category icon
              when {
                  category.isRecents -> {
                      tabView.setImageResource(R.drawable.ic_history)
-                     tabView.setColorFilter(android.graphics.Color.WHITE)
                  }
                  category.isGlobal -> {
                      tabView.setImageResource(R.drawable.ic_globe)
-                     tabView.setColorFilter(android.graphics.Color.WHITE)
                  }
                  category.isEmoji -> {
                      tabView.setImageResource(R.drawable.ic_emoji)
-                     tabView.setColorFilter(android.graphics.Color.WHITE)
                  }
                  category.isCollectibles -> {
                      tabView.setImageResource(R.drawable.ic_collectibles)
-                     tabView.setColorFilter(android.graphics.Color.WHITE)
                  }
                  else -> {
                      val profilePic = category.profilePic
@@ -541,35 +574,56 @@ class EmotePanelManager(
              }
              
              // Selected state
-             if (index == currentEmoteCategoryIndex) {
-                 tabView.alpha = 1.0f
-                 tabView.setBackgroundResource(R.drawable.bg_item_ripple)
-             } else {
-                 tabView.alpha = 0.5f
-                 tabView.background = null
-             }
+             styleCategoryTab(tabView, index == currentEmoteCategoryIndex, isVectorIcon, palette)
              
              tabView.setOnClickListener {
                  currentEmoteCategoryIndex = index
+                 val clickPalette = ThemeEngine.resolve(activity, activity.prefs)
                  
                  // Update adapter content
                  adapter.setEmotes(displayCategories[index].emotes)
                  
                  // Update tab UI
                  for (i in 0 until tabContainer.childCount) {
-                     val child = tabContainer.getChildAt(i)
-                     if (i == index) {
-                         child.alpha = 1.0f
-                         child.setBackgroundResource(R.drawable.bg_item_ripple)
-                     } else {
-                         child.alpha = 0.5f
-                         child.background = null
-                     }
+                     val child = tabContainer.getChildAt(i) as? android.widget.ImageView ?: continue
+                     styleCategoryTab(child, i == index, isVectorFlags.getOrElse(i) { false }, clickPalette)
                  }
              }
              
              tabContainer.addView(tabView)
         }
+    }
+
+    fun applyTheme(palette: AppThemePalette = ThemeEngine.resolve(activity, activity.prefs)) {
+        val panel = binding.emotePanelContainer
+        ThemeEngine.applyToViewTree(panel, palette)
+        if (!isEmotePanelInitialized) return
+        val tabContainer = panel.findViewById<android.widget.LinearLayout>(R.id.emoteTabContainer)
+        if (tabContainer != null && displayCategories.isNotEmpty()) {
+            val density = activity.resources.displayMetrics.density
+            for (i in 0 until tabContainer.childCount) {
+                val child = tabContainer.getChildAt(i) as? android.widget.ImageView ?: continue
+                val cat = displayCategories.getOrNull(i)
+                val isVectorIcon = cat != null && (cat.isRecents || cat.isGlobal || cat.isEmoji || cat.isCollectibles)
+                if (i == currentEmoteCategoryIndex) {
+                    child.alpha = 1.0f
+                    child.background = ThemeEngine.makeRoundedBg(
+                        MaterialYouPalette.withAlpha(palette.accent, 0.18f),
+                        8f,
+                        density,
+                        palette.accent,
+                        1f
+                    )
+                    if (isVectorIcon) child.setColorFilter(palette.accent)
+                } else {
+                    child.alpha = if (isVectorIcon) 0.85f else 0.55f
+                    child.background = null
+                    if (isVectorIcon) child.setColorFilter(palette.textSecondary)
+                }
+            }
+        }
+        panel.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.emoteRecyclerView)
+            ?.adapter?.notifyDataSetChanged()
     }
 
     fun updateSubscriptionStatus() {

@@ -34,6 +34,7 @@ import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.shared.data.model.ChallengeWinner
 import dev.xacnio.kciktv.shared.data.model.RouletteItem
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.util.CardImageUrl
 import kotlin.math.abs
 
@@ -188,7 +189,10 @@ class RouletteOverlay(
     ) {
         if (isShowing || roulette.isEmpty()) return
 
+        val palette = ThemeEngine.resolve(activity, activity.prefs)
         val view = LayoutInflater.from(activity).inflate(R.layout.dialog_roulette_overlay, null)
+        ThemeEngine.applyToViewTree(view, palette)
+        view.findViewById<View>(R.id.roulettePointer)?.setBackgroundColor(palette.accent)
         // Plain Dialog rather than an AlertDialog: its content wrapper won't reliably fill the
         // screen, which a full-bleed scrim needs.
         val d = android.app.Dialog(activity, R.style.Theme_KcikTV_Dialog)

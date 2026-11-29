@@ -43,6 +43,8 @@ import androidx.lifecycle.lifecycleScope
 import dev.xacnio.kciktv.shared.data.util.PreloadCache
 import dev.xacnio.kciktv.mobile.ui.home.featured.FeaturedHeroController
 import dev.xacnio.kciktv.shared.ui.adapter.LiveStoryAdapter
+import dev.xacnio.kciktv.shared.ui.theme.AppThemePalette
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 
 /**
  * Manages Home Screen data loading, adapters, and dynamic sections.
@@ -250,6 +252,7 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
                     // otherwise. The old isMiniPlayerMode-only check wrongly restored the full
                     // hero (and its preview/chat) while watching full screen.
                     if (heroThumbnailDesired) enterThumbnailMode() else exitThumbnailMode()
+                    applyTheme(ThemeEngine.resolve(activity, prefs))
 
                     // Clear preload cache after first successful load
                     PreloadCache.clear()
@@ -332,6 +335,33 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
         scrollListenerAttached = false
     }
 
+    fun applyTheme(palette: AppThemePalette = ThemeEngine.resolve(activity, prefs)) {
+        val homeRoot = binding.homeScreenContainer.root
+        ThemeEngine.applyToViewTree(homeRoot, palette)
+        binding.homeScreenContainer.homeSwipeRefresh.setColorSchemeColors(palette.accent)
+        if (palette.isMaterialYou) {
+            binding.homeScreenContainer.homeSwipeRefresh.setProgressBackgroundColorSchemeColor(palette.surfaceElevated)
+        }
+        featuredHero?.applyTheme(palette)
+        binding.homeScreenContainer.homeLiveStoriesRecycler.adapter?.notifyDataSetChanged()
+        binding.homeScreenContainer.homeCategoriesRecycler.adapter?.notifyDataSetChanged()
+        binding.homeScreenContainer.homeFollowingRecycler.adapter?.notifyDataSetChanged()
+        binding.homeScreenContainer.homePopularClipsRecycler.adapter?.notifyDataSetChanged()
+        val dynContainer = binding.homeScreenContainer.homeDynamicSectionsContainer
+        for (i in 0 until dynContainer.childCount) {
+            val section = dynContainer.getChildAt(i)
+            ThemeEngine.applyToViewTree(section, palette)
+            if (section is ViewGroup) {
+                for (j in 0 until section.childCount) {
+                    val child = section.getChildAt(j)
+                    if (child is RecyclerView) {
+                        child.adapter?.notifyDataSetChanged()
+                    }
+                }
+            }
+        }
+    }
+
     private fun setupLiveStoriesAdapter(channels: List<ChannelItem>) {
         val recycler = binding.homeScreenContainer.homeLiveStoriesRecycler
         val adapter = LiveStoryAdapter { channel ->
@@ -384,6 +414,8 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
             override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
                 if (holder !is ViewHolder) return
                 val channel = channels[position]
+                val palette = ThemeEngine.resolve(activity, prefs)
+                ThemeEngine.applyToViewTree(holder.itemView, palette)
                 
                 // Thumbnail
                 // Try to use provided thumbnail, or construct one if missing
@@ -438,7 +470,7 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
                 if (!channel.language.isNullOrEmpty()) {
                     val langView = TextView(activity).apply {
                         text = activity.getLanguageName(channel.language)
-                        setTextColor(Color.WHITE)
+                        setTextColor(if (palette.isMaterialYou) palette.textSecondary else Color.WHITE)
                         textSize = 10f
                         setPadding(16, 6, 16, 6)
                         setBackgroundResource(R.drawable.bg_tag)
@@ -447,13 +479,14 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
                             LinearLayout.LayoutParams.WRAP_CONTENT
                         ).apply { marginEnd = 8 }
                     }
+                    ThemeEngine.applyToView(langView, palette)
                     holder.tagsContainer.addView(langView)
                 }
                 
                 channel.tags?.take(2)?.forEach { tag ->
                     val tagView = TextView(activity).apply {
                         text = tag
-                        setTextColor(Color.WHITE)
+                        setTextColor(if (palette.isMaterialYou) palette.textSecondary else Color.WHITE)
                         textSize = 10f
                         setPadding(16, 6, 16, 6)
                         setBackgroundResource(R.drawable.bg_tag)
@@ -462,6 +495,7 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
                             LinearLayout.LayoutParams.WRAP_CONTENT
                         ).apply { marginEnd = 8 }
                     }
+                    ThemeEngine.applyToView(tagView, palette)
                     holder.tagsContainer.addView(tagView)
                 }
 
@@ -520,6 +554,7 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
             override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
                 if (holder !is ViewHolder) return
                 val category = categories[position]
+                ThemeEngine.applyToViewTree(holder.itemView, ThemeEngine.resolve(activity, prefs))
                 
                 holder.name.text = CategoryUtils.getLocalizedCategoryName(activity, category.name, category.slug)
                 holder.viewers.text = activity.getString(R.string.viewer_count_label, activity.formatViewerCount(category.viewers.toLong()))
@@ -591,9 +626,10 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
             }
         }
         
+        val sectionPalette = ThemeEngine.resolve(activity, prefs)
         val titleView = TextView(activity).apply {
             text = CategoryUtils.getLocalizedCategoryName(activity, category.name, category.slug)
-            setTextColor(Color.WHITE)
+            setTextColor(sectionPalette.textPrimary)
             textSize = 18f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -601,7 +637,7 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
         
         val icon = ImageView(activity).apply {
             setImageResource(R.drawable.ic_chevron_right)
-            setColorFilter(Color.parseColor("#FFFFFF"))
+            setColorFilter(sectionPalette.textPrimary)
             val size = (24 * activity.resources.displayMetrics.density).toInt()
             layoutParams = LinearLayout.LayoutParams(size, size)
         }
@@ -689,6 +725,7 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
             override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
                 if (holder !is ViewHolder) return
                 val clip = clips[position]
+                ThemeEngine.applyToViewTree(holder.itemView, ThemeEngine.resolve(activity, prefs))
                 
                 // Title
                 holder.title.text = clip.title ?: activity.getString(R.string.video_default_title)

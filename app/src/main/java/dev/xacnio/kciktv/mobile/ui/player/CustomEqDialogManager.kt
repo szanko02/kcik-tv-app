@@ -10,11 +10,14 @@
  */
 package dev.xacnio.kciktv.mobile.ui.player
 
+import android.content.res.ColorStateList
 import android.view.View
+import android.widget.TextView
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 
 /**
  * Manages the custom equalizer dialog UI.
@@ -43,8 +46,11 @@ class CustomEqDialogManager(
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.P) {
             return
         }
+        val palette = ThemeEngine.resolve(activity, prefs)
+        val density = activity.resources.displayMetrics.density
         val dialog = BottomSheetDialog(activity, R.style.BottomSheetDialogTheme)
         val view = activity.layoutInflater.inflate(R.layout.dialog_custom_eq, null)
+        ThemeEngine.applyToViewTree(view, palette)
         dialog.setContentView(view)
 
         // Helper to map SeekBar (0-60) to Gain (-30 to 30)
@@ -106,6 +112,50 @@ class CustomEqDialogManager(
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
         }
 
+        val presetDefinitions = listOf(
+            R.id.btnPresetFlat to intArrayOf(30, 30, 30, 30, 30, 30),
+            R.id.btnPresetBass to intArrayOf(30, 46, 36, 30, 30, 34),
+            R.id.btnPresetVocal to intArrayOf(30, 24, 32, 40, 44, 36),
+            R.id.btnPresetPop to intArrayOf(30, 38, 34, 30, 34, 38),
+            R.id.btnPresetRock to intArrayOf(30, 40, 36, 28, 36, 40),
+            R.id.btnPresetJazz to intArrayOf(30, 36, 34, 26, 34, 36),
+            R.id.btnPresetClassical to intArrayOf(30, 38, 36, 34, 36, 38),
+            R.id.btnPresetMetal to intArrayOf(30, 42, 30, 24, 30, 42)
+        )
+
+        fun updatePresetChipStyles(currentBands: IntArray? = null) {
+            val activePalette = ThemeEngine.resolve(activity, prefs)
+            val bands = currentBands ?: intArrayOf(
+                seekPreAmp.progress,
+                seekBass.progress,
+                seekLowMid.progress,
+                seekMid.progress,
+                seekHighMid.progress,
+                seekTreble.progress
+            )
+            presetDefinitions.forEach { (viewId, targetBands) ->
+                val chip = view.findViewById<TextView>(viewId) ?: return@forEach
+                val isSelected = bands.contentEquals(targetBands)
+                if (isSelected) {
+                    chip.background = ThemeEngine.makeRoundedBg(activePalette.accent, 18f, density)
+                    chip.setTextColor(activePalette.onAccent)
+                } else {
+                    chip.background = ThemeEngine.makeRoundedBg(activePalette.surfaceElevated, 18f, density)
+                    chip.setTextColor(activePalette.textPrimary)
+                }
+            }
+            view.findViewById<TextView>(R.id.btnResetEq)?.let { resetChip ->
+                resetChip.background = ThemeEngine.makeRoundedBg(activePalette.surfaceElevated, 18f, density)
+                resetChip.setTextColor(activePalette.textPrimary)
+            }
+        }
+
+        listOf(seekPreAmp, seekBass, seekLowMid, seekMid, seekHighMid, seekTreble).forEach { sb ->
+            sb.progressTintList = ThemeEngine.makeSeekBarTint(palette)
+            sb.thumbTintList = ThemeEngine.makeSeekBarTint(palette)
+            sb.progressBackgroundTintList = ColorStateList.valueOf(palette.divider)
+        }
+
         // Listeners
         val listener = object : android.widget.SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: android.widget.SeekBar, progress: Int, fromUser: Boolean) {
@@ -139,6 +189,7 @@ class CustomEqDialogManager(
                         prefs.eqTrebleGain = gain
                     }
                 }
+                updatePresetChipStyles()
                 
                 // Update audio live if in Custom EQ mode
                 if (!allEqSettingsFlat()) {
@@ -181,8 +232,11 @@ class CustomEqDialogManager(
             valHighMid.text = formatDb(toGain(highMid))
             valTreble.text = formatDb(toGain(treble))
 
+            updatePresetChipStyles(intArrayOf(preAmp, bass, lowMid, mid, highMid, treble))
             activity.playerManager.updateAudioProcessing()
         }
+
+        updatePresetChipStyles()
 
         // Presets
         view.findViewById<View>(R.id.btnPresetFlat).setOnClickListener {
@@ -230,6 +284,8 @@ class CustomEqDialogManager(
             activity.videoSettingsDialogManager.showVideoSettingsDialog()
         }
 
+        activity.trackBottomSheet(dialog)
+        ThemeEngine.styleBottomSheet(dialog, palette)
         dialog.show()
     }
 }

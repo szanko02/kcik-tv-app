@@ -17,7 +17,9 @@ import dev.xacnio.kciktv.shared.data.model.ChannelItem
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
+import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.util.Log
 import android.view.View
 import android.view.animation.DecelerateInterpolator
@@ -38,6 +40,9 @@ import dev.xacnio.kciktv.shared.data.model.ChatIdentityBadge
 import dev.xacnio.kciktv.shared.data.model.UserLevelData
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
 import dev.xacnio.kciktv.shared.ui.adapter.ChatSizingMath
+import dev.xacnio.kciktv.shared.ui.theme.AppThemePalette
+import dev.xacnio.kciktv.shared.ui.theme.MaterialYouPalette
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 
 import kotlinx.coroutines.CoroutineScope
 import dev.xacnio.kciktv.shared.data.repository.ChannelRepository
@@ -80,6 +85,7 @@ class ChatSettingsSheetManager(
     private var syncCurrentPanelControls: (() -> Unit)? = null
     private var renderBatteryRefreshChipsAction: (() -> Unit)? = null
     private var renderAppearanceRefreshChipsAction: (() -> Unit)? = null
+    private var renderBatteryFpsChipsAction: (() -> Unit)? = null
     private var currentPage: Int = PAGE_ROOT
     private var navigateBackAction: (() -> Boolean)? = null
 
@@ -114,6 +120,7 @@ class ChatSettingsSheetManager(
         syncCurrentPanelControls = null
         renderBatteryRefreshChipsAction = null
         renderAppearanceRefreshChipsAction = null
+        renderBatteryFpsChipsAction = null
         isMountedOnPlayerScreen = false
         if (hasProfileChanges) saveProfileIdentity()
         scrimView?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }
@@ -365,15 +372,9 @@ class ChatSettingsSheetManager(
         setupProfileSettings(view)
 
         // --- Theme color ---
-        val themeColor = prefs.themeColor
-        val themeColorStateList = android.content.res.ColorStateList(
-            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(themeColor, 0xFF333333.toInt())
-        )
-        val thumbColorStateList = android.content.res.ColorStateList(
-            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(themeColor, 0xFFFFFFFF.toInt())
-        )
+        val palette = ThemeEngine.resolve(activity, prefs)
+        val themeColorStateList = ThemeEngine.makeSwitchTrackTint(palette)
+        val thumbColorStateList = ThemeEngine.makeSwitchThumbTint(palette)
 
         val switchTimestamps = view.findViewById<SwitchCompat>(R.id.switchTimestamps)
         val switchSeconds = view.findViewById<SwitchCompat>(R.id.switchSeconds)
@@ -424,7 +425,8 @@ class ChatSettingsSheetManager(
             switch.thumbTintList = thumbColorStateList
         }
 
-        val themeColorStateListSingle = android.content.res.ColorStateList.valueOf(themeColor)
+        val themeColorStateListSingle = ThemeEngine.makeSeekBarTint(palette)
+        val seekBarBgTint = ColorStateList.valueOf(palette.divider)
         listOf(
             seekBarMessageSize,
             seekBarEmoteSize,
@@ -438,6 +440,7 @@ class ChatSettingsSheetManager(
         ).forEach { seekBar ->
             seekBar.progressTintList = themeColorStateListSingle
             seekBar.thumbTintList = themeColorStateListSingle
+            seekBar.progressBackgroundTintList = seekBarBgTint
         }
 
         // Message Size Slider (10sp to 30sp)
@@ -989,14 +992,17 @@ class ChatSettingsSheetManager(
 
         // Reset Chat to Defaults button
         btnResetChatDefaults.setOnClickListener {
-            androidx.appcompat.app.AlertDialog.Builder(activity)
-                .setTitle(R.string.chat_reset_defaults_dialog_title)
-                .setMessage(R.string.chat_reset_defaults_dialog_message)
-                .setPositiveButton(R.string.chat_reset_defaults_confirm) { _, _ ->
-                    resetChatSettingsAndApplyLive()
-                }
-                .setNegativeButton(R.string.cancel, null)
-                .show()
+            ThemeEngine.styleAlertDialog(
+                androidx.appcompat.app.AlertDialog.Builder(activity)
+                    .setTitle(R.string.chat_reset_defaults_dialog_title)
+                    .setMessage(R.string.chat_reset_defaults_dialog_message)
+                    .setPositiveButton(R.string.chat_reset_defaults_confirm) { _, _ ->
+                        resetChatSettingsAndApplyLive()
+                    }
+                    .setNegativeButton(R.string.cancel, null)
+                    .show(),
+                ThemeEngine.resolve(activity, prefs)
+            )
         }
 
         // Mount on playerScreenContainer when landscape side chat is visible (avoids cramping
@@ -1070,6 +1076,7 @@ class ChatSettingsSheetManager(
         view.isClickable = true
         container.addView(view)
         view.elevation = panelElevation
+        applyPanelTheme(view, palette)
 
         // Fade in
         view.alpha = 0f
@@ -1140,15 +1147,12 @@ class ChatSettingsSheetManager(
         val userId = prefs.userId
         val token = prefs.authToken
 
-        val themeColor = prefs.themeColor
-        switchRandomNameColor.trackTintList = android.content.res.ColorStateList(
-            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(themeColor, 0xFF333333.toInt())
-        )
-        switchRandomNameColor.thumbTintList = android.content.res.ColorStateList(
-            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(themeColor, 0xFFFFFFFF.toInt())
-        )
+        val palette = ThemeEngine.resolve(activity, prefs)
+        gridColors.tag = "theme_ignore"
+        switchRandomNameColor.trackTintList = ThemeEngine.makeSwitchTrackTint(palette)
+        switchRandomNameColor.thumbTintList = ThemeEngine.makeSwitchThumbTint(palette)
+        profileLevelProgress.progressTintList = ColorStateList.valueOf(palette.accent)
+        profileLevelProgress.progressBackgroundTintList = ColorStateList.valueOf(palette.divider)
         switchRandomNameColor.setOnCheckedChangeListener(null)
         switchRandomNameColor.isChecked = prefs.chatRandomizeNameColorOnSend
         switchRandomNameColor.setOnCheckedChangeListener { _, isChecked ->
@@ -1169,7 +1173,9 @@ class ChatSettingsSheetManager(
         previewUsername.text = viewerUsername
 
         fun updatePreview() {
-            previewUsername.setTextColor(Color.parseColor(profileSelectedColor))
+            previewUsername.setTextColor(
+                ThemeEngine.resolveChatterColor(profileSelectedColor, ThemeEngine.resolve(activity, prefs))
+            )
             updatePreviewBadges(previewBadgeLayout, profileSelectedBadges, availableProfileBadges, profileSelectedBadgesV2, availableBadgesV2)
         }
 
@@ -1189,6 +1195,7 @@ class ChatSettingsSheetManager(
         val margin = (4 * density).toInt()
 
         profileColors.forEach { color ->
+            val colorInt = Color.parseColor(color)
             val frame = android.widget.FrameLayout(activity)
             val params = GridLayout.LayoutParams()
             params.width = size
@@ -1202,7 +1209,7 @@ class ChatSettingsSheetManager(
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT
             )
             bg.setBackgroundResource(R.drawable.bg_rounded_circle)
-            bg.backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor(color))
+            bg.backgroundTintList = android.content.res.ColorStateList.valueOf(colorInt)
             frame.addView(bg)
 
             val check = ImageView(activity)
@@ -1211,7 +1218,9 @@ class ChatSettingsSheetManager(
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT
             )
             check.setImageResource(R.drawable.ic_check)
-            check.imageTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+            check.imageTintList = android.content.res.ColorStateList.valueOf(
+                MaterialYouPalette.contrastTextColor(colorInt)
+            )
             check.setPadding(8, 8, 8, 8)
             check.visibility = View.GONE
             frame.addView(check)
@@ -1239,6 +1248,8 @@ class ChatSettingsSheetManager(
                 val badge = availableProfileBadges[position]
                 val iv = holder.itemView.findViewById<ImageView>(R.id.ivBadgeIcon)
                 val check = holder.itemView.findViewById<View>(R.id.badgeSelectionOverlay)
+                val curPalette = ThemeEngine.resolve(activity, prefs)
+                check.background = ThemeEngine.makeRoundedBg(Color.TRANSPARENT, 6f, density, curPalette.accent, 2f)
 
                 val badgeIcon = getBadgeUrl(badge.type, badge.count)
                 if (badgeIcon != null) Glide.with(iv).load(badgeIcon).into(iv)
@@ -1324,6 +1335,8 @@ class ChatSettingsSheetManager(
 
                                     val iv = item.findViewById<ImageView>(R.id.ivBadgeIcon)
                                     val overlay = item.findViewById<View>(R.id.badgeSelectionOverlay)
+                                    val curPalette = ThemeEngine.resolve(activity, prefs)
+                                    overlay.background = ThemeEngine.makeRoundedBg(Color.TRANSPARENT, 6f, density, curPalette.accent, 2f)
                                     overlay.visibility = if (profileSelectedBadgesV2.contains(name)) View.VISIBLE else View.GONE
 
                                     when (name) {
@@ -1544,25 +1557,29 @@ class ChatSettingsSheetManager(
             "swing" to R.string.animation_swing
         )
 
+        val animPalette = ThemeEngine.resolve(activity, prefs)
         animations.forEach { (key, nameRes) ->
             val itemLayout = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                 gravity = android.view.Gravity.CENTER_VERTICAL
                 setPadding(paddingH, paddingV, paddingH, paddingV)
-                background = activity.getDrawable(R.drawable.bg_ripple_rounded)
+                background = ThemeEngine.remapDrawable(
+                    activity.getDrawable(R.drawable.bg_ripple_rounded),
+                    animPalette
+                )
             }
 
             val textView = TextView(activity).apply {
                 text = activity.getString(nameRes)
                 textSize = 14f
-                setTextColor(if (prefs.chatMessageAnimation == key) Color.WHITE else Color.parseColor("#AAAAAA"))
+                setTextColor(if (prefs.chatMessageAnimation == key) animPalette.textPrimary else animPalette.textSecondary)
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
 
             val checkIcon = ImageView(activity).apply {
                 setImageResource(R.drawable.ic_check)
-                imageTintList = android.content.res.ColorStateList.valueOf(prefs.themeColor)
+                imageTintList = ColorStateList.valueOf(animPalette.accent)
                 layoutParams = LinearLayout.LayoutParams(48, 48)
                 visibility = if (prefs.chatMessageAnimation == key) View.VISIBLE else View.GONE
             }
@@ -1571,6 +1588,7 @@ class ChatSettingsSheetManager(
             itemLayout.addView(checkIcon)
 
             itemLayout.setOnClickListener {
+                val clickPalette = ThemeEngine.resolve(activity, prefs)
                 prefs.chatMessageAnimation = key
                 chatUiManager.chatAdapter.setAnimationType(key)
                 textChatAnimationValue.text = getChatAnimationValue()
@@ -1578,10 +1596,10 @@ class ChatSettingsSheetManager(
                 for (i in 0 until optionsContainer.childCount) {
                     val child = optionsContainer.getChildAt(i) as LinearLayout
                     child.getChildAt(1).visibility = View.GONE
-                    (child.getChildAt(0) as TextView).setTextColor(Color.parseColor("#AAAAAA"))
+                    (child.getChildAt(0) as TextView).setTextColor(clickPalette.textSecondary)
                 }
                 checkIcon.visibility = View.VISIBLE
-                textView.setTextColor(Color.WHITE)
+                textView.setTextColor(clickPalette.textPrimary)
             }
 
             optionsContainer.addView(itemLayout)
@@ -1589,15 +1607,9 @@ class ChatSettingsSheetManager(
     }
 
     private fun setupBatterySettings(view: View) {
-        val themeColor = prefs.themeColor
-        val themeColorStateList = android.content.res.ColorStateList(
-            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(themeColor, 0xFF333333.toInt())
-        )
-        val thumbColorStateList = android.content.res.ColorStateList(
-            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(themeColor, 0xFFFFFFFF.toInt())
-        )
+        val palette = ThemeEngine.resolve(activity, prefs)
+        val themeColorStateList = ThemeEngine.makeSwitchTrackTint(palette)
+        val thumbColorStateList = ThemeEngine.makeSwitchThumbTint(palette)
 
         val switchMaster = view.findViewById<SwitchCompat>(R.id.switchLowBatteryMode)
         val switchBadges = view.findViewById<SwitchCompat>(R.id.switchAnimatedBadges)
@@ -1649,10 +1661,8 @@ class ChatSettingsSheetManager(
 
         val density = activity.resources.displayMetrics.density
 
-        // Kick green for selected, yellow for default, grey for unselected.
-        val kickGreen = Color.parseColor("#53FC18")
+        // Accent for selected, yellow for default, grey for unselected.
         val defaultYellow = Color.parseColor("#FFD700")
-        val chipNormal = Color.parseColor("#AAAAAA")
 
         // FPS default is 30.
         val fpsDef = 30
@@ -1660,20 +1670,22 @@ class ChatSettingsSheetManager(
         val fpsValues = listOf("15" to 15, "30" to 30, "60" to 60)
         fun renderFpsChips() {
             fpsOptions.removeAllViews()
+            val chipPalette = ThemeEngine.resolve(activity, prefs)
+            val chipNormal = chipPalette.textSecondary
             val cur = prefs.chatEmoteFps
             fpsValues.forEachIndexed { index, (label, value) ->
                 val selected = value == cur
                 val isDefault = value == fpsDef && !selected
-                val chipBgColor: Int? = when {
-                    selected  -> kickGreen
-                    else      -> null
+                val chipBgColor: Int = when {
+                    selected  -> chipPalette.accent
+                    else      -> chipPalette.surfaceElevated
                 }
                 val chipStroke: Int? = when {
                     isDefault -> defaultYellow
                     else      -> null
                 }
                 val textColor = when {
-                    selected  -> Color.BLACK          // solid green chip — dark text
+                    selected  -> chipPalette.onAccent // solid accent chip — contrast text
                     isDefault -> defaultYellow        // yellow border chip — yellow text
                     else      -> chipNormal
                 }
@@ -1688,7 +1700,7 @@ class ChatSettingsSheetManager(
                     )
                     lp.marginStart = if (index == 0) 0 else (6 * density).toInt()
                     layoutParams = lp
-                    background = makeChipBg(density, fillColor = chipBgColor, strokeColor = chipStroke)
+                    background = makeChipBg(density, fillColor = chipBgColor, strokeColor = chipStroke, palette = chipPalette)
                     setOnClickListener {
                         prefs.chatEmoteFps = value
                         dev.xacnio.kciktv.shared.ui.utils.EmoteManager.setChatEmoteFps(value)
@@ -1698,6 +1710,7 @@ class ChatSettingsSheetManager(
                 fpsOptions.addView(chip)
             }
         }
+        renderBatteryFpsChipsAction = { renderFpsChips() }
         renderFpsChips()
 
         // Chat refresh rate — independent of the master; applied live to the flush loop.
@@ -1777,27 +1790,116 @@ class ChatSettingsSheetManager(
     private fun makeChipBg(
         density: Float,
         fillColor: Int? = null,
-        strokeColor: Int? = null
+        strokeColor: Int? = null,
+        palette: AppThemePalette = ThemeEngine.resolve(activity, prefs)
     ): android.graphics.drawable.Drawable {
-        return if (fillColor != null || strokeColor != null) {
-            android.graphics.drawable.GradientDrawable().apply {
-                shape = android.graphics.drawable.GradientDrawable.RECTANGLE
-                cornerRadius = (20 * density)
-                if (fillColor != null) setColor(fillColor)
-                else setColor(Color.TRANSPARENT)
-                if (strokeColor != null) setStroke((2 * density).toInt(), strokeColor)
+        val base = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+            cornerRadius = (20 * density)
+            setColor(fillColor ?: palette.surfaceElevated)
+            if (strokeColor != null) setStroke((2 * density).toInt(), strokeColor)
+        }
+        return android.graphics.drawable.RippleDrawable(
+            ColorStateList.valueOf(MaterialYouPalette.withAlpha(palette.textPrimary, 0.16f)),
+            base,
+            null
+        )
+    }
+
+    fun applyThemeIfShowing() {
+        val view = currentPanelView ?: return
+        val palette = ThemeEngine.resolve(activity, prefs)
+        applyPanelTheme(view, palette)
+        renderBatteryFpsChipsAction?.invoke()
+        renderAppearanceRefreshChipsAction?.invoke()
+        renderBatteryRefreshChipsAction?.invoke()
+        if (currentPage == PAGE_ANIMATIONS) {
+            setupAnimationSettings(view)
+        }
+    }
+
+    private fun applyPanelTheme(view: View, palette: AppThemePalette) {
+        val density = activity.resources.displayMetrics.density
+        ThemeEngine.applyToViewTree(view, palette)
+        if (palette.isMaterialYou) {
+            val radius = 18f * density
+            view.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                setColor(MaterialYouPalette.withAlpha(palette.surface, 0.96f))
+                cornerRadii = if (isMountedOnPlayerScreen) {
+                    floatArrayOf(radius, radius, radius, radius, radius, radius, radius, radius)
+                } else {
+                    floatArrayOf(0f, 0f, 0f, 0f, radius, radius, radius, radius)
+                }
             }
         } else {
-            activity.getDrawable(R.drawable.bg_ripple_rounded)!!
+            view.setBackgroundResource(R.drawable.bg_chat_settings_panel)
+        }
+
+        val trackTint = ThemeEngine.makeSwitchTrackTint(palette)
+        val thumbTint = ThemeEngine.makeSwitchThumbTint(palette)
+        val seekBarTint = ThemeEngine.makeSeekBarTint(palette)
+        val dividerTint = ColorStateList.valueOf(palette.divider)
+        fun applyTints(v: View) {
+            when (v) {
+                is SwitchCompat -> {
+                    v.trackTintList = trackTint
+                    v.thumbTintList = thumbTint
+                }
+                is SeekBar -> {
+                    v.progressTintList = seekBarTint
+                    v.thumbTintList = seekBarTint
+                    v.progressBackgroundTintList = dividerTint
+                }
+                is android.view.ViewGroup -> {
+                    for (i in 0 until v.childCount) {
+                        applyTints(v.getChildAt(i))
+                    }
+                }
+            }
+        }
+        applyTints(view)
+
+        view.findViewById<ProgressBar>(R.id.profileLevelProgress)?.apply {
+            progressTintList = ColorStateList.valueOf(palette.accent)
+            progressBackgroundTintList = dividerTint
+        }
+
+        if (prefs.isLoggedIn) {
+            view.findViewById<TextView>(R.id.previewUsername)?.setTextColor(
+                ThemeEngine.resolveChatterColor(profileSelectedColor, palette)
+            )
+            view.findViewById<RecyclerView>(R.id.rvProfileBadges)?.adapter?.notifyDataSetChanged()
+            view.findViewById<LinearLayout>(R.id.globalBadgesContainer)?.let { container ->
+                for (i in 0 until container.childCount) {
+                    container.getChildAt(i)?.findViewById<View>(R.id.badgeSelectionOverlay)?.background =
+                        ThemeEngine.makeRoundedBg(Color.TRANSPARENT, 6f, density, palette.accent, 2f)
+                }
+            }
+        }
+
+        listOf(
+            R.id.textValueMessageSize,
+            R.id.textValueEmoteSize,
+            R.id.textValueMessageScale,
+            R.id.textValueMessageSpacing,
+            R.id.textValueChatHorizontalPadding,
+            R.id.textValueQuickEmoteBarSize,
+            R.id.textValueSideChatWidth,
+            R.id.textValueChatOverlayOpacity,
+            R.id.textValueChatOverlayEdgeMargin,
+            R.id.textChatAnimationValue
+        ).forEach { id ->
+            view.findViewById<TextView>(id)?.setTextColor(palette.accent)
         }
     }
 
     private fun renderRefreshRateChips(container: LinearLayout) {
         container.removeAllViews()
         val density = activity.resources.displayMetrics.density
-        val kickGreen = Color.parseColor("#53FC18")
+        val palette = ThemeEngine.resolve(activity, prefs)
         val defaultYellow = Color.parseColor("#FFD700")
-        val chipNormal = Color.parseColor("#AAAAAA")
+        val chipNormal = palette.textSecondary
         val refreshDef = AppPreferences.CHAT_REFRESH_RATE_DEFAULT
         val refreshValues = listOf(
             activity.getString(R.string.chat_refresh_rate_instant) to ChatFlushPolicy.REFRESH_RATE_REALTIME_MS,
@@ -1814,15 +1916,15 @@ class ChatSettingsSheetManager(
             val isLocked1500 = value == 1500L && slowOn
             val selected = value == cur && !isLocked1500
             val isDefault = value == refreshDef && !selected && !isLocked1500
-            val chipBgColor: Int? = when {
+            val chipBgColor: Int = when {
                 isLocked1500 -> Color.parseColor("#E53935")
-                selected -> kickGreen
-                else -> null
+                selected -> palette.accent
+                else -> palette.surfaceElevated
             }
             val chipStroke: Int? = if (isDefault) defaultYellow else null
             val textColor = when {
                 isLocked1500 -> Color.WHITE
-                selected -> Color.BLACK
+                selected -> palette.onAccent
                 isDefault -> defaultYellow
                 else -> chipNormal
             }
@@ -1842,7 +1944,7 @@ class ChatSettingsSheetManager(
                 )
                 lp.marginStart = if (index == 0) 0 else (6 * density).toInt()
                 layoutParams = lp
-                background = makeChipBg(density, fillColor = chipBgColor, strokeColor = chipStroke)
+                background = makeChipBg(density, fillColor = chipBgColor, strokeColor = chipStroke, palette = palette)
                 setOnClickListener {
                     if (isLocked1500) {
                         android.widget.Toast.makeText(

@@ -2,6 +2,8 @@ package dev.xacnio.kciktv.mobile.ui.settings.qr
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.util.Log
@@ -13,6 +15,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
+import com.google.android.material.button.MaterialButton
 import com.journeyapps.barcodescanner.BarcodeCallback
 import com.journeyapps.barcodescanner.BarcodeResult
 import com.journeyapps.barcodescanner.DecoratedBarcodeView
@@ -20,6 +23,7 @@ import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.api.RetrofitClient
 import dev.xacnio.kciktv.shared.data.api.TvLinkSetupRequest
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -39,10 +43,13 @@ class QRScannerActivity : AppCompatActivity() {
     private val scope = CoroutineScope(Dispatchers.Main + Job())
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        ThemeEngine.installInflaterFactory(this)
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_qr_scanner)
 
         prefs = AppPreferences(this)
+        window.statusBarColor = Color.BLACK
+        window.navigationBarColor = Color.BLACK
         
         // Bind Views
         barcodeScannerView = findViewById(R.id.barcode_scanner)
@@ -51,6 +58,8 @@ class QRScannerActivity : AppCompatActivity() {
         tvCodeDisplay = findViewById(R.id.tv_code_display)
         btnConfirm = findViewById(R.id.btn_confirm)
         btnCancel = findViewById(R.id.btn_cancel)
+
+        applyConfirmationTheme()
         
         findViewById<android.view.View>(R.id.btnClose).setOnClickListener {
             finish()
@@ -104,6 +113,26 @@ class QRScannerActivity : AppCompatActivity() {
         }
     }
 
+    private fun applyConfirmationTheme() {
+        val palette = ThemeEngine.resolve(this, prefs)
+        ThemeEngine.applyToViewTree(confirmationLayout, palette)
+        confirmationLayout.setBackgroundColor(palette.surface)
+        tvCodeDisplay.setTextColor(palette.accent)
+        (btnConfirm as? MaterialButton)?.apply {
+            backgroundTintList = ColorStateList.valueOf(palette.accent)
+            setTextColor(palette.onAccent)
+        } ?: run {
+            btnConfirm.backgroundTintList = ColorStateList.valueOf(palette.accent)
+            (btnConfirm as? TextView)?.setTextColor(palette.onAccent)
+        }
+        (btnCancel as? MaterialButton)?.apply {
+            setTextColor(palette.textPrimary)
+            if (palette.isMaterialYou) {
+                strokeColor = ColorStateList.valueOf(palette.divider)
+            }
+        }
+    }
+
     private fun showConfirmationUI(uuid: String, code: String) {
         // Stop camera preview
         barcodeScannerView.pause()
@@ -111,6 +140,9 @@ class QRScannerActivity : AppCompatActivity() {
         scanOverlay.visibility = View.GONE
         
         // Show confirmation UI
+        applyConfirmationTheme()
+        val palette = ThemeEngine.resolve(this, prefs)
+        window.navigationBarColor = palette.surface
         confirmationLayout.visibility = View.VISIBLE
         tvCodeDisplay.text = code
         
@@ -122,6 +154,7 @@ class QRScannerActivity : AppCompatActivity() {
     
     private fun resetScanner() {
         // Reset UI
+        window.navigationBarColor = Color.BLACK
         confirmationLayout.visibility = View.GONE
         barcodeScannerView.visibility = View.VISIBLE
         scanOverlay.visibility = View.VISIBLE

@@ -12,8 +12,10 @@ package dev.xacnio.kciktv.mobile.ui.player
 
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
@@ -29,6 +31,8 @@ import com.amazonaws.ivs.player.Quality
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
+import dev.xacnio.kciktv.shared.ui.theme.AppThemePalette
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 
 class VideoSettingsDialogManager(
     private val activity: MobilePlayerActivity,
@@ -70,10 +74,27 @@ class VideoSettingsDialogManager(
         const val ANIM_HEIGHT_DURATION_MS = 200L
         const val SCRIM_ALPHA = 140
         const val FLOATING_CARD_CORNER_DP = 20
-        const val PANEL_BACKGROUND_COLOR = 0xFF1A1A1A.toInt()
     }
 
     fun isPanelShowing(): Boolean = currentPanelView != null && !isDismissing
+
+    fun applyThemeIfShowing(palette: AppThemePalette = ThemeEngine.resolve(activity, prefs)) {
+        val view = currentPanelView ?: return
+        if (isDismissing) return
+        applyThemeToPanel(view, palette)
+    }
+
+    private fun applyThemeToPanel(view: View, palette: AppThemePalette) {
+        ThemeEngine.applyToViewTree(view, palette)
+        val container = hostContainer ?: activity.binding.playerScreenContainer
+        val metrics = computeMetrics(
+            container,
+            currentDesiredHeightPx.takeIf { it > 0 } ?: dpToPx(240)
+        )
+        applyPanelBackground(view, metrics.isFloatingCard, palette)
+        view.findViewById<RecyclerView>(R.id.qualityRecyclerView)?.adapter?.notifyDataSetChanged()
+        view.findViewById<RecyclerView>(R.id.speedRecyclerView)?.adapter?.notifyDataSetChanged()
+    }
 
     /**
      * Handles back navigation while the Video Settings panel is open:
@@ -209,15 +230,24 @@ class VideoSettingsDialogManager(
         )
     }
 
-    private fun applyPanelBackground(view: View, isFloatingCard: Boolean) {
+    private fun applyPanelBackground(
+        view: View,
+        isFloatingCard: Boolean,
+        palette: AppThemePalette = ThemeEngine.resolve(activity, prefs)
+    ) {
+        val density = activity.resources.displayMetrics.density
         if (isFloatingCard) {
-            view.background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                setColor(PANEL_BACKGROUND_COLOR)
-                cornerRadius = dpToPx(FLOATING_CARD_CORNER_DP).toFloat()
-            }
+            view.background = ThemeEngine.makeRoundedBg(
+                fillColor = palette.surface,
+                cornerRadiusDp = FLOATING_CARD_CORNER_DP.toFloat(),
+                density = density
+            )
         } else {
-            view.setBackgroundResource(R.drawable.bg_bottom_sheet)
+            view.background = ThemeEngine.makeTopRoundedSheetBg(
+                fillColor = palette.surface,
+                topRadiusDp = 24f,
+                density = density
+            )
         }
     }
 
@@ -312,7 +342,10 @@ class VideoSettingsDialogManager(
 
         val playMode = activity.vodManager.currentPlaybackMode
         val isVodOrClip = playMode != VodManager.PlaybackMode.LIVE
-        val hasAudio = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P
+        val hasAudio = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+        val hasPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            activity.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) &&
+            !activity.playerManager.isAudioOnlyActive
 
         // Build quality items upfront so sub-page height matches actual row count.
         val qualities = activity.ivsPlayer?.qualities?.sortedByDescending { it.height } ?: emptyList()
@@ -330,6 +363,7 @@ class VideoSettingsDialogManager(
         var rootItemCount = 4 // Quality, Chat Settings, Refresh, Stats always visible
         if (isVodOrClip) rootItemCount++
         if (hasAudio) rootItemCount++
+        if (hasPip) rootItemCount++
 
         fun updateHeader(titleRes: Int, showBack: Boolean) {
             titleText.text = activity.getString(titleRes)
@@ -435,6 +469,16 @@ class VideoSettingsDialogManager(
             }
         }
 
+        // Picture-in-Picture option
+        val pipOption = view.findViewById<View>(R.id.videoSettingPip)
+        if (hasPip) {
+            pipOption.visibility = View.VISIBLE
+            pipOption.setOnClickListener {
+                dismissPanelImmediate()
+                activity.pipManager.enterPipMode()
+            }
+        }
+
         // Quality RecyclerView
         val qualityRecycler = view.findViewById<RecyclerView>(R.id.qualityRecyclerView)
         qualityRecycler.layoutManager = LinearLayoutManager(activity)
@@ -484,8 +528,10 @@ class VideoSettingsDialogManager(
                         else q.bitrate == currentQuality?.bitrate && q.height == currentQuality.height && !isAutoMode
                     )
                 }
+                val rowPalette = ThemeEngine.resolve(activity, prefs)
+                ThemeEngine.applyToViewTree(holder.itemView, rowPalette)
                 holder.checkmark.visibility = if (isSelected) View.VISIBLE else View.GONE
-                holder.checkmark.imageTintList = android.content.res.ColorStateList.valueOf(prefs.themeColor)
+                holder.checkmark.imageTintList = android.content.res.ColorStateList.valueOf(rowPalette.accent)
                 holder.itemView.setOnClickListener {
                     when {
                         isAudioOnlyItem -> {
@@ -547,8 +593,10 @@ class VideoSettingsDialogManager(
                 holder.bitrate.visibility = View.GONE
                 holder.badge.visibility = View.INVISIBLE
                 val currentSpeed = activity.ivsPlayer?.playbackRate ?: 1.0f
+                val rowPalette = ThemeEngine.resolve(activity, prefs)
+                ThemeEngine.applyToViewTree(holder.itemView, rowPalette)
                 holder.checkmark.visibility = if (s == currentSpeed) View.VISIBLE else View.GONE
-                holder.checkmark.imageTintList = android.content.res.ColorStateList.valueOf(prefs.themeColor)
+                holder.checkmark.imageTintList = android.content.res.ColorStateList.valueOf(rowPalette.accent)
                 holder.itemView.setOnClickListener {
                     activity.ivsPlayer?.playbackRate = s
                     activity.analytics.logFeatureUsed("playback_speed_${s}x")
@@ -614,6 +662,7 @@ class VideoSettingsDialogManager(
         container.addOnLayoutChangeListener(layoutListener)
 
         navigate(PAGE_ROOT, animateHeight = false)
+        applyThemeToPanel(view, ThemeEngine.resolve(activity, prefs))
 
         // Animate scrim fade-in and panel slide-up + fade-in.
         scrim.animate()

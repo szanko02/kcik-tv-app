@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <item name="chat_animation_pending" type="id" />
+    <item name="tag_theme_snapshot" type="id" />
+    <item name="tag_theme_rv_hooked" type="id" />
+    <item name="tag_theme_last_palette" type="id" />
 </resources>

@@ -41,6 +41,8 @@ import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
 import dev.xacnio.kciktv.shared.data.util.PreloadCache
 import dev.xacnio.kciktv.shared.ui.adapter.FollowingCategoriesAdapter
 import dev.xacnio.kciktv.shared.ui.adapter.OfflineChannelAdapter
+import dev.xacnio.kciktv.shared.ui.theme.AppThemePalette
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 
 class FollowingManager(private val activity: MobilePlayerActivity) {
     private val binding = activity.binding
@@ -140,6 +142,20 @@ class FollowingManager(private val activity: MobilePlayerActivity) {
             activity.binding.mainBottomNavigation.selectedItemId = R.id.nav_following
             activity.isNavigationProgrammatic = false
         }
+
+        applyTheme(ThemeEngine.resolve(activity, prefs))
+    }
+
+    fun applyTheme(palette: AppThemePalette) {
+        ThemeEngine.applyToViewTree(binding.followingScreenContainer.root, palette)
+        followingOfflineAdapter?.updateThemeColor(palette.accent)
+        (followingLiveAdapter as? dev.xacnio.kciktv.shared.ui.adapter.MobileChannelAdapter)?.updateTheme(palette)
+            ?: followingLiveAdapter?.notifyDataSetChanged()
+        followingCategoriesAdapter?.notifyDataSetChanged()
+        val container = binding.followingScreenContainer
+        container.followingSwipeRefresh.setColorSchemeColors(palette.accent)
+        container.followingLoginButton.backgroundTintList = ColorStateList.valueOf(palette.accent)
+        container.followingLoginButton.setTextColor(palette.onAccent)
     }
 
     fun refreshForAccountSwitch() {
@@ -390,6 +406,8 @@ class FollowingManager(private val activity: MobilePlayerActivity) {
                 override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
                     if (holder !is ViewHolder) return
                     val channel = followingLiveChannelsList[position]
+                    val rowPalette = ThemeEngine.resolve(activity, prefs)
+                    ThemeEngine.applyToViewTree(holder.itemView, rowPalette)
                     
                     var thumbnailUrl = channel.thumbnailUrl
                     
@@ -444,12 +462,14 @@ class FollowingManager(private val activity: MobilePlayerActivity) {
                             val displayText = activity.getLanguageName(lang)
                             val tagView = activity.layoutInflater.inflate(R.layout.item_tag, container, false) as TextView
                             tagView.text = displayText.uppercase()
+                            ThemeEngine.applyToView(tagView, rowPalette)
                             container.addView(tagView)
                         }
                         
                         if (channel.isMature) {
                             val tagView = activity.layoutInflater.inflate(R.layout.item_tag, container, false) as TextView
                             tagView.text = activity.getString(R.string.rating_18_plus)
+                            ThemeEngine.applyToView(tagView, rowPalette)
                             tagView.setTextColor(Color.parseColor("#FF5252"))
                             container.addView(tagView)
                         }
@@ -457,6 +477,7 @@ class FollowingManager(private val activity: MobilePlayerActivity) {
                         channel.tags?.take(3)?.forEach { tag ->
                             val tagView = activity.layoutInflater.inflate(R.layout.item_tag, container, false) as TextView
                             tagView.text = tag
+                            ThemeEngine.applyToView(tagView, rowPalette)
                             container.addView(tagView)
                         }
                     }
@@ -515,7 +536,7 @@ class FollowingManager(private val activity: MobilePlayerActivity) {
                 onUnfollowClick = { channel ->
                     showUnfollowDialog(channel)
                 },
-                themeColor = prefs.themeColor
+                themeColor = ThemeEngine.resolve(activity, prefs).accent
             )
         }
         
@@ -807,14 +828,15 @@ class FollowingManager(private val activity: MobilePlayerActivity) {
     private fun showUnfollowDialog(channel: ChannelItem) {
         val title = activity.getString(R.string.unfollow_confirm_title, channel.username)
         
-        com.google.android.material.dialog.MaterialAlertDialogBuilder(activity)
+        val dialog = com.google.android.material.dialog.MaterialAlertDialogBuilder(activity)
             .setTitle(title)
             .setMessage(activity.getString(R.string.unfollow_confirm_title, channel.username))
             .setPositiveButton(activity.getString(R.string.unfollow)) { _, _ ->
                 performUnfollow(channel)
             }
             .setNegativeButton(activity.getString(R.string.cancel), null)
-            .show()
+            .create()
+        ThemeEngine.styleAlertDialog(dialog, ThemeEngine.resolve(activity, prefs)).show()
     }
 
     private fun performUnfollow(channel: ChannelItem) {

@@ -34,6 +34,7 @@ import dev.xacnio.kciktv.shared.data.model.ChatMessage
 import dev.xacnio.kciktv.shared.ui.adapter.MentionsAdapter
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
 import dev.xacnio.kciktv.databinding.ActivityMobilePlayerBinding
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.util.MentionStore
 
 class MentionsManager(
@@ -148,9 +149,12 @@ class MentionsManager(
     }
 
     internal fun showMentionsBottomSheet() {
+        val palette = ThemeEngine.resolve(activity, prefs)
         val dialog = BottomSheetDialog(activity, R.style.Theme_KcikTV_Dialog)
         val view = activity.layoutInflater.inflate(R.layout.bottom_sheet_mentions, null)
         dialog.setContentView(view)
+        activity.trackBottomSheet(dialog)
+        ThemeEngine.styleBottomSheet(dialog, palette)
 
         val mentionsRecycler = view.findViewById<RecyclerView>(R.id.mentionsRecycler)
         val mentionsCountText = view.findViewById<TextView>(R.id.mentionsCount)
@@ -191,25 +195,29 @@ class MentionsManager(
         }
 
         deleteAllButton.setOnClickListener {
-            com.google.android.material.dialog.MaterialAlertDialogBuilder(activity, R.style.Theme_KcikTV_Dialog)
-                .setTitle(activity.getString(R.string.mentions_clear_confirm_title))
-                .setMessage(activity.getString(R.string.mentions_clear_confirm_msg))
-                .setPositiveButton(activity.getString(R.string.delete)) { _, _ ->
-                    mentionMessages.clear()
-                    lastSeenMentionCount = 0
-                    val slug = currentChannelSlug
-                    val username = prefs.username
-                    if (!username.isNullOrEmpty() && !slug.isNullOrEmpty()) {
-                        Thread { MentionStore.clear(activity, username, slug) }.start()
+            ThemeEngine.styleAlertDialog(
+                com.google.android.material.dialog.MaterialAlertDialogBuilder(activity, R.style.Theme_KcikTV_Dialog)
+                    .setTitle(activity.getString(R.string.mentions_clear_confirm_title))
+                    .setMessage(activity.getString(R.string.mentions_clear_confirm_msg))
+                    .setPositiveButton(activity.getString(R.string.delete)) { _, _ ->
+                        mentionMessages.clear()
+                        lastSeenMentionCount = 0
+                        val slug = currentChannelSlug
+                        val username = prefs.username
+                        if (!username.isNullOrEmpty() && !slug.isNullOrEmpty()) {
+                            Thread { MentionStore.clear(activity, username, slug) }.start()
+                        }
+                        updateMentionsBadge()
+                        dialog.dismiss()
                     }
-                    updateMentionsBadge()
-                    dialog.dismiss()
-                }
-                .setNegativeButton(activity.getString(R.string.cancel), null)
-                .show()
+                    .setNegativeButton(activity.getString(R.string.cancel), null)
+                    .show(),
+                ThemeEngine.resolve(activity, prefs)
+            )
         }
 
         dialog.setOnDismissListener {
+            activity.activeBottomSheets.remove(dialog)
             lastSeenMentionCount = mentionMessages.size
             updateMentionsBadge()
         }

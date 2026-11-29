@@ -9,6 +9,7 @@
  */
 package dev.xacnio.kciktv.mobile.ui.drops
 
+import android.content.res.ColorStateList
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -22,6 +23,8 @@ import com.bumptech.glide.load.resource.bitmap.CenterCrop
 import com.bumptech.glide.load.resource.bitmap.RoundedCorners
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.model.DropCampaign
+import dev.xacnio.kciktv.shared.ui.theme.AppThemePalette
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.util.CategoryUtils
 import dev.xacnio.kciktv.shared.util.TimeUtils
 import java.text.DateFormat
@@ -60,6 +63,13 @@ class DropsAdapter(
     }
 
     private val items = mutableListOf<Item>()
+    private var currentPalette: AppThemePalette? = null
+
+    fun updateTheme(palette: AppThemePalette) {
+        if (currentPalette == palette) return
+        currentPalette = palette
+        notifyDataSetChanged()
+    }
 
     fun submit(newItems: List<Item>) {
         items.clear()
@@ -144,8 +154,11 @@ class DropsAdapter(
             val canWatch = isActive && !campaign.category?.slug.isNullOrBlank()
             val needsConnect = isActive && !campaign.connectUrl.isNullOrBlank()
             val hasDetails = !campaign.url.isNullOrBlank()
+            val palette = currentPalette ?: ThemeEngine.resolve(context)
             watchButton.visibility = if (canWatch) View.VISIBLE else View.GONE
             connectButton.visibility = if (needsConnect) View.VISIBLE else View.GONE
+            connectButton.backgroundTintList = ColorStateList.valueOf(palette.accent)
+            (connectButton as? TextView)?.setTextColor(palette.onAccent)
             detailsButton.visibility = if (hasDetails) View.VISIBLE else View.GONE
             actions.visibility = if (canWatch || needsConnect || hasDetails) View.VISIBLE else View.GONE
             watchButton.setOnClickListener { onJoinClick(campaign) }
@@ -200,8 +213,9 @@ class DropsAdapter(
             }
             time.text = text
             time.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+            val accent = (currentPalette ?: ThemeEngine.resolve(context)).accent
             time.setTextColor(
-                if (active) ContextCompat.getColor(context, R.color.brand_green) else 0xFF888888.toInt()
+                if (active) accent else 0xFF888888.toInt()
             )
         }
 
@@ -214,6 +228,7 @@ class DropsAdapter(
 
         private fun bindRewards(campaign: DropCampaign, progress: dev.xacnio.kciktv.shared.data.model.DropCampaignProgress?) {
             val context = itemView.context
+            val palette = currentPalette ?: ThemeEngine.resolve(context)
             val inflater = LayoutInflater.from(context)
             val rewardProgress = progress?.rewards.orEmpty().associateBy { it.id }
             rewardsContainer.removeAllViews()
@@ -228,6 +243,9 @@ class DropsAdapter(
                     val status = view.findViewById<TextView>(R.id.dropRewardRequirement)
                     val bar = view.findViewById<android.widget.ProgressBar>(R.id.dropRewardProgress)
                     val claimButton = view.findViewById<TextView>(R.id.dropRewardClaimButton)
+                    bar.progressTintList = ColorStateList.valueOf(palette.accent)
+                    claimButton.backgroundTintList = ColorStateList.valueOf(palette.accent)
+                    claimButton.setTextColor(palette.onAccent)
                     val state = rewardProgress[reward.id]
                     if (state == null) {
                         // Signed out or not started: required watch time

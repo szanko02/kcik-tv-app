@@ -9,6 +9,9 @@
  */
 package dev.xacnio.kciktv.shared.ui.adapter
 
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.StateListDrawable
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -16,6 +19,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 import dev.xacnio.kciktv.R
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 
 class RewardChipAdapter(
     private val onSelected: (rewardId: String?) -> Unit
@@ -46,10 +50,19 @@ class RewardChipAdapter(
     }
 
     override fun onBindViewHolder(holder: VH, position: Int) {
+        val palette = ThemeEngine.resolve(holder.itemView.context)
         val chip = items[position]
         holder.title.text = chip.title
+        holder.title.setTextColor(palette.textPrimary)
         holder.badge.text = chip.count.toString()
         holder.badge.visibility = if (chip.count > 0) View.VISIBLE else View.GONE
+        holder.selectionBar.setBackgroundColor(palette.accent)
+        if (palette.isMaterialYou) {
+            holder.root.background = StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_selected), ColorDrawable(palette.surfaceElevated))
+                addState(intArrayOf(), ColorDrawable(Color.TRANSPARENT))
+            }
+        }
         val selected = chip.id == selectedId
         holder.root.isSelected = selected
         holder.selectionBar.visibility = if (selected) View.VISIBLE else View.INVISIBLE

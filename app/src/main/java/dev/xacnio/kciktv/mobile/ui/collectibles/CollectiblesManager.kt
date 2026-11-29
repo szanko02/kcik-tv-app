@@ -21,6 +21,8 @@ import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.shared.data.model.CollectibleCard
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
 import dev.xacnio.kciktv.shared.data.repository.ChannelRepository
+import dev.xacnio.kciktv.shared.ui.theme.AppThemePalette
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -52,8 +54,22 @@ class CollectiblesManager(
 
     private val container get() = binding.collectiblesContainer
 
+    init {
+        applyTheme(ThemeEngine.resolve(activity, prefs))
+    }
+
+    fun applyTheme(palette: AppThemePalette = ThemeEngine.resolve(activity, prefs)) {
+        val root = container.root
+        ThemeEngine.applyToViewTree(root, palette)
+        root.setBackgroundColor(
+            if (palette.isMaterialYou) palette.background else 0xFF0E0E0E.toInt()
+        )
+        adapter?.notifyDataSetChanged()
+    }
+
     fun show() {
         if (!isSetup) setup()
+        applyTheme(ThemeEngine.resolve(activity, prefs))
 
         // Remember where to hand control back to — this page overlays whatever was showing
         // rather than replacing it, so closing just restores the previous screen's state.

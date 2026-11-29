@@ -13,6 +13,7 @@ package dev.xacnio.kciktv.mobile.ui.chat
 import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.app.Dialog
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ClipDrawable
@@ -51,6 +52,9 @@ import dev.xacnio.kciktv.shared.ui.utils.EmoteManager
 import java.util.*
 import kotlin.math.roundToInt
 import dev.xacnio.kciktv.shared.data.chat.KickViewerWebSocket
+import dev.xacnio.kciktv.shared.ui.theme.AppThemePalette
+import dev.xacnio.kciktv.shared.ui.theme.MaterialYouPalette
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.ui.view.BallVisualizerView
 
 class OverlayManager(
@@ -111,6 +115,7 @@ class OverlayManager(
     fun resetForNewChannel() {
         stopPollTimer()
         stopPredictionTimer()
+        lastPinnedSender = null
         predictionBottomSheet?.dismiss()
         predictionBottomSheet = null
         pinnedGifts.clear()
@@ -342,7 +347,7 @@ class OverlayManager(
             }
 
             val color = when (key) {
-                "pinned" -> android.graphics.Color.parseColor("#53FC18")
+                "pinned" -> ThemeEngine.resolve(activity, prefs).accent
                 "poll" -> android.graphics.Color.WHITE
                 "prediction" -> android.graphics.Color.parseColor("#FF9800")
                 else -> android.graphics.Color.WHITE
@@ -424,14 +429,15 @@ class OverlayManager(
 
     fun showUnpinConfirmationDialog() {
         val slug = activity.currentChannel?.slug ?: return
-        AlertDialog.Builder(activity)
+        val dialog = AlertDialog.Builder(activity)
             .setTitle(activity.getString(R.string.unpin_title))
             .setMessage(activity.getString(R.string.unpin_message))
             .setPositiveButton(R.string.remove) { _, _ ->
                 unpinMessageFromChannel(slug)
             }
             .setNegativeButton(R.string.cancel, null)
-            .show()
+            .create()
+        ThemeEngine.styleAlertDialog(dialog, ThemeEngine.resolve(activity, prefs)).show()
     }
 
     private fun unpinMessageFromChannel(slug: String) {
@@ -483,7 +489,7 @@ class OverlayManager(
         val slug = activity.currentChannel?.slug ?: return
         val token = prefs.authToken ?: return
 
-        com.google.android.material.dialog.MaterialAlertDialogBuilder(activity)
+        val dialog = com.google.android.material.dialog.MaterialAlertDialogBuilder(activity)
             .setTitle(activity.getString(R.string.delete_poll_title))
             .setMessage(activity.getString(R.string.delete_poll_message))
             .setPositiveButton(R.string.delete) { _, _ ->
@@ -504,7 +510,8 @@ class OverlayManager(
                 }
             }
             .setNegativeButton(R.string.cancel, null)
-            .show()
+            .create()
+        ThemeEngine.styleAlertDialog(dialog, ThemeEngine.resolve(activity, prefs)).show()
     }
 
     fun updatePollUI(poll: PollData) {
@@ -532,6 +539,8 @@ class OverlayManager(
         binding.pollStatusText.text = if (isFinished) activity.getString(R.string.poll_result_label) else activity.getString(R.string.poll_label)
         binding.pollDurationProgress.visibility = View.VISIBLE
 
+        val palette = ThemeEngine.resolve(activity, prefs)
+        ThemeEngine.applyToViewTree(binding.pollContainer, palette)
         binding.pollOptionsContainer.removeAllViews()
         poll.options?.forEach { option ->
             if (isFinished && (totalVotes == 0 || (option.votes ?: 0) < maxVotes)) return@forEach
@@ -541,6 +550,8 @@ class OverlayManager(
             val percentageText = optionView.findViewById<TextView>(R.id.optionPercentage)
             val progressBar = optionView.findViewById<ProgressBar>(R.id.optionProgress)
             val checkedIcon = optionView.findViewById<ImageView>(R.id.checkedIcon)
+            ThemeEngine.applyToViewTree(optionView, palette)
+            checkedIcon.imageTintList = ColorStateList.valueOf(palette.accent)
             
             labelText.text = option.label
             val votes = option.votes ?: 0
@@ -786,7 +797,7 @@ class OverlayManager(
                 binding.predictionStatusText.text = activity.getString(R.string.prediction_result_label)
                 binding.predictionStateIcon.visibility = View.VISIBLE
                 binding.predictionStateIcon.setImageResource(R.drawable.ic_check)
-                binding.predictionStateIcon.imageTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.parseColor("#53FC18"))
+                binding.predictionStateIcon.imageTintList = android.content.res.ColorStateList.valueOf(ThemeEngine.resolve(activity, prefs).accent)
             }
             "cancelled" -> {
                 binding.predictionStatusText.text = activity.getString(R.string.prediction_label)
@@ -1037,14 +1048,18 @@ class OverlayManager(
         activity.chatStateManager.shownBallCount = 0
         activity.chatStateManager.selectedOutcomeId = null 
 
+        val palette = ThemeEngine.resolve(activity, prefs)
         predictionBottomSheet = BottomSheetDialog(activity, R.style.BottomSheetDialogTheme)
         val view = activity.layoutInflater.inflate(R.layout.bottom_sheet_prediction, null)
         predictionBottomSheet?.setContentView(view)
         (view.parent as? View)?.background = null
+        ThemeEngine.applyToViewTree(view, palette)
         
         // Setup ball visualizer
         val visualizerContainer = view.findViewById<android.widget.FrameLayout>(R.id.visualizerContainer)
-        ballVisualizer = dev.xacnio.kciktv.shared.ui.view.BallVisualizerView(activity)
+        ballVisualizer = dev.xacnio.kciktv.shared.ui.view.BallVisualizerView(activity).apply {
+            setAccentColor(palette.accent)
+        }
         visualizerContainer?.addView(ballVisualizer, android.widget.FrameLayout.LayoutParams(
             android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
             android.widget.FrameLayout.LayoutParams.MATCH_PARENT
@@ -1059,6 +1074,8 @@ class OverlayManager(
 
     private fun updatePredictionBottomSheetUI(prediction: PredictionData) {
         val sheet = predictionBottomSheet ?: return
+        val palette = ThemeEngine.resolve(activity, prefs)
+        ballVisualizer?.setAccentColor(palette.accent)
         val state = prediction.state?.lowercase()
         
         sheet.findViewById<TextView>(R.id.predictionTitle)?.text = prediction.title ?: activity.getString(R.string.prediction_label)
@@ -1078,7 +1095,10 @@ class OverlayManager(
             val leftPercentStr = if (leftRounded % 1.0 == 0.0) "%${leftRounded.toInt()}" else "%" + String.format(java.util.Locale.US, "%.1f", leftRounded)
             val rightPercentStr = if (rightRounded % 1.0 == 0.0) "%${rightRounded.toInt()}" else "%" + String.format(java.util.Locale.US, "%.1f", rightRounded)
 
-            sheet.findViewById<TextView>(R.id.percentLeft)?.text = leftPercentStr
+            sheet.findViewById<TextView>(R.id.percentLeft)?.apply {
+                text = leftPercentStr
+                setTextColor(palette.accent)
+            }
             sheet.findViewById<TextView>(R.id.percentRight)?.text = rightPercentStr
             
             // Show resolved winner or vs display
@@ -1093,12 +1113,16 @@ class OverlayManager(
                 
                 val winningOutcome = outcomes.find { it.id == prediction.winningOutcomeId }
                 val winnerPercentStr = if (winningOutcome?.id == outcomes[0].id) leftPercentStr else rightPercentStr
-                val winnerColor = if (winningOutcome?.id == outcomes[0].id) "#53FC18" else "#FF4D4D"
+                val winnerColor = if (winningOutcome?.id == outcomes[0].id) {
+                    ThemeEngine.resolve(activity, prefs).accent
+                } else {
+                    android.graphics.Color.parseColor("#FF4D4D")
+                }
                 
                 resolvedWinnerPercent?.text = winnerPercentStr
-                resolvedWinnerPercent?.setTextColor(android.graphics.Color.parseColor(winnerColor))
+                resolvedWinnerPercent?.setTextColor(winnerColor)
                 resolvedWinnerLabel?.text = activity.getString(R.string.winner_label)
-                resolvedWinnerLabel?.setTextColor(android.graphics.Color.parseColor(winnerColor))
+                resolvedWinnerLabel?.setTextColor(winnerColor)
             } else {
                 // For active, locked, and cancelled states - show normal percentage display
                 percentVsContainer?.visibility = View.VISIBLE
@@ -1143,6 +1167,7 @@ class OverlayManager(
             } else {
                 radioButton?.setBackgroundResource(R.drawable.bg_prediction_option_red)
             }
+            ThemeEngine.applyToViewTree(itemView, palette)
             
             // Set total points for this option
             val totalPointsText = itemView.findViewById<TextView>(R.id.totalPointsText)
@@ -1215,9 +1240,10 @@ class OverlayManager(
                 
                 if (state == "resolved") {
                     if (isWinner) {
+                        val accentColor = ThemeEngine.resolve(activity, prefs).accent
                         topUsersIcon.setImageResource(R.drawable.ic_check)
-                        topUsersIcon.imageTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.parseColor("#53FC18"))
-                        topUsersText.setTextColor(android.graphics.Color.parseColor("#53FC18"))
+                        topUsersIcon.imageTintList = android.content.res.ColorStateList.valueOf(accentColor)
+                        topUsersText.setTextColor(accentColor)
                     } else {
                         topUsersIcon.setImageResource(R.drawable.ic_lose)
                         topUsersIcon.imageTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.parseColor("#FF4D4D"))
@@ -1365,12 +1391,13 @@ class OverlayManager(
         }
         
         // Quick amount buttons
+        val betPalette = ThemeEngine.resolve(activity, prefs)
         val quickAmounts = listOf(100, 1000, 5000, 10000, 25000, 50000)
         quickContainer.removeAllViews()
         quickAmounts.forEach { amount ->
             val btn = android.widget.Button(activity).apply {
                 text = if (amount >= 1000) "${amount / 1000}K" else amount.toString()
-                setTextColor(android.graphics.Color.WHITE)
+                setTextColor(betPalette.textPrimary)
                 textSize = 12f
                 setBackgroundResource(R.drawable.bg_quick_amount_button)
                 layoutParams = LinearLayout.LayoutParams(
@@ -1418,6 +1445,7 @@ class OverlayManager(
             }
         }
 
+        ThemeEngine.applyToViewTree(view, betPalette)
         // Same tracking as the prediction sheet it opens from
         betDialog?.let { activity.trackBottomSheet(it) }
         betDialog?.show()
@@ -1589,17 +1617,18 @@ class OverlayManager(
         val radioGroup = view.findViewById<android.widget.RadioGroup>(R.id.resolveRadioGroup)
         val btnConfirm = view.findViewById<android.widget.Button>(R.id.btnConfirmResolve)
         
+        val palette = ThemeEngine.resolve(activity, prefs)
         val density = activity.resources.displayMetrics.density
         
         outcomes.forEach { outcome ->
             val rb = android.widget.RadioButton(activity)
             rb.text = outcome.title
-            rb.setTextColor(Color.WHITE)
+            rb.setTextColor(palette.textPrimary)
             rb.textSize = 16f
             rb.tag = outcome.id
             val padding = (12 * density).toInt()
             rb.setPadding(padding, padding, padding, padding)
-            rb.buttonTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#53FC18"))
+            rb.buttonTintList = ThemeEngine.makeCheckableTint(palette)
             
             val params = android.widget.RadioGroup.LayoutParams(
                 android.widget.RadioGroup.LayoutParams.MATCH_PARENT,
@@ -1610,6 +1639,7 @@ class OverlayManager(
             
             radioGroup.addView(rb)
         }
+        ThemeEngine.applyToViewTree(view, palette)
         
         radioGroup.setOnCheckedChangeListener { _, _ ->
              btnConfirm.isEnabled = true
@@ -1631,9 +1661,10 @@ class OverlayManager(
              }
         }
         
+        activity.trackBottomSheet(dialog)
         dialog.show()
     }
-    
+
     private fun resolvePrediction(winningOutcomeId: String) {
         val slug = activity.currentChannel?.slug ?: return
         val token = prefs.authToken ?: return
@@ -1663,10 +1694,12 @@ class OverlayManager(
         }
         
         // Show create dialog
+        val palette = ThemeEngine.resolve(activity, prefs)
         val dialog = BottomSheetDialog(activity, R.style.BottomSheetDialogTheme)
         createPredictionDialog = dialog
         val view = activity.layoutInflater.inflate(R.layout.dialog_create_prediction, null)
         dialog.setContentView(view)
+        ThemeEngine.applyToViewTree(view, palette)
         
         // Close button
         view.findViewById<View>(R.id.btnClose)?.setOnClickListener { dialog.dismiss() }
@@ -1746,6 +1779,7 @@ class OverlayManager(
              dialog.dismiss()
         }
         
+        activity.trackBottomSheet(dialog)
         dialog.show()
     }
     
@@ -1847,12 +1881,9 @@ class OverlayManager(
                 val profilePic = newView.findViewById<ImageView>(R.id.senderProfilePic)
                 val giftAmount = newView.findViewById<TextView>(R.id.giftAmount)
                 
-                val colorStr = gift.sender?.usernameColor
-                val color = try {
-                    if (!colorStr.isNullOrEmpty()) Color.parseColor(colorStr) else Color.parseColor("#53fc18")
-                } catch (e: Exception) {
-                    Color.parseColor("#53fc18")
-                }
+                val palette = ThemeEngine.resolve(activity, prefs)
+                ThemeEngine.applyToViewTree(newView, palette)
+                val color = ThemeEngine.resolveChatterColor(gift.sender?.usernameColor, palette)
                 
                 val density = activity.resources.displayMetrics.density
                 val strokeWidthPx = (1.5f * density).toInt()
@@ -1868,7 +1899,7 @@ class OverlayManager(
                 val bgShape = GradientDrawable()
                 bgShape.shape = GradientDrawable.RECTANGLE
                 bgShape.cornerRadius = progressCornerRadius
-                bgShape.setColor(Color.parseColor("#1A1A1A"))
+                bgShape.setColor(ThemeEngine.resolve(activity, prefs).surface)
                 
                 val progressShape = GradientDrawable()
                 progressShape.shape = GradientDrawable.RECTANGLE
@@ -1920,11 +1951,14 @@ class OverlayManager(
         val amountText = view.findViewById<TextView>(R.id.giftAmountDetail)
         val timeText = view.findViewById<TextView>(R.id.remainingTime)
         
+        val palette = ThemeEngine.resolve(activity, prefs)
+        ThemeEngine.applyToViewTree(view, palette)
         val senderName = gift.sender?.username ?: activity.getString(R.string.unknown)
         val giftName = gift.gift?.name ?: activity.getString(R.string.gift)
-        val colorInt = try { gift.sender?.usernameColor?.let { Color.parseColor(it) } ?: Color.parseColor("#53fc18") } catch(e: Exception) { Color.parseColor("#53fc18") }
+        val colorInt = ThemeEngine.resolveChatterColor(gift.sender?.usernameColor, palette)
         
         val headerBg = view.findViewById<FrameLayout>(R.id.giftHeaderBackground)
+        headerBg.tag = "theme_ignore"
         val darkerColor = Color.argb(
             255,
             (Color.red(colorInt) * 0.3f).toInt(),
@@ -1933,7 +1967,7 @@ class OverlayManager(
         )
         headerBg.background = GradientDrawable(
             GradientDrawable.Orientation.BOTTOM_TOP,
-            intArrayOf(Color.parseColor("#1A1A1A"), darkerColor, colorInt)
+            intArrayOf(palette.surface, darkerColor, colorInt)
         )
         
         val spannable = SpannableStringBuilder()
@@ -1975,6 +2009,7 @@ class OverlayManager(
         dialog.setOnDismissListener { timeText.removeCallbacks(timerRunnableDelegate) }
         
         dialog.setView(view)
+        ThemeEngine.styleAlertDialog(dialog, palette)
         dialog.show()
         dialog.window?.setLayout((280 * activity.resources.displayMetrics.density).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
     }
@@ -2071,6 +2106,7 @@ class OverlayManager(
         val dialog = android.app.Dialog(activity, R.style.BottomSheetDialogTheme)
         deleteConfirmDialog = dialog
         val view = activity.layoutInflater.inflate(R.layout.dialog_delete_prediction_confirm, null)
+        ThemeEngine.applyToViewTree(view, ThemeEngine.resolve(activity, prefs))
         dialog.setContentView(view)
         
         // Update refund text with total points
@@ -2273,7 +2309,7 @@ class OverlayManager(
                     override fun updateDrawState(ds: android.text.TextPaint) {
                         super.updateDrawState(ds)
                         ds.isUnderlineText = false
-                        ds.color = 0xFF53FC18.toInt()
+                        ds.color = ThemeEngine.resolve(activity, prefs).accent
                     }
                 }
                 builder.setSpan(clickableSpan, start, end, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -2314,18 +2350,69 @@ class OverlayManager(
         }
     }
 
+    private var lastPinnedSender: ChatSender? = null
+
+    fun applyTheme(palette: AppThemePalette = ThemeEngine.resolve(activity, prefs)) {
+        ThemeEngine.applyToViewTree(binding.chatOverlayContainer, palette)
+        ThemeEngine.applyToViewTree(binding.pinnedGiftsBlur, palette)
+        ThemeEngine.applyToViewTree(binding.restorePinnedMessage, palette)
+        ThemeEngine.applyToViewTree(binding.restorePoll, palette)
+        ThemeEngine.applyToViewTree(binding.restorePrediction, palette)
+
+        if (activity.chatStateManager.isPinnedMessageActive) {
+            lastPinnedSender?.let { renderPinnedSender(it) }
+            binding.pinnedMsgText.invalidate()
+        }
+
+        if (activity.chatStateManager.currentPoll != null) {
+            ThemeEngine.applyToViewTree(binding.pollOptionsContainer, palette)
+            for (i in 0 until binding.pollOptionsContainer.childCount) {
+                val child = binding.pollOptionsContainer.getChildAt(i)
+                child?.findViewById<ImageView>(R.id.checkedIcon)?.imageTintList =
+                    ColorStateList.valueOf(palette.accent)
+            }
+        }
+
+        if (activity.chatStateManager.currentPrediction?.state?.lowercase() == "resolved") {
+            binding.predictionStateIcon.imageTintList = ColorStateList.valueOf(palette.accent)
+        }
+
+        if (pinnedGifts.isNotEmpty() && binding.pinnedGiftsBlur.visibility == View.VISIBLE) {
+            binding.pinnedGiftsLayout.removeAllViews()
+            updatePinnedGiftsUI()
+        }
+
+        ballVisualizer?.setAccentColor(palette.accent)
+        if (predictionBottomSheet?.isShowing == true) {
+            predictionBottomSheet?.let { ThemeEngine.styleBottomSheet(it, palette) }
+            activity.chatStateManager.currentPrediction?.let { updatePredictionBottomSheetUI(it) }
+        }
+        if (betDialog?.isShowing == true) {
+            betDialog?.let { ThemeEngine.styleBottomSheet(it, palette) }
+        }
+        (resolveDialog as? BottomSheetDialog)?.takeIf { it.isShowing }?.let {
+            ThemeEngine.styleBottomSheet(it, palette)
+        }
+        (createPredictionDialog as? BottomSheetDialog)?.takeIf { it.isShowing }?.let {
+            ThemeEngine.styleBottomSheet(it, palette)
+        }
+        deleteConfirmDialog?.takeIf { it.isShowing }?.let {
+            ThemeEngine.applyToViewTree(it.window?.decorView, palette)
+        }
+
+        updateChatOverlayState()
+    }
+
     internal fun renderPinnedSender(sender: ChatSender) {
+        lastPinnedSender = sender
+        val palette = ThemeEngine.resolve(activity, prefs)
         binding.pinnedSenderName.text = sender.username
         
         val isVerified = sender.badges?.any { it.type == "verified" } ?: false
         binding.verifiedBadge.visibility = if (isVerified) View.VISIBLE else View.GONE
 
-        try {
-            val color = sender.color?.let { android.graphics.Color.parseColor(it) } ?: prefs.themeColor
-            binding.pinnedSenderName.setTextColor(color)
-        } catch (_: Exception) {
-            binding.pinnedSenderName.setTextColor(0xFFFFFFFF.toInt())
-        }
+        val color = ThemeEngine.resolveChatterColor(sender.color, palette)
+        binding.pinnedSenderName.setTextColor(color)
 
         binding.pinnedBadgesContainer.removeAllViews()
         val badgeSize = (14 * activity.resources.displayMetrics.density).toInt()
@@ -2344,7 +2431,7 @@ class OverlayManager(
                     if (badgeUrl != null) {
                         addRemoteBadge(badgeUrl, badgeSize, margin)
                     } else {
-                        addStaticBadge(R.drawable.ic_badge_subscriber_default, prefs.themeColor, badgeSize, margin)
+                        addStaticBadge(R.drawable.ic_badge_subscriber_default, palette.accent, badgeSize, margin)
                     }
                 }
             }

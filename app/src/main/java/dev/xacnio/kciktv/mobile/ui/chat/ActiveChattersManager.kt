@@ -9,6 +9,7 @@
  */
 package dev.xacnio.kciktv.mobile.ui.chat
 
+import android.graphics.drawable.StateListDrawable
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -31,6 +32,8 @@ import dev.xacnio.kciktv.shared.data.model.ChatterGrouping
 import dev.xacnio.kciktv.shared.data.model.ChatterRole
 import dev.xacnio.kciktv.shared.data.model.ChatterSort
 import dev.xacnio.kciktv.shared.ui.adapter.ActiveChattersAdapter
+import dev.xacnio.kciktv.shared.ui.theme.MaterialYouPalette
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.ui.utils.BadgeRenderUtils
 
 class ActiveChattersManager(private val activity: MobilePlayerActivity) {
@@ -92,10 +95,12 @@ class ActiveChattersManager(private val activity: MobilePlayerActivity) {
         }
 
     fun showSheet() {
+        val palette = ThemeEngine.resolve(activity, prefs)
         val dialog = BottomSheetDialog(activity, R.style.Theme_KcikTV_Dialog)
         val view = activity.layoutInflater.inflate(R.layout.bottom_sheet_active_chatters, null)
         dialog.setContentView(view)
         activity.trackBottomSheet(dialog)
+        ThemeEngine.styleBottomSheet(dialog, palette)
 
         // Fixed height so filtering down to one row can't shrink the sheet, and no drag or
         // scrim dismissal so scrolling past the top never closes it — the X button does that.
@@ -312,6 +317,29 @@ class ActiveChattersManager(private val activity: MobilePlayerActivity) {
             .inflate(R.layout.item_active_chatter_badge_filter, strip, false)
         val icons = itemView.findViewById<LinearLayout>(R.id.badgeFilterIcons)
         val text = itemView.findViewById<TextView>(R.id.badgeFilterLabel)
+        val palette = ThemeEngine.resolve(activity, prefs)
+        if (palette.isMaterialYou) {
+            val density = activity.resources.displayMetrics.density
+            val selectedBg = ThemeEngine.makeRoundedBg(
+                MaterialYouPalette.withAlpha(palette.accent, 0.20f),
+                16f,
+                density,
+                palette.accent,
+                1f
+            )
+            val normalBg = ThemeEngine.makeRoundedBg(
+                palette.surfaceCard,
+                16f,
+                density,
+                palette.divider,
+                1f
+            )
+            itemView.background = StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_selected), selectedBg)
+                addState(intArrayOf(), normalBg)
+            }
+            text.setTextColor(palette.textPrimary)
+        }
 
         if (option != null) {
             BadgeRenderUtils.renderChatSenderBadges(

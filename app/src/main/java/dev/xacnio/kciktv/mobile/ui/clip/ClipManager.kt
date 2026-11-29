@@ -11,6 +11,7 @@
 package dev.xacnio.kciktv.mobile.ui.clip
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.util.Log
 import android.view.View
 import android.widget.Toast
@@ -33,6 +34,8 @@ import kotlinx.coroutines.withContext
 
 import dev.xacnio.kciktv.mobile.LoginActivity
 import dev.xacnio.kciktv.shared.data.model.ChannelClip
+import dev.xacnio.kciktv.shared.ui.theme.MaterialYouPalette
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.util.DateParseUtils
 
 class ClipManager(
@@ -83,8 +86,10 @@ class ClipManager(
         isClipLoadingCancelled = false
         
         // Immediately show bottom sheet with shimmer loading
+        val palette = ThemeEngine.resolve(activity, prefs)
         val dialog = BottomSheetDialog(activity, R.style.BottomSheetDialogTheme)
         val sheetView = activity.layoutInflater.inflate(R.layout.bottom_sheet_create_clip, null)
+        ThemeEngine.applyToViewTree(sheetView, palette)
         dialog.setContentView(sheetView)
         
         // Force expanded state
@@ -116,6 +121,7 @@ class ClipManager(
             clipLoadingDialog = null
         }
         
+        ThemeEngine.styleBottomSheet(dialog, palette)
         dialog.show()
         
         // Start loading in background
@@ -313,6 +319,18 @@ class ClipManager(
         val trimStartMarker = sheetView.findViewById<View>(R.id.trimStartMarker)
         val trimEndMarker = sheetView.findViewById<View>(R.id.trimEndMarker)
         val trimRangeHighlight = sheetView.findViewById<View>(R.id.trimRangeHighlight)
+        val palette = ThemeEngine.resolve(activity, prefs)
+        ThemeEngine.applyToViewTree(sheetView, palette)
+        trimRangeHighlight.tag = "theme_ignore"
+        trimRangeHighlight.setBackgroundColor(MaterialYouPalette.withAlpha(palette.accent, 0.25f))
+        rangeSlider.trackActiveTintList = ColorStateList.valueOf(palette.accent)
+        rangeSlider.trackInactiveTintList = ColorStateList.valueOf(palette.divider)
+        rangeSlider.thumbTintList = ColorStateList.valueOf(palette.accent)
+        clipSeekBar.progressTintList = ThemeEngine.makeSeekBarTint(palette)
+        clipSeekBar.thumbTintList = ThemeEngine.makeSeekBarTint(palette)
+        clipTrimStartTime.setTextColor(palette.accent)
+        clipTrimEndTime.setTextColor(palette.accent)
+        loading.indeterminateTintList = ColorStateList.valueOf(palette.accent)
         
         channelName.text = activity.getString(R.string.create_clip, activity.currentChannel?.username ?: channelSlug)
 
@@ -465,9 +483,18 @@ class ClipManager(
             val endSec = (endTime % 60).toInt()
             timeRangeText.text = String.format("%d:%02d - %d:%02d", startMin, startSec, endMin, endSec)
             
+            val currentPalette = ThemeEngine.resolve(activity, prefs)
             val isValid = duration in 15..180
             btnPublish.isEnabled = isValid
-            btnPublish.alpha = if (isValid) 1.0f else 0.5f
+            if (isValid) {
+                btnPublish.backgroundTintList = ColorStateList.valueOf(currentPalette.accent)
+                btnPublish.setTextColor(currentPalette.onAccent)
+                btnPublish.alpha = 1.0f
+            } else {
+                btnPublish.backgroundTintList = ColorStateList.valueOf(currentPalette.surfaceElevated)
+                btnPublish.setTextColor(currentPalette.textMuted)
+                btnPublish.alpha = 1.0f
+            }
             
             updateClipTimeDisplay()
             updateTrimMarkers()
@@ -724,8 +751,10 @@ class ClipManager(
     }
 
     private fun showClipCreatedSheet(clipId: String, channelSlug: String, thumbnailUrl: String, durationSecs: Int, title: String) {
+        val palette = ThemeEngine.resolve(activity, prefs)
         val dialog = BottomSheetDialog(activity, R.style.BottomSheetDialogTheme)
         val sheetView = activity.layoutInflater.inflate(R.layout.bottom_sheet_clip_created, null)
+        ThemeEngine.applyToViewTree(sheetView, palette)
         dialog.setContentView(sheetView)
 
         val clipUrl = "https://kick.com/$channelSlug/clips/$clipId"
@@ -733,6 +762,10 @@ class ClipManager(
         val btnCopy = sheetView.findViewById<android.widget.ImageButton>(R.id.btnCopyUrl)
         val btnShare = sheetView.findViewById<com.google.android.material.button.MaterialButton>(R.id.btnShareClip)
         val btnOpenClip = sheetView.findViewById<com.google.android.material.button.MaterialButton>(R.id.btnOpenClip)
+        btnShare.backgroundTintList = ColorStateList.valueOf(palette.accent)
+        btnShare.setTextColor(palette.onAccent)
+        btnOpenClip.backgroundTintList = ColorStateList.valueOf(palette.surfaceElevated)
+        btnOpenClip.setTextColor(palette.textPrimary)
         val btnClose = sheetView.findViewById<android.widget.ImageButton>(R.id.btnCloseSuccess)
         val imgThumbnail = sheetView.findViewById<android.widget.ImageView>(R.id.clipThumbnail)
         val txtDuration = sheetView.findViewById<android.widget.TextView>(R.id.clipDuration)
@@ -798,6 +831,7 @@ class ClipManager(
         }
 
         btnClose.setOnClickListener { dialog.dismiss() }
+        ThemeEngine.styleBottomSheet(dialog, palette)
         dialog.show()
     }
 

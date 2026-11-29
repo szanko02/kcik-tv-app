@@ -8,6 +8,7 @@
  */
 package dev.xacnio.kciktv.mobile.ui.search
 
+import android.content.res.ColorStateList
 import android.util.Log
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -18,6 +19,8 @@ import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.model.SearchResultItem
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
 import dev.xacnio.kciktv.shared.ui.adapter.SearchResultAdapter
+import dev.xacnio.kciktv.shared.ui.theme.AppThemePalette
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import kotlinx.coroutines.Dispatchers
@@ -76,6 +79,7 @@ class SearchUiManager(private val activity: MobilePlayerActivity) {
         }
 
         updateSearchHistoryUI() // Initial load
+        applyTheme(ThemeEngine.resolve(activity, prefs))
 
         binding.searchInput.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_SEARCH) {
@@ -112,7 +116,7 @@ class SearchUiManager(private val activity: MobilePlayerActivity) {
         } else {
             binding.searchHistoryContainer.visibility = View.VISIBLE
             binding.searchHistoryRecyclerView.layoutManager = LinearLayoutManager(activity)
-            binding.searchHistoryRecyclerView.adapter = dev.xacnio.kciktv.shared.ui.adapter.SearchHistoryAdapter(history) { item ->
+            val historyAdapter = SearchHistoryAdapter(history) { item ->
                 when (item.type) {
                     "query" -> {
                         val query = item.query ?: ""
@@ -135,6 +139,8 @@ class SearchUiManager(private val activity: MobilePlayerActivity) {
                     }
                 }
             }
+            historyAdapter.updateThemeColor(ThemeEngine.resolveAccentColor(activity, prefs))
+            binding.searchHistoryRecyclerView.adapter = historyAdapter
         }
         
         // Initial visibility states for other containers
@@ -175,7 +181,7 @@ class SearchUiManager(private val activity: MobilePlayerActivity) {
                     } else {
                         binding.searchResultsRecyclerView.visibility = View.VISIBLE
                         binding.searchResultsRecyclerView.layoutManager = LinearLayoutManager(activity)
-                        binding.searchResultsRecyclerView.adapter = dev.xacnio.kciktv.shared.ui.adapter.SearchResultAdapter(searchResults, activity.prefs.themeColor) { item ->
+                        binding.searchResultsRecyclerView.adapter = dev.xacnio.kciktv.shared.ui.adapter.SearchResultAdapter(searchResults, ThemeEngine.resolve(activity, activity.prefs).accent) { item ->
                             hideKeyboard()
                             when (item) {
                                 is SearchResultItem.ChannelResult -> {
@@ -204,6 +210,15 @@ class SearchUiManager(private val activity: MobilePlayerActivity) {
             }
         }
     }
+    fun applyTheme(palette: AppThemePalette) {
+        (binding.searchResultsRecyclerView.adapter as? SearchResultAdapter)?.updateThemeColor(palette.accent)
+        (binding.searchHistoryRecyclerView.adapter as? SearchHistoryAdapter)?.updateThemeColor(palette.accent)
+        binding.searchLoading.indeterminateTintList = ColorStateList.valueOf(palette.accent)
+        binding.searchContainer.getChildAt(1)?.setBackgroundColor(
+            if (palette.isMaterialYou) palette.surface else 0xFF1A1A1A.toInt()
+        )
+    }
+
     fun closeSearch() {
         binding.searchContainer.visibility = View.GONE
         binding.searchInput.setText("")

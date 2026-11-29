@@ -10,6 +10,7 @@
  */
 package dev.xacnio.kciktv.mobile.ui.feed
 
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.view.LayoutInflater
@@ -27,6 +28,7 @@ import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.model.ClipPlayDetails
 import dev.xacnio.kciktv.databinding.LayoutFeedClipBinding
 import jp.wasabeef.glide.transformations.BlurTransformation
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.util.Constants
 
 class ClipFeedAdapter(
@@ -217,7 +219,8 @@ class ClipFeedAdapter(
 
                 override fun onStartTrackingTouch(seekBar: SeekBar?) {
                     isSeeking = true
-                    seekBar?.thumbTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.parseColor("#53FC18"))
+                    val accent = dev.xacnio.kciktv.shared.ui.theme.ThemeEngine.resolve(binding.root.context).accent
+                    seekBar?.thumbTintList = android.content.res.ColorStateList.valueOf(accent)
                 }
 
                 override fun onStopTrackingTouch(seekBar: SeekBar?) {
@@ -287,6 +290,10 @@ class ClipFeedAdapter(
 
         fun bind(clip: ClipPlayDetails) {
             val context = binding.root.context
+            val palette = ThemeEngine.resolve(context)
+            ThemeEngine.applyToView(binding.clipSeekBar, palette)
+            binding.root.findViewById<android.widget.ProgressBar>(R.id.clipLoadingSpinner)?.indeterminateTintList =
+                ColorStateList.valueOf(palette.accent)
             
             // Apply tablet/portrait width constraint for vertical feed
             applyFeedWidthConstraint()

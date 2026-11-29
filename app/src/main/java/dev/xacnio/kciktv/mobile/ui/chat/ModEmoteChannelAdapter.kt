@@ -9,6 +9,7 @@ import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
 import dev.xacnio.kciktv.R
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 
 data class ModEmoteChannelItem(
     val slug: String,
@@ -43,8 +44,10 @@ class ModEmoteChannelAdapter(
     }
 
     override fun onBindViewHolder(holder: VH, position: Int) {
+        val palette = ThemeEngine.resolve(holder.itemView.context)
         val item = items[position]
         holder.name.text = item.username
+        holder.name.setTextColor(palette.textPrimary)
 
         Glide.with(holder.avatar.context)
             .load(item.profilePic)
@@ -60,9 +63,7 @@ class ModEmoteChannelAdapter(
             holder.action.setOnClickListener { onRemove(item) }
         } else {
             holder.action.setImageResource(R.drawable.ic_person_add)
-            holder.action.setColorFilter(
-                android.graphics.Color.parseColor("#53FC18")
-            )
+            holder.action.setColorFilter(palette.accent)
             holder.action.setOnClickListener { onAdd(item) }
         }
     }

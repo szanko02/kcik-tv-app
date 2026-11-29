@@ -21,9 +21,15 @@ import dev.xacnio.kciktv.shared.util.Constants
 
 class SearchResultAdapter(
     private val items: List<SearchResultItem>,
-    private val themeColor: Int = 0xFF53FC18.toInt(), // Default green
+    private var themeColor: Int = 0xFF53FC18.toInt(), // Default green
     private val onItemClick: (SearchResultItem) -> Unit
 ) : RecyclerView.Adapter<SearchResultAdapter.ViewHolder>() {
+
+    fun updateThemeColor(color: Int) {
+        if (themeColor == color) return
+        themeColor = color
+        notifyDataSetChanged()
+    }
 
     inner class ViewHolder(view: View) : RecyclerView.ViewHolder(view) {
         val icon: ImageView = view.findViewById(R.id.resultIcon)

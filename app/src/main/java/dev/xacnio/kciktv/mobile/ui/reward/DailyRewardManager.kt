@@ -43,6 +43,7 @@ import dev.xacnio.kciktv.shared.data.model.ChallengeDropTableEntry
 import dev.xacnio.kciktv.shared.data.model.DailyChallenge
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
 import dev.xacnio.kciktv.shared.data.repository.ChannelRepository
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.util.VibrationUtils
 import kotlinx.coroutines.launch
 import java.math.BigDecimal
@@ -203,6 +204,15 @@ class DailyRewardManager(
         activity.window.navigationBarColor = Color.BLACK
 
         val dialogView = LayoutInflater.from(activity).inflate(R.layout.dialog_daily_reward, null)
+        val palette = ThemeEngine.resolve(activity, prefs)
+        ThemeEngine.applyToViewTree(dialogView, palette)
+        dialogView.findViewById<ImageView>(R.id.rewardHeaderIcon)?.imageTintList =
+            android.content.res.ColorStateList.valueOf(palette.accent)
+        dialogView.findViewById<ProgressBar>(R.id.rewardLoadingProgress)?.indeterminateTintList =
+            android.content.res.ColorStateList.valueOf(palette.accent)
+        dialogView.findViewById<ProgressBar>(R.id.rewardLockedProgressBar)?.progressTintList =
+            android.content.res.ColorStateList.valueOf(palette.accent)
+        dialogView.findViewById<TextView>(R.id.rewardConsolationText)?.setTextColor(palette.accent)
         // Plain Dialog, not MaterialAlertDialogBuilder — its content wrapper won't reliably
         // stretch to fill the screen, which a full-bleed scrim needs.
         val dialog = android.app.Dialog(activity, R.style.Theme_KcikTV_Dialog)
@@ -523,6 +533,7 @@ class DailyRewardManager(
         if (zoomDialog?.isShowing == true) return
 
         val zoomView = LayoutInflater.from(activity).inflate(R.layout.dialog_daily_reward_card_zoom, null)
+        ThemeEngine.applyToViewTree(zoomView, ThemeEngine.resolve(activity, prefs))
         // Plain Dialog, not MaterialAlertDialogBuilder — its content wrapper won't reliably
         // stretch to fill the screen.
         val dialog = android.app.Dialog(activity, R.style.Theme_KcikTV_Dialog)
@@ -1015,10 +1026,11 @@ class DailyRewardManager(
     private fun showReadyToClaimState(dialogView: View, challenge: DailyChallenge) {
         resetCardStateViews(dialogView)
 
+        val palette = ThemeEngine.resolve(activity, prefs)
         dialogView.findViewById<Button>(R.id.btnClaimDailyReward).apply {
             text = activity.getString(R.string.daily_reward_claim_button)
-            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#53FC18"))
-            setTextColor(Color.BLACK)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(palette.accent)
+            setTextColor(palette.onAccent)
             isEnabled = true
             setOnClickListener { performClaim(dialogView, challenge) }
         }
@@ -1161,7 +1173,13 @@ class DailyRewardManager(
     private fun showRarityPopup(anchor: View, dropTable: List<ChallengeDropTableEntry>) {
         rarityPopup?.dismiss()
 
+        val palette = ThemeEngine.resolve(activity, prefs)
+        val density = activity.resources.displayMetrics.density
         val popupView = LayoutInflater.from(activity).inflate(R.layout.popup_reward_rarity, null)
+        ThemeEngine.applyToViewTree(popupView, palette)
+        if (palette.isMaterialYou) {
+            popupView.background = ThemeEngine.makeRoundedBg(palette.surfaceElevated, 16f, density, palette.divider, 1f)
+        }
         val container = popupView.findViewById<LinearLayout>(R.id.rarityRowsContainer)
         val dropByRarity = dropTable.associateBy { it.rarity.lowercase(Locale.US) }
 
@@ -1186,14 +1204,14 @@ class DailyRewardManager(
             applyRarityBackground(square, rarity)
             val nameText = TextView(activity).apply {
                 text = activity.getString(rarityNameRes(rarity))
-                setTextColor(Color.WHITE)
+                setTextColor(palette.textPrimary)
                 textSize = 12f
                 maxLines = 1
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
             val percentText = TextView(activity).apply {
                 text = formatPercent(entry.percent)
-                setTextColor(Color.parseColor("#AAAAAA"))
+                setTextColor(palette.textSecondary)
                 textSize = 12f
             }
             row.addView(square)
@@ -1248,6 +1266,7 @@ class DailyRewardManager(
     }
 
     private fun applyRarityBackground(view: View, rarity: String) {
+        view.tag = "theme_ignore"
         if (rarity == "mythic") {
             view.setBackgroundResource(R.drawable.bg_rarity_mythic)
         } else {

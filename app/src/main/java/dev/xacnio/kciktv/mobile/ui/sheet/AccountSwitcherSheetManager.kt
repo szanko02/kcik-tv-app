@@ -1,12 +1,15 @@
 package dev.xacnio.kciktv.mobile.ui.sheet
 
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
+import androidx.core.widget.ImageViewCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
@@ -15,15 +18,20 @@ import dev.xacnio.kciktv.mobile.LoginActivity
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences.StoredAccount
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 
 class AccountSwitcherSheetManager(private val activity: MobilePlayerActivity) {
 
     private val prefs get() = activity.prefs
 
     fun show() {
+        val palette = ThemeEngine.resolve(activity, prefs)
         val sheet = BottomSheetDialog(activity, R.style.BottomSheetDialogTheme)
         val view = activity.layoutInflater.inflate(R.layout.bottom_sheet_account_switcher, null)
         sheet.setContentView(view)
+        ThemeEngine.applyToViewTree(view, palette)
+        ThemeEngine.styleBottomSheet(sheet, palette)
+        activity.trackBottomSheet(sheet)
 
         val recycler = view.findViewById<RecyclerView>(R.id.accountSwitcherRecycler)
         val addBtn = view.findViewById<LinearLayout>(R.id.btnAddAccount)
@@ -39,8 +47,18 @@ class AccountSwitcherSheetManager(private val activity: MobilePlayerActivity) {
                     activity.authManager.switchActiveAccount(acc.userId)
                 },
                 onRemove = { acc ->
-                    prefs.removeAccount(acc.userId)
-                    refresh()
+                    val safeName = acc.username.takeIf { it.isNotBlank() } ?: "Guest"
+                    val dlg = AlertDialog.Builder(activity)
+                        .setTitle(R.string.remove)
+                        .setMessage(safeName)
+                        .setPositiveButton(R.string.remove) { _, _ ->
+                            prefs.removeAccount(acc.userId)
+                            refresh()
+                        }
+                        .setNegativeButton(R.string.cancel, null)
+                        .create()
+                    ThemeEngine.styleAlertDialog(dlg, ThemeEngine.resolve(activity, prefs))
+                    dlg.show()
                 }
             )
         }
@@ -76,6 +94,9 @@ class AccountSwitcherSheetManager(private val activity: MobilePlayerActivity) {
         override fun onBindViewHolder(holder: VH, position: Int) {
             val acc = accounts[position]
             val isActive = acc.userId == activeId
+            val palette = ThemeEngine.resolve(holder.view.context)
+            ThemeEngine.applyToViewTree(holder.view, palette)
+            ImageViewCompat.setImageTintList(holder.activeTick, ColorStateList.valueOf(palette.accent))
 
             val safeName = acc.username.takeIf { it.isNotBlank() } ?: "Guest"
             holder.username.text = safeName

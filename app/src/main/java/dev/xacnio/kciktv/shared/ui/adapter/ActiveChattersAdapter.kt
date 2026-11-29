@@ -24,6 +24,7 @@ import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.model.ActiveChatter
 import dev.xacnio.kciktv.shared.data.model.ChatBadge
 import dev.xacnio.kciktv.shared.data.model.ChatBadgeV2
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.ui.utils.BadgeRenderUtils
 
 class ActiveChattersAdapter(
@@ -77,14 +78,18 @@ class ActiveChattersAdapter(
         private val summary: TextView = itemView.findViewById(R.id.activeChatterHeaderSummary)
 
         fun bind(item: Item.Header) {
+            val palette = ThemeEngine.resolve(itemView.context)
             title.text = item.title
+            title.setTextColor(palette.textSecondary)
             chevron.setImageResource(
                 if (item.collapsed) R.drawable.ic_chevron_right else R.drawable.ic_chevron_down
             )
+            chevron.imageTintList = android.content.res.ColorStateList.valueOf(palette.textSecondary)
             itemView.setOnClickListener { onSectionToggle(item.sectionKey) }
             summary.text = itemView.context.getString(
                 R.string.active_chatters_summary, item.chatters, item.messages
             )
+            summary.setTextColor(palette.textMuted)
 
             if (item.badgeV1 == null && item.badgeV2 == null) {
                 badge.removeAllViews()
@@ -111,16 +116,10 @@ class ActiveChattersAdapter(
 
         fun bind(chatter: ActiveChatter) {
             val context = itemView.context
+            val palette = ThemeEngine.resolve(context)
 
             username.text = chatter.username
-            username.setTextColor(
-                try {
-                    chatter.sender.color?.let { Color.parseColor(it) }
-                        ?: ContextCompat.getColor(context, R.color.brand_green)
-                } catch (_: Exception) {
-                    ContextCompat.getColor(context, R.color.brand_green)
-                }
-            )
+            username.setTextColor(ThemeEngine.resolveChatterColor(chatter.sender.color, palette))
 
             messageCount.text = chatter.messageCount.toString()
             messageCount.contentDescription = context.getString(

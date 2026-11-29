@@ -33,6 +33,10 @@ class PipStateManager(private val activity: MobilePlayerActivity) {
     private var wasMiniPlayerModeBeforePip = false
     private var wasSettingsVisibleBeforePip = false
     private var wasPredictionVisibleBeforePip = false
+    private var wasPollVisibleBeforePip = false
+    private var wasPinnedMessageVisibleBeforePip = false
+    private var wasEmoteComboVisibleBeforePip = false
+    private var wasFloatingEmoteVisibleBeforePip = false
     private var wasFullscreenBeforePip = false
     private var wasTheatreModeBeforePip = false
 
@@ -95,15 +99,35 @@ class PipStateManager(private val activity: MobilePlayerActivity) {
             wasMiniPlayerModeBeforePip = activity.miniPlayerManager.isMiniPlayerMode
         }
         wasSettingsVisibleBeforePip = activity.isSettingsVisible
-        wasPredictionVisibleBeforePip = binding.predictionContainer.visibility == View.VISIBLE
         wasFullscreenBeforePip = activity.isFullscreen
         wasTheatreModeBeforePip = activity.fullscreenToggleManager.isTheatreMode
         screenBeforePip = activity.currentScreen
 
+        // Capture overlay visibilities before hiding (account for Theatre Mode if
+        // FullscreenToggleManager.onEnterPipMode() already ran first in system auto-PiP)
+        wasPredictionVisibleBeforePip = binding.predictionContainer.visibility == View.VISIBLE ||
+            (wasTheatreModeBeforePip && activity.chatStateManager.currentPrediction != null)
+        wasPollVisibleBeforePip = binding.pollContainer.visibility == View.VISIBLE ||
+            (wasTheatreModeBeforePip && activity.chatStateManager.currentPoll != null)
+        wasPinnedMessageVisibleBeforePip = binding.pinnedMessageContainer.visibility == View.VISIBLE ||
+            (wasTheatreModeBeforePip && activity.chatStateManager.isPinnedMessageActive)
+        wasEmoteComboVisibleBeforePip = binding.emoteComboContainer.visibility == View.VISIBLE ||
+            wasTheatreModeBeforePip
+        wasFloatingEmoteVisibleBeforePip = binding.floatingEmoteContainer.visibility == View.VISIBLE ||
+            wasTheatreModeBeforePip
+
         Log.d(TAG, "enterPipMode: wasMini=$wasMiniPlayerModeBeforePip, wasFullscreen=$wasFullscreenBeforePip, wasTheatre=$wasTheatreModeBeforePip, screen=$screenBeforePip")
 
-        // Dismiss all open bottom sheets
+        // Ensure FullscreenToggleManager snapshots pre-PiP layout params BEFORE PipStateManager
+        // mutates videoContainer (guarded idempotently inside FullscreenToggleManager).
+        activity.fullscreenToggleManager.onEnterPipMode()
+
+        // Dismiss all open bottom sheets and custom video/chat settings panels
         activity.dismissAllBottomSheets()
+        activity.videoSettingsDialogManager.dismissPanelImmediate()
+        if (activity.chatSettingsSheetManager.isPanelShowing()) {
+            activity.chatSettingsSheetManager.dismissPanel()
+        }
 
         // Hide settings bottom sheet if visible
         if (activity.isSettingsVisible) {
@@ -123,6 +147,9 @@ class PipStateManager(private val activity: MobilePlayerActivity) {
         binding.homeScreenContainer.root.visibility = View.GONE
         binding.browseScreenContainer.root.visibility = View.GONE
         binding.followingScreenContainer.root.visibility = View.GONE
+        binding.categoryDetailsContainer.root.visibility = View.GONE
+        binding.collectiblesContainer.root.visibility = View.GONE
+        binding.dropsContainer.root.visibility = View.GONE
         binding.searchContainer.visibility = View.GONE
         binding.bottomSheetCoordinator.visibility = View.GONE
         binding.playPauseOverlay.visibility = View.GONE
@@ -130,6 +157,9 @@ class PipStateManager(private val activity: MobilePlayerActivity) {
         binding.videoTopBar.visibility = View.GONE
         binding.infoPanel.visibility = View.GONE
         binding.pinnedGiftsBlur.visibility = View.GONE
+        binding.pinnedMessageContainer.visibility = View.GONE
+        binding.emoteComboContainer.visibility = View.GONE
+        binding.floatingEmoteContainer.visibility = View.GONE
         binding.predictionContainer.visibility = View.GONE
         binding.pollContainer.visibility = View.GONE
         binding.errorOverlay.visibility = View.GONE
@@ -147,7 +177,10 @@ class PipStateManager(private val activity: MobilePlayerActivity) {
             it.topToTop = ConstraintLayout.LayoutParams.PARENT_ID
             it.startToStart = ConstraintLayout.LayoutParams.PARENT_ID
             it.endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
+            it.endToStart = ConstraintLayout.LayoutParams.UNSET
             it.dimensionRatio = null
+            it.verticalBias = 0.5f
+            it.horizontalBias = 0.5f
             // Clear all margins that mini player mode might have set
             it.setMargins(0, 0, 0, 0)
             binding.videoContainer.layoutParams = it
@@ -176,6 +209,7 @@ class PipStateManager(private val activity: MobilePlayerActivity) {
 
     private fun exitPipMode() {
         isCurrentlyInPipMode = false
+        activity.fullscreenToggleManager.onExitPipMode()
         
         // Resume UI updates and flush buffer.
         // resumeChatUi() may return early if onStart() already cleared isChatUiPaused while
@@ -236,9 +270,21 @@ class PipStateManager(private val activity: MobilePlayerActivity) {
             binding.bottomNavGradient.visibility = View.GONE
         }
 
-        // Restore prediction panel if it was visible
+        // Restore overlays that were visible before PiP
         if (wasPredictionVisibleBeforePip) {
             binding.predictionContainer.visibility = View.VISIBLE
+        }
+        if (wasPollVisibleBeforePip) {
+            binding.pollContainer.visibility = View.VISIBLE
+        }
+        if (wasPinnedMessageVisibleBeforePip) {
+            binding.pinnedMessageContainer.visibility = View.VISIBLE
+        }
+        if (wasEmoteComboVisibleBeforePip) {
+            binding.emoteComboContainer.visibility = View.VISIBLE
+        }
+        if (wasFloatingEmoteVisibleBeforePip) {
+            binding.floatingEmoteContainer.visibility = View.VISIBLE
         }
 
         // 1. First, restore the background screen based on original context
@@ -336,11 +382,15 @@ class PipStateManager(private val activity: MobilePlayerActivity) {
                 videoParams?.let {
                     it.height = 0
                     it.width = 0
-                    it.dimensionRatio = "16:9"
+                    it.dimensionRatio = "H,16:9"
                     it.topToTop = ConstraintLayout.LayoutParams.PARENT_ID
                     it.startToStart = ConstraintLayout.LayoutParams.PARENT_ID
                     it.endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
-                    it.bottomToBottom = ConstraintLayout.LayoutParams.UNSET
+                    it.endToStart = ConstraintLayout.LayoutParams.UNSET
+                    it.bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID
+                    it.verticalBias = 0.0f
+                    it.horizontalBias = 0.5f
+                    it.setMargins(0, 0, 0, 0)
                     binding.videoContainer.layoutParams = it
                 }
             }
@@ -374,6 +424,11 @@ class PipStateManager(private val activity: MobilePlayerActivity) {
         wasProfileVisibleBeforePip = false
         wasMiniPlayerModeBeforePip = false
         wasSettingsVisibleBeforePip = false
+        wasPredictionVisibleBeforePip = false
+        wasPollVisibleBeforePip = false
+        wasPinnedMessageVisibleBeforePip = false
+        wasEmoteComboVisibleBeforePip = false
+        wasFloatingEmoteVisibleBeforePip = false
         wasFullscreenBeforePip = false
         wasTheatreModeBeforePip = false
 

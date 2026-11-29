@@ -13,6 +13,7 @@ import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.model.ChannelEvent
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -37,8 +38,6 @@ enum class ActivityEventCategory(val eventTypes: Set<String>) {
 
 class ActivityFeedAdapter(private val context: Context) :
     RecyclerView.Adapter<ActivityFeedAdapter.EventViewHolder>() {
-
-    private val GREEN_COLOR = Color.parseColor("#53fc18")
 
     private var allEvents = listOf<ChannelEvent>()
     private val displayedEvents = mutableListOf<ChannelEvent>()
@@ -90,11 +89,16 @@ class ActivityFeedAdapter(private val context: Context) :
         private val time: TextView = itemView.findViewById(R.id.eventTime)
 
         fun bind(event: ChannelEvent) {
+            val palette = ThemeEngine.resolve(itemView.context)
+            val accentColor = palette.accent
             val username = event.eventData?.user?.username ?: "Unknown"
             val eventType = event.eventType ?: ""
 
             icon.clearColorFilter()
             emoji.visibility = View.GONE
+            title.setTextColor(palette.textPrimary)
+            subtitle.setTextColor(palette.textSecondary)
+            time.setTextColor(palette.textMuted)
 
             when (eventType) {
                 "FollowerAdded" -> {
@@ -106,14 +110,14 @@ class ActivityFeedAdapter(private val context: Context) :
                 }
                 "FollowerDeleted" -> {
                     icon.setImageResource(R.drawable.ic_heart_outline)
-                    icon.setColorFilter(Color.GRAY)
+                    icon.setColorFilter(palette.textMuted)
                     title.text = username
                     subtitle.text = context.getString(R.string.activity_feed_unfollowed)
                     subtitle.visibility = View.VISIBLE
                 }
                 "SubscriptionNew" -> {
                     icon.setImageResource(R.drawable.ic_celebration_popper)
-                    icon.setColorFilter(GREEN_COLOR)
+                    icon.setColorFilter(accentColor)
                     title.text = buildString { append(username); append(" "); append(context.getString(R.string.activity_feed_subscribed)) }
                     subtitle.visibility = View.GONE
                     emoji.text = "🎉"
@@ -122,13 +126,13 @@ class ActivityFeedAdapter(private val context: Context) :
                 "SubscriptionRenewed" -> {
                     val total = event.eventData?.subscription?.total ?: 1
                     icon.setImageResource(R.drawable.ic_celebration_popper)
-                    icon.setColorFilter(GREEN_COLOR)
+                    icon.setColorFilter(accentColor)
                     title.text = buildString { append(username); append(" "); append(context.getString(R.string.activity_feed_resubscribed)) }
                     val baseStr = if (total == 1)
                         context.getString(R.string.activity_feed_months, total)
                     else
                         context.getString(R.string.activity_feed_months_plural, total)
-                    subtitle.text = colorizeToken(baseStr, total.toString(), GREEN_COLOR)
+                    subtitle.text = colorizeToken(baseStr, total.toString(), accentColor)
                     subtitle.visibility = View.VISIBLE
                     emoji.text = "🎊"
                     emoji.visibility = View.VISIBLE
@@ -136,7 +140,7 @@ class ActivityFeedAdapter(private val context: Context) :
                 "CelebrationConsumed" -> {
                     val total = event.eventData?.subscription?.total ?: 1
                     icon.setImageResource(R.drawable.ic_celebration_popper)
-                    icon.setColorFilter(GREEN_COLOR)
+                    icon.setColorFilter(accentColor)
                     title.text = username
                     val baseStr = if (total == 1)
                         context.getString(R.string.activity_feed_celebrates, total)
@@ -144,7 +148,7 @@ class ActivityFeedAdapter(private val context: Context) :
                         context.getString(R.string.activity_feed_celebrates_plural, total)
                     // Colorize "X month(s)" part
                     val monthToken = if (total == 1) "$total month" else "$total months"
-                    subtitle.text = colorizeToken(baseStr, monthToken, GREEN_COLOR)
+                    subtitle.text = colorizeToken(baseStr, monthToken, accentColor)
                     subtitle.visibility = View.VISIBLE
                     emoji.text = "🎉"
                     emoji.visibility = View.VISIBLE
@@ -179,7 +183,7 @@ class ActivityFeedAdapter(private val context: Context) :
                 }
                 else -> {
                     icon.setImageResource(R.drawable.ic_info)
-                    icon.setColorFilter(Color.WHITE)
+                    icon.setColorFilter(palette.textPrimary)
                     title.text = username
                     subtitle.text = eventType
                     subtitle.visibility = View.VISIBLE

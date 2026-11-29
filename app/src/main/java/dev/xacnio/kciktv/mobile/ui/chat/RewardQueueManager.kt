@@ -34,6 +34,8 @@ import dev.xacnio.kciktv.shared.data.model.RewardRedemption
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
 import dev.xacnio.kciktv.shared.ui.adapter.RewardChipAdapter
 import dev.xacnio.kciktv.shared.ui.adapter.RewardRedemptionAdapter
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
+import androidx.core.widget.CompoundButtonCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -131,9 +133,12 @@ class RewardQueueManager(
     // --- Sheet -------------------------------------------------------------------------------
 
     fun showSheet() {
+        val palette = ThemeEngine.resolve(activity, prefs)
         val dialog = BottomSheetDialog(activity, R.style.Theme_KcikTV_Dialog)
         val view = activity.layoutInflater.inflate(R.layout.bottom_sheet_reward_queue, null)
         dialog.setContentView(view)
+        activity.trackBottomSheet(dialog)
+        ThemeEngine.styleBottomSheet(dialog, palette)
 
         dialog.setCancelable(false)
 
@@ -174,11 +179,16 @@ class RewardQueueManager(
         pauseRow = view.findViewById(R.id.rewardPauseRow)
         pauseDivider = view.findViewById(R.id.rewardPauseDivider)
 
-        pauseSwitch?.setOnCheckedChangeListener { _, checked ->
-            if (!pauseSwitchUpdating) {
-                activeFilter?.let { handlePauseToggle(it, checked) }
+        pauseSwitch?.apply {
+            trackTintList = ThemeEngine.makeSwitchTrackTint(palette)
+            thumbTintList = ThemeEngine.makeSwitchThumbTint(palette)
+            setOnCheckedChangeListener { _, checked ->
+                if (!pauseSwitchUpdating) {
+                    activeFilter?.let { handlePauseToggle(it, checked) }
+                }
             }
         }
+        selectAllCheckbox?.let { CompoundButtonCompat.setButtonTintList(it, ThemeEngine.makeCheckableTint(palette)) }
 
         // Panel 0 — reward list
         val chipsRecycler = view.findViewById<RecyclerView>(R.id.rewardChipsRecycler)
@@ -216,6 +226,7 @@ class RewardQueueManager(
         view.findViewById<View>(R.id.rewardQueueRefreshButton)?.setOnClickListener { refresh() }
 
         dialog.setOnDismissListener {
+            activity.activeBottomSheets.remove(dialog)
             chipAdapter = null
             redemptionAdapter = null
             emptyState = null

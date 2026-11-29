@@ -9,6 +9,7 @@
 package dev.xacnio.kciktv.shared.ui.chat
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.transition.Slide
 import android.transition.TransitionManager
 import android.view.Gravity
@@ -26,6 +27,8 @@ import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
 import dev.xacnio.kciktv.shared.data.repository.ChannelRepository
 import dev.xacnio.kciktv.shared.data.model.ChannelItem
+import dev.xacnio.kciktv.shared.ui.theme.AppThemePalette
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -43,6 +46,7 @@ class ChatRulesManager(
     private val prefs: AppPreferences
 ) {
     private var rulesView: View? = null
+    private var currentIsForced: Boolean = false
     private var currentSlug: String? = null
     private var currentRulesHash: String? = null
     private val cachedRules = mutableMapOf<String, String>()
@@ -162,6 +166,7 @@ class ChatRulesManager(
         val inflater = LayoutInflater.from(context)
         val view = inflater.inflate(R.layout.view_chat_rules, rootContainer, false)
         rulesView = view
+        currentIsForced = isForced
 
         // Setup View
         val iconView = view.findViewById<ImageView>(R.id.chatRulesChannelIcon)
@@ -200,7 +205,7 @@ class ChatRulesManager(
                     override fun updateDrawState(ds: android.text.TextPaint) {
                         super.updateDrawState(ds)
                         ds.isUnderlineText = false
-                        ds.color = 0xFF53FC18.toInt()
+                        ds.color = ThemeEngine.resolve(context, prefs).accent
                     }
                 }
                 spannable.setSpan(clickableSpan, start, end, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -220,11 +225,10 @@ class ChatRulesManager(
         
         if (isForced) {
             btnAgree.text = context.getString(R.string.chat_rules_close)
-            btnAgree.setBackgroundColor(0xFF444444.toInt())
-            btnAgree.setTextColor(0xFFFFFFFF.toInt())
         } else {
             btnAgree.text = context.getString(R.string.chat_rules_agree)
         }
+        applyThemeIfShowing(ThemeEngine.resolve(context, prefs))
 
         btnAgree.setOnClickListener {
             if (!isForced && currentSlug != null && currentRulesHash != null) {
@@ -264,6 +268,21 @@ class ChatRulesManager(
         view.layoutParams = params
     }
 
+    fun applyThemeIfShowing(palette: AppThemePalette = ThemeEngine.resolve(context, prefs)) {
+        val view = rulesView ?: return
+        ThemeEngine.applyToViewTree(view, palette)
+        view.findViewById<MaterialButton>(R.id.btnAgreeRules)?.let { btnAgree ->
+            if (currentIsForced) {
+                btnAgree.backgroundTintList = ColorStateList.valueOf(palette.surfaceElevated)
+                btnAgree.setTextColor(palette.textPrimary)
+            } else {
+                btnAgree.backgroundTintList = ColorStateList.valueOf(palette.accent)
+                btnAgree.setTextColor(palette.onAccent)
+            }
+        }
+        view.findViewById<TextView>(R.id.chatRulesText)?.invalidate()
+    }
+
     fun dismiss() {
         rulesView?.let { view ->
             val transition = Slide(Gravity.BOTTOM)
@@ -272,6 +291,7 @@ class ChatRulesManager(
             TransitionManager.beginDelayedTransition(rootContainer, transition)
             rootContainer.removeView(view)
             rulesView = null
+            currentIsForced = false
         }
     }
     

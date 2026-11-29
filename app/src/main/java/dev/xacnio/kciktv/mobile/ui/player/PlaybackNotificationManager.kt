@@ -30,6 +30,7 @@ import dev.xacnio.kciktv.shared.PlaybackService
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.model.ChannelItem
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 
 /**
  * Manages media playback notifications for background/PiP playback.
@@ -145,7 +146,7 @@ class PlaybackNotificationManager(
 
             NotificationCompat.Builder(activity, CHANNEL_ID)
                 .setSmallIcon(getThemeIconRes())
-                .setColor(prefs.themeColor)
+                .setColor(ThemeEngine.resolveAccentColor(activity, prefs))
                 .setWhen(System.currentTimeMillis())
                 .setCustomContentView(remoteViewsCollapsed)
                 .setCustomBigContentView(remoteViewsExpanded)
@@ -190,7 +191,7 @@ class PlaybackNotificationManager(
                 .setContentTitle(channel?.username ?: "KCIKTV")
                 .setContentText(notifSubtitle)
                 .setLargeIcon(currentProfileBitmap)
-                .setColor(prefs.themeColor)
+                .setColor(ThemeEngine.resolveAccentColor(activity, prefs))
                 .addAction(NotificationCompat.Action(         // action 0: mute (left)
                     if (isMuted) R.drawable.ic_volume_off else R.drawable.ic_volume,
                     if (isMuted) "Unmute" else "Mute",

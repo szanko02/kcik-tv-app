@@ -17,8 +17,8 @@ import androidx.fragment.app.DialogFragment
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
-import dev.xacnio.kciktv.mobile.ui.dialog.LoyaltyPointsBottomSheet
-import dev.xacnio.kciktv.R
+import dev.xacnio.kciktv.shared.ui.theme.AppThemePalette
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 
 /**
  * Manages bottom sheet tracking and dismissal.
@@ -34,7 +34,7 @@ class BottomSheetManager(private val activity: MobilePlayerActivity) {
      */
     fun dismissAllBottomSheets() {
         // Dismiss all tracked bottom sheets
-        activity.activeBottomSheets.forEach { sheet ->
+        activity.activeBottomSheets.toList().forEach { sheet ->
             try {
                 if (sheet.isShowing) {
                     sheet.dismiss()
@@ -72,31 +72,78 @@ class BottomSheetManager(private val activity: MobilePlayerActivity) {
     }
 
     /**
-     * Tracks a bottom sheet for later dismissal.
+     * Tracks a bottom sheet for later dismissal and applies fullscreen + Material You theme styling.
      */
     fun trackBottomSheet(sheet: BottomSheetDialog) {
-        activity.activeBottomSheets.add(sheet)
+        if (!activity.activeBottomSheets.contains(sheet)) {
+            activity.activeBottomSheets.add(sheet)
+        }
         sheet.setOnDismissListener {
             activity.activeBottomSheets.remove(sheet)
         }
-        // Configure for fullscreen/landscape mode if needed
         configureForFullscreen(sheet)
     }
 
     /**
-     * Configures a BottomSheetDialog to display properly in fullscreen/landscape mode.
-     * This ensures the dialog appears above the video player and expands fully.
+     * Re-applies the active theme palette to all showing bottom sheets and dialog fragments.
+     */
+    fun applyThemeToTrackedSheets(
+        palette: AppThemePalette = ThemeEngine.resolve(activity, activity.prefs)
+    ) {
+        activity.activeBottomSheets.toList().forEach { sheet ->
+            if (sheet.isShowing) {
+                ThemeEngine.styleBottomSheet(sheet, palette)
+            }
+        }
+
+        activity.supportFragmentManager.fragments.forEach { frag ->
+            if (frag is DialogFragment) {
+                val dlg = frag.dialog
+                if (dlg?.isShowing == true) {
+                    if (dlg is BottomSheetDialog) {
+                        ThemeEngine.styleBottomSheet(dlg, palette)
+                    } else {
+                        ThemeEngine.applyToViewTree(dlg.window?.decorView, palette)
+                    }
+                } else if (frag.isAdded) {
+                    ThemeEngine.applyToViewTree(frag.view, palette)
+                }
+            }
+        }
+
+        activity.cachedBlerpFragment?.let { blerp ->
+            val dlg = blerp.dialog
+            if (dlg?.isShowing == true) {
+                if (dlg is BottomSheetDialog) {
+                    ThemeEngine.styleBottomSheet(dlg, palette)
+                } else {
+                    ThemeEngine.applyToViewTree(dlg.window?.decorView, palette)
+                }
+            } else if (blerp.isAdded) {
+                ThemeEngine.applyToViewTree(blerp.view, palette)
+            }
+        }
+    }
+
+    /**
+     * Configures a BottomSheetDialog to display properly in fullscreen/landscape mode
+     * and unifies show-time styling with ThemeEngine.styleBottomSheet.
      */
     fun configureForFullscreen(sheet: BottomSheetDialog) {
         val isLandscape = activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        
-        if (activity.isFullscreen || isLandscape) {
+        val needsFullscreen = activity.isFullscreen || isLandscape
+
+        if (needsFullscreen) {
             sheet.window?.let { window ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     window.setDecorFitsSystemWindows(false)
                     window.insetsController?.let { controller ->
-                        controller.hide(android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.navigationBars())
-                        controller.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                        controller.hide(
+                            android.view.WindowInsets.Type.statusBars() or
+                                android.view.WindowInsets.Type.navigationBars()
+                        )
+                        controller.systemBarsBehavior =
+                            android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                     }
                 } else {
                     @Suppress("DEPRECATION")
@@ -104,36 +151,43 @@ class BottomSheetManager(private val activity: MobilePlayerActivity) {
                     @Suppress("DEPRECATION")
                     window.decorView.systemUiVisibility = activity.window.decorView.systemUiVisibility
                 }
-                
+
                 // Ensure the dialog is drawn above system bars
                 window.setFlags(
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                 )
             }
-            
-            // Configure the bottom sheet to expand fully in landscape
-            sheet.setOnShowListener { dialog ->
-                val bottomSheet = (dialog as BottomSheetDialog).findViewById<View>(
+        }
+
+        fun onSheetShown(bsDialog: BottomSheetDialog) {
+            val currentlyLandscape =
+                activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            if (needsFullscreen || activity.isFullscreen || currentlyLandscape) {
+                val bottomSheet = bsDialog.findViewById<View>(
                     com.google.android.material.R.id.design_bottom_sheet
                 )
                 bottomSheet?.let { view ->
                     val behavior = BottomSheetBehavior.from(view)
-                    
-                    // Set to expanded state immediately
                     behavior.state = BottomSheetBehavior.STATE_EXPANDED
                     behavior.skipCollapsed = true
-                    
-                    // In landscape, make it take more height
+
                     val displayMetrics = activity.resources.displayMetrics
                     val screenHeight = displayMetrics.heightPixels
                     view.layoutParams.height = (screenHeight * 0.9).toInt()
                     view.requestLayout()
                 }
-                
-                // Clear the not focusable flag after showing
-                sheet.window?.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+                bsDialog.window?.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
             }
+            ThemeEngine.styleBottomSheet(bsDialog, ThemeEngine.resolve(activity, activity.prefs))
+        }
+
+        sheet.setOnShowListener { dialog ->
+            onSheetShown((dialog as? BottomSheetDialog) ?: sheet)
+        }
+
+        if (sheet.isShowing) {
+            onSheetShown(sheet)
         }
     }
 }

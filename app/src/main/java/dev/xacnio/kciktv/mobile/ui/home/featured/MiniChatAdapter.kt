@@ -18,6 +18,7 @@ import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.model.ChatMessage
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.ui.utils.EmoteManager
 import java.util.regex.Pattern
 
@@ -55,6 +56,8 @@ class MiniChatAdapter(private val isCompact: Boolean = true) : RecyclerView.Adap
 
     private fun bindMessage(tv: TextView, msg: ChatMessage) {
         val sender = msg.sender
+        val palette = ThemeEngine.resolve(tv.context)
+        tv.setTextColor(palette.textPrimary)
         tv.tag = msg.id  // guard against stale async callbacks
 
         val badgeSize = (tv.textSize * 1.25f).toInt()
@@ -80,6 +83,9 @@ class MiniChatAdapter(private val isCompact: Boolean = true) : RecyclerView.Adap
             }
             if (resId != null) {
                 val d = ContextCompat.getDrawable(tv.context, resId)?.mutate() ?: return@forEach
+                if (badge.type == "subscriber") {
+                    d.setTint(palette.accent)
+                }
                 d.setBounds(0, 0, badgeSize, badgeSize)
                 val s = builder.length
                 builder.append(" ")
@@ -92,11 +98,7 @@ class MiniChatAdapter(private val isCompact: Boolean = true) : RecyclerView.Adap
         val usernameStart = builder.length
         builder.append(sender.username)
         val usernameEnd = builder.length
-        val nameColor = try {
-            sender.color?.let { Color.parseColor(it) } ?: Color.parseColor("#53FC18")
-        } catch (_: Exception) {
-            Color.parseColor("#53FC18")
-        }
+        val nameColor = ThemeEngine.resolveChatterColor(msg.sender.color, palette)
         builder.setSpan(ForegroundColorSpan(nameColor), usernameStart, usernameEnd, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
         builder.setSpan(StyleSpan(Typeface.BOLD), usernameStart, usernameEnd, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
         builder.append(": ")

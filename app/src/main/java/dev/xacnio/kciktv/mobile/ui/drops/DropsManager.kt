@@ -23,6 +23,8 @@ import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.shared.data.model.DropCampaign
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
 import dev.xacnio.kciktv.shared.data.repository.ChannelRepository
+import dev.xacnio.kciktv.shared.ui.theme.AppThemePalette
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.util.TimeUtils
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
@@ -37,7 +39,6 @@ class DropsManager(
     private companion object {
         const val TAG = "DropsManager"
         const val STATUS_EXPIRED = "expired"
-        const val TAB_ACTIVE = 0xFF53FC18.toInt()
         const val TAB_INACTIVE = 0xFF888888.toInt()
     }
 
@@ -110,11 +111,28 @@ class DropsManager(
         container.root.findViewById<View>(R.id.dropsTabEnded).setOnClickListener { selectTab(ended = true) }
 
         container.root.findViewById<SwipeRefreshLayout>(R.id.dropsSwipeRefresh).apply {
-            setColorSchemeColors(TAB_ACTIVE)
             setOnRefreshListener { load(pullToRefresh = true) }
         }
 
         isSetup = true
+        applyTheme(ThemeEngine.resolve(activity, prefs))
+    }
+
+    fun applyTheme(palette: AppThemePalette) {
+        adapter?.updateTheme(palette)
+        container.root.setBackgroundColor(if (palette.isMaterialYou) palette.background else 0xFF0E0E0E.toInt())
+        container.root.findViewById<View>(R.id.dropsHeaderDivider)?.setBackgroundColor(
+            if (palette.isMaterialYou) palette.divider else 0xFF262626.toInt()
+        )
+        container.root.findViewById<SwipeRefreshLayout>(R.id.dropsSwipeRefresh)?.setColorSchemeColors(palette.accent)
+        if (isSetup) {
+            container.root.findViewById<TextView>(R.id.dropsTabActive)?.setTextColor(
+                if (showEnded) TAB_INACTIVE else palette.accent
+            )
+            container.root.findViewById<TextView>(R.id.dropsTabEnded)?.setTextColor(
+                if (showEnded) palette.accent else TAB_INACTIVE
+            )
+        }
     }
 
     /** Loads campaigns and progress; pull-to-refresh keeps the list and skips the cache. */
@@ -182,10 +200,11 @@ class DropsManager(
 
         val (ended, active) = campaigns.orEmpty().partition { it.status == STATUS_EXPIRED }
 
+        val activeAccent = ThemeEngine.resolveAccentColor(activity, prefs)
         tabActive.text = "${activity.getString(R.string.drops_tab_active)} (${active.size})"
         tabEnded.text = "${activity.getString(R.string.drops_tab_ended)} (${ended.size})"
-        tabActive.setTextColor(if (showEnded) TAB_INACTIVE else TAB_ACTIVE)
-        tabEnded.setTextColor(if (showEnded) TAB_ACTIVE else TAB_INACTIVE)
+        tabActive.setTextColor(if (showEnded) TAB_INACTIVE else activeAccent)
+        tabEnded.setTextColor(if (showEnded) activeAccent else TAB_INACTIVE)
 
         val shown = if (showEnded) {
             // Most recently ended first

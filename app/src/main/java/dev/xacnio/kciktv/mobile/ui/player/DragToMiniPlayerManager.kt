@@ -18,6 +18,7 @@ import android.view.View
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.DecelerateInterpolator
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 
 /**
  * Manages the interactive drag-to-minimize gesture.
@@ -344,7 +345,8 @@ class DragToMiniPlayerManager(private val activity: MobilePlayerActivity) {
 
         // Background color transition: from opaque dark to transparent
         val bgAlphaInt = ((1f - progress) * 255).toInt().coerceIn(0, 255)
-        binding.playerScreenContainer.setBackgroundColor(Color.argb(bgAlphaInt, 15, 15, 15))
+        val bgColor = ThemeEngine.resolve(activity, activity.prefs).background
+        binding.playerScreenContainer.setBackgroundColor((bgColor and 0x00FFFFFF) or (bgAlphaInt shl 24))
     }
 
     /**
@@ -474,7 +476,7 @@ class DragToMiniPlayerManager(private val activity: MobilePlayerActivity) {
         resetAlphas()
 
         // Restore background
-        binding.playerScreenContainer.setBackgroundColor(Color.parseColor("#0f0f0f"))
+        binding.playerScreenContainer.setBackgroundColor(ThemeEngine.resolve(activity, activity.prefs).background)
 
         // Hide home UI elements that shouldn't be visible during player mode
         binding.mobileHeader.visibility = View.GONE

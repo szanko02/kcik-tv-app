@@ -17,6 +17,7 @@ import android.view.View
 import androidx.constraintlayout.widget.ConstraintLayout
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.R
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 
 class MiniPlayerManager(private val activity: MobilePlayerActivity) {
 
@@ -133,7 +134,7 @@ class MiniPlayerManager(private val activity: MobilePlayerActivity) {
         binding.playerScreenContainer.elevation = 0f
         binding.videoContainer.elevation = 0f
         binding.miniPlayerControls.elevation = 0f
-        binding.playerScreenContainer.setBackgroundColor(android.graphics.Color.parseColor("#0f0f0f"))
+        binding.playerScreenContainer.setBackgroundColor(ThemeEngine.resolve(activity, activity.prefs).background)
     }
 
     /**
@@ -141,6 +142,14 @@ class MiniPlayerManager(private val activity: MobilePlayerActivity) {
      */
     @SuppressLint("ClickableViewAccessibility")
     fun enterMiniPlayerMode() {
+        val isStreamFeedActive = try { activity.streamFeedManager.isFeedActive } catch (e: Exception) { false }
+        val isClipFeedActive = try { activity.clipFeedManager.isFeedActive } catch (e: Exception) { false }
+        if (isStreamFeedActive || isClipFeedActive) {
+            // Do not keep main player playing in mini-player mode concurrently with an active feed.
+            closeMiniPlayer()
+            return
+        }
+
         if (isMiniPlayerMode || activity.currentChannel == null) {
             return
         }
@@ -220,9 +229,6 @@ class MiniPlayerManager(private val activity: MobilePlayerActivity) {
             
         // LOGIC MOVED OUTSIDE POST TO AVOID RACE CONDITION WITH resumeFeed()
         // Only show home header if we are NOT going to channel profile AND NOT returning to a Feed
-        val isStreamFeedActive = try { activity.streamFeedManager.isFeedActive } catch (e: Exception) { false }
-        val isClipFeedActive = try { activity.clipFeedManager.isFeedActive } catch (e: Exception) { false }
-        
         val isReturningToFeed = activity.screenBeforePlayer == MobilePlayerActivity.AppScreen.STREAM_FEED || 
                                activity.screenBeforePlayer == MobilePlayerActivity.AppScreen.CLIP_FEED ||
                                isStreamFeedActive || isClipFeedActive
@@ -312,7 +318,7 @@ class MiniPlayerManager(private val activity: MobilePlayerActivity) {
         binding.playerScreenContainer.elevation = 0f
         binding.videoContainer.elevation = 0f
         binding.miniPlayerControls.elevation = 0f
-        binding.playerScreenContainer.setBackgroundColor(Color.parseColor("#0f0f0f"))
+        binding.playerScreenContainer.setBackgroundColor(ThemeEngine.resolve(activity, activity.prefs).background)
         binding.playerScreenContainer.isClickable = true
         binding.playerScreenContainer.isFocusable = true
 

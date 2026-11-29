@@ -34,6 +34,7 @@ import dev.xacnio.kciktv.shared.ui.adapter.FeedCategoryAdapter
 import dev.xacnio.kciktv.shared.data.api.RetrofitClient
 import dev.xacnio.kciktv.shared.data.model.ChannelClip
 import dev.xacnio.kciktv.shared.data.model.ChannelItem
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 
 /**
  * Manager class for TikTok-style vertical clip feed.
@@ -195,6 +196,11 @@ class ClipFeedManager(private val activity: MobilePlayerActivity) {
         if (clips.isEmpty()) {
             Toast.makeText(activity, activity.getString(R.string.no_clips_found), Toast.LENGTH_SHORT).show()
             return
+        }
+
+        // Stop any active mini-player before launching clip feed to avoid concurrent audio/video playback
+        if (activity.miniPlayerManager.isMiniPlayerMode || binding.playerScreenContainer.visibility == View.VISIBLE) {
+            activity.miniPlayerManager.closeMiniPlayer()
         }
         
         if (feedBinding == null) {
@@ -664,8 +670,8 @@ class ClipFeedManager(private val activity: MobilePlayerActivity) {
                     language = "tr"
                 )
                 
-                // Pause instead of close
-                getPlayerForPosition(currentPosition)?.second?.pause()
+                // Pause all feed players and hide feed cleanly so returning never double-plays
+                pauseAndHideFeed()
                 
                 activity.playClip(clip, channel)
             },
@@ -814,8 +820,10 @@ class ClipFeedManager(private val activity: MobilePlayerActivity) {
      * Feed can be resumed later with resumeFeed().
      */
     fun pauseAndHideFeed() {
-        // Pause current playback
-        getPlayerForPosition(currentPosition)?.second?.pause()
+        // Pause all feed players defensively to guarantee no background audio continues
+        player1?.pause()
+        player2?.pause()
+        player3?.pause()
         
         // Clear screen on flag when hidden
         activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -830,6 +838,11 @@ class ClipFeedManager(private val activity: MobilePlayerActivity) {
      */
     fun resumeFeed() {
         if (!isFeedActive) return
+
+        // Stop any active mini-player / main player before resuming feed playback
+        if (activity.miniPlayerManager.isMiniPlayerMode || binding.playerScreenContainer.visibility == View.VISIBLE) {
+            activity.miniPlayerManager.closeMiniPlayer()
+        }
         
         feedBinding?.root?.visibility = View.VISIBLE
         feedBinding?.root?.bringToFront()
@@ -867,10 +880,7 @@ class ClipFeedManager(private val activity: MobilePlayerActivity) {
         binding.bottomNavGradient.visibility = View.GONE
         binding.channelProfileContainer.root.visibility = View.GONE
         binding.mobileHeader.visibility = View.GONE
-        
-        if (!activity.miniPlayerManager.isMiniPlayerMode) {
-            binding.playerScreenContainer.visibility = View.GONE
-        }
+        binding.playerScreenContainer.visibility = View.GONE
     }
     
     fun closeFeed() {
@@ -988,6 +998,9 @@ class ClipFeedManager(private val activity: MobilePlayerActivity) {
             downloadClip(clip)
         }
         
+        val palette = ThemeEngine.resolve(activity, activity.prefs)
+        ThemeEngine.applyToViewTree(view, palette)
+        ThemeEngine.styleBottomSheet(dialog, palette)
         dialog.show()
     }
 
@@ -1174,6 +1187,9 @@ class ClipFeedManager(private val activity: MobilePlayerActivity) {
             }
         }
 
+        val palette = ThemeEngine.resolve(activity, activity.prefs)
+        ThemeEngine.applyToViewTree(view, palette)
+        ThemeEngine.styleBottomSheet(dialog, palette)
         dialog.show()
     }
 

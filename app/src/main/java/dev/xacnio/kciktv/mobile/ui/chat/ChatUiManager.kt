@@ -14,6 +14,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -23,6 +26,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import androidx.core.view.isVisible
+import androidx.core.widget.TextViewCompat
 import androidx.lifecycle.LifecycleCoroutineScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import dev.xacnio.kciktv.mobile.LoginActivity
@@ -50,6 +54,9 @@ import dev.xacnio.kciktv.shared.data.model.PinnedMessage
 import dev.xacnio.kciktv.shared.ui.dialog.GiftShopBottomSheet
 import dev.xacnio.kciktv.mobile.ui.chat.ChatEventHandler
 import dev.xacnio.kciktv.shared.ui.chat.ChatFlushPolicy
+import dev.xacnio.kciktv.shared.ui.theme.AppThemePalette
+import dev.xacnio.kciktv.shared.ui.theme.MaterialYouPalette
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.util.ThermalMonitor
 
 class ChatUiManager(
@@ -124,6 +131,8 @@ class ChatUiManager(
                 prefs.chatUseNameColorForHighlight,
                 prefs.highlightFillBackground
             )
+            val initPalette = ThemeEngine.resolve(activity, prefs)
+            updatePalette(initPalette)
             // Note: chatAdapter is passed to ChatEventHandler in Activity logic, 
             // so we expose it here.
         }
@@ -136,6 +145,72 @@ class ChatUiManager(
         setupUserSuggestions()
         setupClickListeners()
         setupCelebrationListeners()
+        applyTheme(ThemeEngine.resolve(activity, prefs))
+    }
+
+    fun applyTheme(palette: AppThemePalette) {
+        val density = activity.resources.displayMetrics.density
+        val accentTint = ColorStateList.valueOf(palette.accent)
+
+        ThemeEngine.applyToViewTree(binding.chatContainer, palette)
+        ThemeEngine.applyToViewTree(binding.emotePanelContainer, palette)
+        if (binding.emotePanelContainer.isVisible) {
+            runCatching { activity.emotePanelManager.applyTheme(palette) }
+        }
+        chatAdapter.updatePalette(palette)
+
+        binding.chatSendButton.background = ThemeEngine.makeRoundedBg(palette.accent, 22f, density)
+        binding.chatSendButton.imageTintList = ColorStateList.valueOf(palette.onAccent)
+        binding.chatSendLoading.indeterminateTintList = accentTint
+
+        binding.chatLoginButton.setTextColor(palette.accent)
+
+        val jumpBg = GradientDrawable(
+            GradientDrawable.Orientation.BOTTOM_TOP,
+            intArrayOf(
+                MaterialYouPalette.withAlpha(palette.surface, 0.90f),
+                MaterialYouPalette.withAlpha(palette.surfaceElevated, 0.90f)
+            )
+        ).apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 24f * density
+            setStroke(
+                (1f * density).roundToInt().coerceAtLeast(1),
+                MaterialYouPalette.withAlpha(palette.accent, 0.25f)
+            )
+        }
+        binding.chatJumpToBottom.background = RippleDrawable(
+            ColorStateList.valueOf(0x40FFFFFF),
+            jumpBg,
+            null
+        )
+        binding.chatJumpToBottom.setTextColor(palette.textPrimary)
+        TextViewCompat.setCompoundDrawableTintList(binding.chatJumpToBottom, accentTint)
+
+        binding.chatModeIndicator.imageTintList = accentTint
+        binding.chatSlowModeCountdown.setTextColor(palette.accent)
+        binding.chatSlowModeCountdown.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(palette.surface)
+            setStroke((2f * density).roundToInt().coerceAtLeast(1), palette.accent)
+        }
+
+        binding.loyaltyPointsIcon.imageTintList = accentTint
+        binding.loyaltyPointsText.setTextColor(palette.accent)
+        binding.loyaltyInfinityIcon.imageTintList = accentTint
+        binding.floatingPointsText.setTextColor(palette.accent)
+
+        binding.restorePinnedMessage.imageTintList = accentTint
+        binding.restorePoll.imageTintList = accentTint
+        binding.restorePrediction.imageTintList = accentTint
+        binding.rewardQueueIcon.imageTintList = accentTint
+        binding.modMenuButton.imageTintList = accentTint
+        binding.pinnedHeaderIcon.imageTintList = accentTint
+        binding.pinnedHeaderText.setTextColor(palette.accent)
+
+        binding.chatStatusContainer.setBackgroundColor(MaterialYouPalette.withAlpha(palette.accent, 0.20f))
+        binding.chatStatusIcon.imageTintList = accentTint
+        binding.chatStatusText.setTextColor(palette.accent)
     }
 
     private fun setupRecyclerView() {
@@ -417,11 +492,17 @@ class ChatUiManager(
         if (message.isEmpty()) return
 
         val context = activity
+        val palette = ThemeEngine.resolve(context, prefs)
+        val density = context.resources.displayMetrics.density
         val popupView = android.widget.TextView(context).apply {
             text = message
-            setTextColor(android.graphics.Color.WHITE)
+            setTextColor(palette.textPrimary)
             setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f)
-            setBackgroundResource(R.drawable.bg_tooltip)
+            if (palette.isMaterialYou) {
+                background = ThemeEngine.makeRoundedBg(palette.surfaceElevated, 8f, density, palette.divider, 1f)
+            } else {
+                setBackgroundResource(R.drawable.bg_tooltip)
+            }
             setPadding(24, 16, 24, 16) // Padding in pixels
             elevation = 10f
         }

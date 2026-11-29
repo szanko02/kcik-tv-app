@@ -17,6 +17,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.model.Emote
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.ui.utils.EmoteManager
 
 class EmoteAdapter(
@@ -132,6 +133,8 @@ class EmoteAdapter(
         private val emotePlaceholder: View = itemView.findViewById(R.id.emotePlaceholder)
 
         fun bind(emote: Emote) {
+            val palette = ThemeEngine.resolve(itemView.context)
+            ThemeEngine.applyToViewTree(itemView, palette)
             val size = (40 * itemView.context.resources.displayMetrics.density).toInt()
             // Tag the view with this emote's ID so stale async callbacks can be discarded
             emoteImage.tag = emote.id
@@ -185,6 +188,9 @@ class EmoteAdapter(
         private val titleText: TextView = itemView.findViewById(R.id.sectionTitle)
 
         fun bind(titleResId: Int?) {
+            val palette = ThemeEngine.resolve(itemView.context)
+            ThemeEngine.applyToViewTree(itemView, palette)
+            titleText.setTextColor(palette.textSecondary)
             titleText.text = itemView.context.getString(titleResId ?: R.string.emote_category_subscribers)
         }
     }

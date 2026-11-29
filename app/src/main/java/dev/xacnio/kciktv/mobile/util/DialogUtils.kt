@@ -12,6 +12,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
@@ -33,6 +34,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import com.bumptech.glide.Glide
+import dev.xacnio.kciktv.shared.ui.theme.MaterialYouPalette
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import org.json.JSONObject
 
 object DialogUtils {
@@ -211,15 +214,18 @@ object DialogUtils {
     }
 
     private fun setButtonMultiLineText(button: com.google.android.material.button.MaterialButton, mainText: String, subText: String) {
+        val palette = ThemeEngine.resolve(button.context)
+        val onAccent = palette.onAccent
+        val subColor = MaterialYouPalette.withAlpha(onAccent, 0.8f)
         val builder = SpannableStringBuilder()
         
-        // First line: MAIN LABEL (Bold, Normal Size, Black)
+        // First line: MAIN LABEL (Bold, Normal Size, onAccent)
         val mainStart = 0
         builder.append(mainText.uppercase())
         builder.setSpan(StyleSpan(Typeface.BOLD), mainStart, builder.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
-        builder.setSpan(ForegroundColorSpan(Color.BLACK), mainStart, builder.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        builder.setSpan(ForegroundColorSpan(onAccent), mainStart, builder.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
         
-        // Second line: app name (Thin/Small, Semi-transparent black)
+        // Second line: app name (Thin/Small, Semi-transparent onAccent)
         if (subText.isNotEmpty()) {
             builder.append("\n")
             val subStart = builder.length
@@ -229,15 +235,16 @@ object DialogUtils {
             val density = button.context.resources.displayMetrics.density
             builder.setSpan(AbsoluteSizeSpan((12 * density).toInt()), subStart, builder.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
             
-            // Semi-transparent black color for subtitle
-            builder.setSpan(ForegroundColorSpan(Color.parseColor("#CC000000")), subStart, builder.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+            // Semi-transparent onAccent color for subtitle
+            builder.setSpan(ForegroundColorSpan(subColor), subStart, builder.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
             
             // Normal weight (not bold)
             builder.setSpan(StyleSpan(Typeface.NORMAL), subStart, builder.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         
         button.isAllCaps = false // Required for multi-styling and casing
-        button.setTextColor(Color.BLACK) // Ensure base text color is black
+        button.backgroundTintList = ColorStateList.valueOf(palette.accent)
+        button.setTextColor(onAccent)
         button.text = builder
     }
     
@@ -254,7 +261,7 @@ object DialogUtils {
                  } else {
                      // Show Dialog
                       try {
-                         androidx.appcompat.app.AlertDialog.Builder(context)
+                         val blerpDialog = androidx.appcompat.app.AlertDialog.Builder(context)
                              .setTitle("Blerp Overlay")
                              .setMessage(context.getString(R.string.blerp_overlay_disabled_message))
                              .setPositiveButton(context.getString(R.string.yes)) { _, _ ->
@@ -267,7 +274,8 @@ object DialogUtils {
                                  showLinkConfirmationDialogInternal(context, url)
                              }
                              .setCancelable(true)
-                             .show()
+                             .create()
+                         ThemeEngine.styleAlertDialog(blerpDialog, ThemeEngine.resolve(context, prefs)).show()
                          return
                       } catch (e: Exception) {}
                  }
@@ -278,7 +286,10 @@ object DialogUtils {
 
     private fun showLinkConfirmationDialogInternal(context: Context, url: String) {
         try {
+            val prefs = dev.xacnio.kciktv.shared.data.prefs.AppPreferences(context)
+            val palette = ThemeEngine.resolve(context, prefs)
             val dialogView = android.view.LayoutInflater.from(context).inflate(dev.xacnio.kciktv.R.layout.dialog_link_confirmation, null)
+            ThemeEngine.applyToViewTree(dialogView, palette)
             val dialog = com.google.android.material.dialog.MaterialAlertDialogBuilder(context, dev.xacnio.kciktv.R.style.Theme_KcikTV_Dialog)
                 .setView(dialogView)
                 .create()
@@ -291,6 +302,7 @@ object DialogUtils {
             val btnOpenInApp = dialogView.findViewById<com.google.android.material.button.MaterialButton>(dev.xacnio.kciktv.R.id.btnOpenInApp)
             val btnCancel = dialogView.findViewById<android.view.View>(dev.xacnio.kciktv.R.id.btnCancel)
             val dialogIcon = dialogView.findViewById<android.widget.ImageView>(dev.xacnio.kciktv.R.id.dialogIcon)
+            dialogIcon.tag = "theme_ignore"
             
             // Preview Views
             val previewImage = dialogView.findViewById<android.widget.ImageView>(dev.xacnio.kciktv.R.id.previewImage)
@@ -311,9 +323,9 @@ object DialogUtils {
             dialogIcon.clearColorFilter()
 
             urlText.text = url
+            urlText.setTextColor(palette.accent)
             
             // --- Link Preview Logic ---
-            val prefs = dev.xacnio.kciktv.shared.data.prefs.AppPreferences(context)
             val isTrusted = prefs.trustedDomains.any { url.contains(it, ignoreCase = true) }
 
             // Loading shimmer views
@@ -617,7 +629,7 @@ object DialogUtils {
                 dialog.dismiss()
             }
 
-            dialog.show()
+            ThemeEngine.styleAlertDialog(dialog, palette).show()
         } catch (e: Exception) {
             // Fallback
             try {
@@ -631,6 +643,8 @@ object DialogUtils {
     fun showLinkOptionsBottomSheet(context: Context, url: String) {
         val bottomSheetDialog = com.google.android.material.bottomsheet.BottomSheetDialog(context)
         val view = android.view.LayoutInflater.from(context).inflate(dev.xacnio.kciktv.R.layout.bottom_sheet_link_options, null)
+        val sheetPalette = ThemeEngine.resolve(context)
+        ThemeEngine.applyToViewTree(view, sheetPalette)
         bottomSheetDialog.setContentView(view)
 
         // Title
@@ -813,7 +827,7 @@ object DialogUtils {
                      } else {
                          // Show Dialog
                           try {
-                             androidx.appcompat.app.AlertDialog.Builder(context)
+                             val blerpDialog = androidx.appcompat.app.AlertDialog.Builder(context)
                                  .setTitle("Blerp Overlay")
                                  .setMessage(context.getString(R.string.blerp_overlay_disabled_message))
                                  .setPositiveButton(context.getString(R.string.yes)) { _, _ ->
@@ -825,7 +839,8 @@ object DialogUtils {
                                      // Open Internal Browser as fallback
                                      dev.xacnio.kciktv.mobile.InternalBrowserSheet.newInstance(url, true).show(activity.supportFragmentManager, "InternalBrowserSheet")
                                  }
-                                 .show()
+                                 .create()
+                             ThemeEngine.styleAlertDialog(blerpDialog, ThemeEngine.resolve(context, prefs)).show()
                              return@setOnClickListener
                          } catch (e: Exception) {}
                      }
@@ -911,6 +926,7 @@ object DialogUtils {
             bottomSheetDialog.dismiss()
         }
 
+        ThemeEngine.styleBottomSheet(bottomSheetDialog, sheetPalette)
         bottomSheetDialog.show()
     }
 
@@ -1059,7 +1075,7 @@ object DialogUtils {
         override fun updateDrawState(ds: android.text.TextPaint) {
             super.updateDrawState(ds)
             ds.isUnderlineText = false
-            ds.color = android.graphics.Color.parseColor("#53FC18") 
+            ds.color = ThemeEngine.resolve(context).accent
         }
     }
 }

@@ -1,5 +1,6 @@
 package dev.xacnio.kciktv.mobile.ui.home.featured
 
+import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -11,11 +12,14 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.shared.data.model.ChannelItem
+import dev.xacnio.kciktv.shared.ui.theme.AppThemePalette
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 
 class FeaturedHeroController(private val activity: MobilePlayerActivity) {
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    private var rootViewRef: View? = null
     private var pager: ViewPager2? = null
     private var indicators: LinearLayout? = null
     private var prevBtn: ImageView? = null
@@ -89,6 +93,7 @@ class FeaturedHeroController(private val activity: MobilePlayerActivity) {
     }
 
     fun bind(rootView: View, channels: List<ChannelItem>) {
+        rootViewRef = rootView
         pager = rootView.findViewById(dev.xacnio.kciktv.R.id.heroPager)
         indicators = rootView.findViewById(dev.xacnio.kciktv.R.id.heroIndicators)
         prevBtn = rootView.findViewById(dev.xacnio.kciktv.R.id.heroPrevBtn)
@@ -158,8 +163,21 @@ class FeaturedHeroController(private val activity: MobilePlayerActivity) {
         chatContainer?.visibility = View.VISIBLE
 
         isBound = true
+        applyTheme(ThemeEngine.resolve(activity, activity.prefs))
 
         scheduleAutoAdvance()
+    }
+
+    fun applyTheme(palette: AppThemePalette = ThemeEngine.resolve(activity, activity.prefs)) {
+        rootViewRef?.let { ThemeEngine.applyToViewTree(it, palette) }
+        chatContainer?.let { container ->
+            if (palette.isMaterialYou) {
+                container.setBackgroundColor(palette.surfaceCard)
+            }
+        }
+        updateIndicators(currentPosition, palette)
+        adapter?.notifyDataSetChanged()
+        chatPreview?.refreshTheme()
     }
 
     fun updateChannels(channels: List<ChannelItem>) {
@@ -304,6 +322,15 @@ class FeaturedHeroController(private val activity: MobilePlayerActivity) {
         scheduleAutoAdvance()
     }
 
+    private fun styleDot(dot: View, isSelected: Boolean, palette: AppThemePalette) {
+        dot.tag = "theme_ignore"
+        dot.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(if (isSelected) palette.accent else palette.divider)
+        }
+        dot.alpha = if (isSelected) 1f else if (palette.isMaterialYou) 0.85f else 0.4f
+    }
+
     private fun buildIndicators(count: Int) {
         val container = indicators ?: return
         container.removeAllViews()
@@ -312,6 +339,7 @@ class FeaturedHeroController(private val activity: MobilePlayerActivity) {
             return
         }
         container.visibility = View.VISIBLE
+        val palette = ThemeEngine.resolve(activity, activity.prefs)
         val dp4 = (4 * activity.resources.displayMetrics.density).toInt()
         val dp8 = (8 * activity.resources.displayMetrics.density).toInt()
         val dp3 = (3 * activity.resources.displayMetrics.density).toInt()
@@ -323,23 +351,20 @@ class FeaturedHeroController(private val activity: MobilePlayerActivity) {
                     topMargin = dp8
                     bottomMargin = dp8
                 }
-                background = activity.getDrawable(
-                    if (i == currentPosition) dev.xacnio.kciktv.R.drawable.bg_hero_dot
-                    else dev.xacnio.kciktv.R.drawable.bg_hero_dot
-                )
-                alpha = if (i == currentPosition) 1f else 0.4f
             }
+            styleDot(dot, i == currentPosition, palette)
             container.addView(dot)
         }
     }
 
-    private fun updateIndicators(selectedPosition: Int) {
+    private fun updateIndicators(
+        selectedPosition: Int,
+        palette: AppThemePalette = ThemeEngine.resolve(activity, activity.prefs)
+    ) {
         val container = indicators ?: return
         for (i in 0 until container.childCount) {
             val dot = container.getChildAt(i)
-            val isSelected = i == selectedPosition
-            dot.background = activity.getDrawable(dev.xacnio.kciktv.R.drawable.bg_hero_dot)
-            dot.alpha = if (isSelected) 1f else 0.4f
+            styleDot(dot, i == selectedPosition, palette)
         }
     }
 

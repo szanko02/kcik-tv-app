@@ -97,6 +97,8 @@ class ChatDefaultsResetTest {
             "language",
             "app_font",
             "animations_enabled",
+            "settings_system_palette",
+            "settings_palette_seed",
             "blocked_categories",
             "stream_languages",
             "trusted_domains",

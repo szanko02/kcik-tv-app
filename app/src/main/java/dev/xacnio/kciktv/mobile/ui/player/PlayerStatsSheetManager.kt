@@ -19,6 +19,7 @@ import com.amazonaws.ivs.player.Player
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.R
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 
 /**
  * Manages the player statistics bottom sheet dialog.
@@ -123,6 +124,9 @@ class PlayerStatsSheetManager(private val activity: MobilePlayerActivity) {
         }
 
         activity.activeBottomSheets.add(bottomSheet)
+        val palette = ThemeEngine.resolve(activity, activity.prefs)
+        ThemeEngine.applyToViewTree(view, palette)
+        ThemeEngine.styleBottomSheet(bottomSheet, palette)
         bottomSheet.show()
     }
 }

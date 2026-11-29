@@ -30,6 +30,9 @@ import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.shared.data.model.GithubRelease
 import dev.xacnio.kciktv.shared.data.repository.UpdateRepository
+import dev.xacnio.kciktv.shared.ui.theme.AppThemePalette
+import dev.xacnio.kciktv.shared.ui.theme.MaterialYouPalette
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import kotlinx.coroutines.launch
 
 class WhatsNewSheetManager(
@@ -105,7 +108,10 @@ class WhatsNewSheetManager(
     }
 
     private fun createAndShowDialog(preloadedReleases: List<GithubRelease>?, isAutoPopup: Boolean) {
+        val palette = ThemeEngine.resolve(activity, activity.prefs)
+        val density = activity.resources.displayMetrics.density
         val view = LayoutInflater.from(activity).inflate(R.layout.bottom_sheet_webview, null)
+        ThemeEngine.applyToViewTree(view, palette)
 
         if (isAutoPopup) {
             // Center Dialog Mode
@@ -118,10 +124,7 @@ class WhatsNewSheetManager(
             val height = (activity.resources.displayMetrics.heightPixels * 0.7).toInt()
             dialog.window?.setLayout(width, height)
 
-            val bg = GradientDrawable()
-            bg.setColor(Color.parseColor("#121212"))
-            bg.cornerRadius = 16f * activity.resources.displayMetrics.density
-            view.background = bg
+            view.background = ThemeEngine.makeRoundedBg(palette.surface, 16f, density, palette.divider, 1f)
 
             activeDialog = dialog
         } else {
@@ -136,6 +139,8 @@ class WhatsNewSheetManager(
                 behavior.skipCollapsed = true
                 it.layoutParams.height = ViewGroup.LayoutParams.MATCH_PARENT
             }
+            ThemeEngine.styleBottomSheet(bsDialog, palette)
+            activity.trackBottomSheet(bsDialog)
             activeDialog = bsDialog
         }
 
@@ -151,17 +156,19 @@ class WhatsNewSheetManager(
             }
         }
 
-        setupWebView(webView, isAutoPopup)
+        setupWebView(webView, isAutoPopup, palette)
 
         if (preloadedReleases != null) {
             progressBar.visibility = View.GONE
-            val html = generateHtml(preloadedReleases)
+            val html = generateHtml(preloadedReleases, palette)
             webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
         } else {
             progressBar.visibility = View.VISIBLE
             activity.lifecycleScope.launch {
                 val result = repository.getAllReleases()
                 if (activity.isFinishing || activity.isDestroyed) return@launch
+                val latestPalette = ThemeEngine.resolve(activity, activity.prefs)
+                webView.setBackgroundColor(latestPalette.surface)
                 if (result.isSuccess) {
                     var releases = result.getOrNull().orEmpty()
                         .filter { it.safeTagName.isNotBlank() }
@@ -174,13 +181,13 @@ class WhatsNewSheetManager(
                     }
 
                     val html = if (releases.isEmpty()) {
-                        generateEmptyHtml(activity.getString(R.string.whats_new_empty))
+                        generateEmptyHtml(activity.getString(R.string.whats_new_empty), latestPalette)
                     } else {
-                        generateHtml(releases)
+                        generateHtml(releases, latestPalette)
                     }
                     webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
                 } else {
-                    val errorHtml = generateEmptyHtml(activity.getString(R.string.update_check_failed))
+                    val errorHtml = generateEmptyHtml(activity.getString(R.string.update_check_failed), latestPalette)
                     webView.loadDataWithBaseURL(null, errorHtml, "text/html", "UTF-8", null)
                 }
                 progressBar.visibility = View.GONE
@@ -191,10 +198,10 @@ class WhatsNewSheetManager(
     }
 
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
-    private fun setupWebView(webView: WebView, isAutoPopup: Boolean) {
+    private fun setupWebView(webView: WebView, isAutoPopup: Boolean, palette: AppThemePalette) {
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true
-        webView.setBackgroundColor(0) // Transparent
+        webView.setBackgroundColor(palette.surface)
 
         if (!isAutoPopup) {
             webView.setOnTouchListener { v, event ->
@@ -216,8 +223,16 @@ class WhatsNewSheetManager(
         }
     }
 
-    private fun generateEmptyHtml(message: String): String {
+    private fun generateEmptyHtml(
+        message: String,
+        palette: AppThemePalette = ThemeEngine.resolve(activity, activity.prefs)
+    ): String {
         val escaped = android.text.TextUtils.htmlEncode(message)
+        val surfaceHex = ThemeEngine.toCssHex(palette.surface)
+        val surfaceCardHex = ThemeEngine.toCssHex(palette.surfaceCard)
+        val dividerHex = ThemeEngine.toCssHex(palette.divider)
+        val textPrimaryHex = ThemeEngine.toCssHex(palette.textPrimary)
+        val textSecondaryHex = ThemeEngine.toCssHex(palette.textSecondary)
         return """
             <!DOCTYPE html>
             <html>
@@ -225,8 +240,8 @@ class WhatsNewSheetManager(
                 <meta name="viewport" content="width=device-width, initial-scale=1.0">
                 <style>
                     body {
-                        background-color: transparent;
-                        color: #b0b0b0;
+                        background-color: $surfaceHex;
+                        color: $textSecondaryHex;
                         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
                         margin: 0;
                         padding: 24px;
@@ -237,8 +252,9 @@ class WhatsNewSheetManager(
                         text-align: center;
                     }
                     .empty-card {
-                        background: #1a1a1a;
-                        border: 1px solid #2c2c2e;
+                        background: $surfaceCardHex;
+                        border: 1px solid $dividerHex;
+                        color: $textPrimaryHex;
                         border-radius: 12px;
                         padding: 20px 24px;
                         font-size: 15px;
@@ -253,9 +269,20 @@ class WhatsNewSheetManager(
         """.trimIndent()
     }
 
-    private fun generateHtml(releases: List<GithubRelease>): String {
+    private fun generateHtml(
+        releases: List<GithubRelease>,
+        palette: AppThemePalette = ThemeEngine.resolve(activity, activity.prefs)
+    ): String {
         // Escape `</` so `</script>` inside release notes can never break out of the script tag.
         val jsonData = com.google.gson.Gson().toJson(releases).replace("</", "<\\/")
+        val accentHex = ThemeEngine.toCssHex(palette.accent)
+        val onAccentHex = ThemeEngine.toCssHex(palette.onAccent)
+        val surfaceHex = ThemeEngine.toCssHex(palette.surface)
+        val surfaceCardHex = ThemeEngine.toCssHex(palette.surfaceCard)
+        val dividerHex = ThemeEngine.toCssHex(palette.divider)
+        val textPrimaryHex = ThemeEngine.toCssHex(palette.textPrimary)
+        val textSecondaryHex = ThemeEngine.toCssHex(palette.textSecondary)
+        val preBadgeFgHex = ThemeEngine.toCssHex(MaterialYouPalette.contrastTextColor(0xFFFF9800.toInt()))
 
         return """
             <!DOCTYPE html>
@@ -263,23 +290,23 @@ class WhatsNewSheetManager(
             <head>
                 <meta name="viewport" content="width=device-width, initial-scale=1.0">
                 <style>
-                    body { background-color: transparent; color: #e0e0e0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; padding: 16px; margin: 0; padding-bottom: 50px; }
-                    h1, h2 { color: #53fc18; margin-top: 24px; margin-bottom: 4px; font-size: 20px; }
-                    h3, h4 { color: #ffffff; margin-top: 16px; margin-bottom: 8px; font-size: 16px; }
-                    .date { color: #888; font-size: 13px; margin-bottom: 16px; display: block; }
-                    a { color: #53fc18; text-decoration: none; }
-                    hr { border: 0; border-top: 1px solid #333; margin: 24px 0; }
+                    body { background-color: $surfaceHex; color: $textPrimaryHex; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; padding: 16px; margin: 0; padding-bottom: 50px; }
+                    h1, h2 { color: $accentHex; margin-top: 24px; margin-bottom: 4px; font-size: 20px; }
+                    h3, h4 { color: $textPrimaryHex; margin-top: 16px; margin-bottom: 8px; font-size: 16px; }
+                    .date { color: $textSecondaryHex; font-size: 13px; margin-bottom: 16px; display: block; }
+                    a { color: $accentHex; text-decoration: none; }
+                    hr { border: 0; border-top: 1px solid $dividerHex; margin: 24px 0; }
                     ul, ol { padding-left: 20px; margin-top: 6px; margin-bottom: 12px; }
                     li { margin-bottom: 6px; line-height: 1.5; }
                     p { line-height: 1.5; margin: 8px 0; }
-                    code { background: #222; padding: 2px 5px; border-radius: 4px; font-family: monospace; font-size: 13px; }
-                    pre { background: #1a1a1a; padding: 12px; border-radius: 8px; overflow-x: auto; border: 1px solid #333; }
+                    code { background: $surfaceCardHex; padding: 2px 5px; border-radius: 4px; font-family: monospace; font-size: 13px; }
+                    pre { background: $surfaceCardHex; padding: 12px; border-radius: 8px; overflow-x: auto; border: 1px solid $dividerHex; }
                     pre code { background: transparent; padding: 0; }
-                    blockquote { border-left: 3px solid #53fc18; margin: 8px 0; padding-left: 12px; color: #aaa; }
+                    blockquote { border-left: 3px solid $accentHex; margin: 8px 0; padding-left: 12px; color: $textSecondaryHex; }
                     img { max-width: 100%; border-radius: 8px; }
                     .badge { display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 11px; font-weight: bold; margin-left: 8px; vertical-align: middle; }
-                    .badge-pre { background: #ff9800; color: #000; }
-                    .badge-stable { background: #53fc18; color: #000; }
+                    .badge-pre { background: #ff9800; color: $preBadgeFgHex; }
+                    .badge-stable { background: $accentHex; color: $onAccentHex; }
                 </style>
             </head>
             <body>

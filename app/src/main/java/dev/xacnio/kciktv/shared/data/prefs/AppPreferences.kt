@@ -20,6 +20,8 @@ import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.mobile.ui.player.VideoCutoutScalingPolicy
 import dev.xacnio.kciktv.shared.ui.adapter.ChatSizingMath
 import dev.xacnio.kciktv.shared.ui.chat.ChatFlushPolicy
+import dev.xacnio.kciktv.shared.ui.theme.MaterialYouPalette
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.ui.tv.TvModeRoutingPolicy
 
 class AppPreferences(private val context: Context) {
@@ -65,6 +67,12 @@ class AppPreferences(private val context: Context) {
         const val UI_MODE_AUTO = "auto"
         const val UI_MODE_TV = "tv"
         const val UI_MODE_MOBILE = "mobile"
+        const val SYSTEM_PALETTE_ENABLED_DEFAULT = false
+        const val SYSTEM_PALETTE_SEED_DEFAULT = ""
+        const val UPDATE_CHECK_INTERVAL_HOURS_DEFAULT = 12
+        val VALID_UPDATE_CHECK_INTERVAL_HOURS = setOf(0, 6, 12, 24)
+        const val LIVE_NOTIFICATIONS_INTERVAL_MINUTES_DEFAULT = 15
+        val VALID_LIVE_NOTIFICATIONS_INTERVAL_MINUTES = setOf(15, 30, 60)
 
         private val decryptCache = java.util.concurrent.ConcurrentHashMap<String, String>()
         private const val ABSENT = "__kick_tv_absent__"
@@ -124,6 +132,10 @@ class AppPreferences(private val context: Context) {
         get() = prefs.getBoolean("feed_content_fullscreen", false)
         set(value) = prefs.edit().putBoolean("feed_content_fullscreen", value).apply()
 
+    var streamFeedEnabled: Boolean
+        get() = prefs.getBoolean("stream_feed_enabled", false)
+        set(value) = prefs.edit().putBoolean("stream_feed_enabled", value).apply()
+
     var isClipContentFullscreen: Boolean
         get() = prefs.getBoolean("clip_content_fullscreen", false)
         set(value) = prefs.edit().putBoolean("clip_content_fullscreen", value).apply()
@@ -155,8 +167,47 @@ class AppPreferences(private val context: Context) {
         get() = language
 
     var themeColor: Int
-        get() = androidx.core.content.ContextCompat.getColor(context, dev.xacnio.kciktv.R.color.theme_primary)
-        set(@Suppress("UNUSED_PARAMETER") value) { /* No-op, theme is locked */ }
+        get() = ThemeEngine.resolveAccentColor(context, this)
+        set(@Suppress("UNUSED_PARAMETER") value) { /* No-op, theme accent is driven by systemPaletteEnabled / systemPaletteSeed */ }
+
+    var systemPaletteEnabled: Boolean
+        get() = prefs.getBoolean("settings_system_palette", SYSTEM_PALETTE_ENABLED_DEFAULT)
+        set(value) {
+            prefs.edit().putBoolean("settings_system_palette", value).apply()
+            ThemeEngine.invalidateCache()
+        }
+
+    var systemPaletteSeed: String
+        get() {
+            val raw = try {
+                prefs.getString("settings_palette_seed", SYSTEM_PALETTE_SEED_DEFAULT)
+            } catch (_: ClassCastException) {
+                null
+            }
+            return MaterialYouPalette.normalizeSeedHex(raw)
+        }
+        set(value) {
+            val normalized = MaterialYouPalette.normalizeSeedHex(value)
+            val editor = prefs.edit()
+            if (normalized.isEmpty()) {
+                editor.remove("settings_palette_seed")
+            } else {
+                editor.putString("settings_palette_seed", normalized)
+            }
+            editor.apply()
+            ThemeEngine.invalidateCache()
+        }
+
+    var appIconMode: String
+        get() = dev.xacnio.kciktv.shared.ui.theme.AppIconManager.normalizeMode(
+            prefs.getString("settings_app_icon_mode", dev.xacnio.kciktv.shared.ui.theme.AppIconManager.MODE_DEFAULT)
+        )
+        set(value) {
+            prefs.edit().putString(
+                "settings_app_icon_mode",
+                dev.xacnio.kciktv.shared.ui.theme.AppIconManager.normalizeMode(value)
+            ).apply()
+        }
 
     var blockedCategories: Set<String>
         get() = prefs.getStringSet("blocked_categories", setOf("Pools, Hot Tubs & Beaches")) ?: setOf("Pools, Hot Tubs & Beaches")
@@ -1074,6 +1125,66 @@ class AppPreferences(private val context: Context) {
                 .putString("ui_mode", TvModeRoutingPolicy.normalizeUiMode(value))
                 .commit()
         }
+
+    // ==================== Notifications & Background Checks ====================
+
+    var updateNotifyEnabled: Boolean
+        get() = prefs.getBoolean("update_notify_enabled", true)
+        set(value) = prefs.edit().putBoolean("update_notify_enabled", value).apply()
+
+    var updateCheckIntervalHours: Int
+        get() {
+            val stored = prefs.getInt("update_check_interval_hours", UPDATE_CHECK_INTERVAL_HOURS_DEFAULT)
+            return if (stored in VALID_UPDATE_CHECK_INTERVAL_HOURS) stored else UPDATE_CHECK_INTERVAL_HOURS_DEFAULT
+        }
+        set(value) {
+            val normalized = if (value in VALID_UPDATE_CHECK_INTERVAL_HOURS) value else UPDATE_CHECK_INTERVAL_HOURS_DEFAULT
+            prefs.edit().putInt("update_check_interval_hours", normalized).apply()
+        }
+
+    var lastNotifiedUpdateTag: String?
+        get() = prefs.getString("last_notified_update_tag", null)
+        set(value) {
+            val editor = prefs.edit()
+            if (value == null) {
+                editor.remove("last_notified_update_tag")
+            } else {
+                editor.putString("last_notified_update_tag", value)
+            }
+            editor.apply()
+        }
+
+    var liveNotificationsEnabled: Boolean
+        get() = prefs.getBoolean("live_notifications_enabled", false)
+        set(value) = prefs.edit().putBoolean("live_notifications_enabled", value).apply()
+
+    var liveNotificationsIntervalMinutes: Int
+        get() {
+            val stored = prefs.getInt("live_notifications_interval_minutes", LIVE_NOTIFICATIONS_INTERVAL_MINUTES_DEFAULT)
+            return if (stored in VALID_LIVE_NOTIFICATIONS_INTERVAL_MINUTES) stored else LIVE_NOTIFICATIONS_INTERVAL_MINUTES_DEFAULT
+        }
+        set(value) {
+            val normalized = if (value in VALID_LIVE_NOTIFICATIONS_INTERVAL_MINUTES) value else LIVE_NOTIFICATIONS_INTERVAL_MINUTES_DEFAULT
+            prefs.edit().putInt("live_notifications_interval_minutes", normalized).apply()
+        }
+
+    var liveNotificationsMutedSlugs: Set<String>
+        get() = prefs.getStringSet("live_notifications_muted_slugs", emptySet())
+            ?.map { it.trim().lowercase(java.util.Locale.ROOT) }
+            ?.filter { it.isNotEmpty() }
+            ?.toSet()
+            ?: emptySet()
+        set(value) {
+            val normalized = value
+                .map { it.trim().lowercase(java.util.Locale.ROOT) }
+                .filter { it.isNotEmpty() }
+                .toCollection(LinkedHashSet())
+            prefs.edit().putStringSet("live_notifications_muted_slugs", normalized).apply()
+        }
+
+    var notifiedLiveSessions: Set<String>
+        get() = prefs.getStringSet("notified_live_sessions", emptySet())?.toSet() ?: emptySet()
+        set(value) = prefs.edit().putStringSet("notified_live_sessions", LinkedHashSet(value)).apply()
 }
 
 /**

@@ -13,28 +13,82 @@ package dev.xacnio.kciktv.mobile.ui.account
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.os.Build
 import android.view.View
+import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.TextView
+import androidx.core.widget.ImageViewCompat
 import androidx.lifecycle.lifecycleScope
 import com.bumptech.glide.Glide
+import com.google.android.material.button.MaterialButton
 import dev.xacnio.kciktv.mobile.LoginActivity
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.model.UserLevelData
+import dev.xacnio.kciktv.shared.ui.theme.AppThemePalette
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import kotlinx.coroutines.launch
 
 class AccountPopupManager(private val activity: MobilePlayerActivity) {
 
     private val prefs get() = activity.prefs
     private val channelProfileManager get() = activity.channelProfileManager
+    private var currentPopupView: View? = null
+
+    fun applyThemeIfShowing(palette: AppThemePalette = ThemeEngine.resolve(activity, prefs)) {
+        val view = currentPopupView ?: return
+        applyThemeToPopupView(view, palette)
+    }
+
+    fun applyThemeToPopupView(view: View, palette: AppThemePalette = ThemeEngine.resolve(activity, prefs)) {
+        val density = activity.resources.displayMetrics.density
+        ThemeEngine.applyToViewTree(view, palette)
+        if (palette.isMaterialYou) {
+            view.background = ThemeEngine.makeRoundedBg(palette.surfaceElevated, 16f, density, palette.divider, 1f)
+        } else {
+            view.setBackgroundResource(R.drawable.bg_popup_menu)
+        }
+
+        view.findViewById<ProgressBar>(R.id.popupLevelProgress)?.apply {
+            progressTintList = ColorStateList.valueOf(palette.accent)
+            progressBackgroundTintList = ColorStateList.valueOf(palette.divider)
+        }
+
+        view.findViewById<ViewGroup>(R.id.popupStreakRow)?.let { streakRow ->
+            val streakTint = ColorStateList.valueOf(palette.accent)
+            for (i in 0 until streakRow.childCount) {
+                val child = streakRow.getChildAt(i)
+                if (child is ImageView) {
+                    ImageViewCompat.setImageTintList(child, streakTint)
+                }
+            }
+        }
+
+        view.findViewById<MaterialButton>(R.id.btnPopupLogin)?.apply {
+            backgroundTintList = ColorStateList.valueOf(palette.accent)
+            setTextColor(palette.onAccent)
+        }
+
+        view.findViewById<ViewGroup>(R.id.btnPopupLogout)?.let { logoutRow ->
+            val logoutRed = 0xFFFF5252.toInt()
+            val logoutRedTint = ColorStateList.valueOf(logoutRed)
+            for (i in 0 until logoutRow.childCount) {
+                when (val child = logoutRow.getChildAt(i)) {
+                    is ImageView -> ImageViewCompat.setImageTintList(child, logoutRedTint)
+                    is TextView -> child.setTextColor(logoutRed)
+                }
+            }
+        }
+    }
 
     fun showAccountPopupMenu(anchor: View) {
         try {
             val view = activity.layoutInflater.inflate(R.layout.layout_account_popup, null)
+            currentPopupView = view
 
             val density = activity.resources.displayMetrics.density
             val widthPx = (280 * density).toInt()
@@ -45,6 +99,12 @@ class AccountPopupManager(private val activity: MobilePlayerActivity) {
                 android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
                 true
             )
+
+            popupWindow.setOnDismissListener {
+                if (currentPopupView === view) {
+                    currentPopupView = null
+                }
+            }
 
             popupWindow.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
@@ -104,6 +164,7 @@ class AccountPopupManager(private val activity: MobilePlayerActivity) {
                         val days = activity.cachedStreakDays ?: return
                         streakDays.text = activity.getString(R.string.streak_days, days)
                         streakRow.visibility = View.VISIBLE
+                        applyThemeToPopupView(view)
                     }
                     showStreak()
                     val userId = prefs.userId
@@ -130,6 +191,7 @@ class AccountPopupManager(private val activity: MobilePlayerActivity) {
                                 }
                             }
                             showStreak()
+                            applyThemeToPopupView(view)
                         }
                     }
                 }
@@ -183,6 +245,7 @@ class AccountPopupManager(private val activity: MobilePlayerActivity) {
                 }
             }
 
+            applyThemeToPopupView(view)
             popupWindow.showAsDropDown(anchor, 0, (12 * density).toInt())
 
         } catch (e: Exception) {

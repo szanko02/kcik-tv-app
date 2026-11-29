@@ -1,5 +1,6 @@
 package dev.xacnio.kciktv.mobile.ui.home.featured
 
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.view.LayoutInflater
 import android.view.ViewGroup
@@ -14,6 +15,7 @@ import com.google.android.material.button.MaterialButton
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.shared.data.model.ChannelItem
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.util.CategoryUtils
 import dev.xacnio.kciktv.shared.util.FormatUtils
 import dev.xacnio.kciktv.shared.util.ShimmerDrawable
@@ -52,6 +54,11 @@ class FeaturedHeroAdapter(
 
     override fun onBindViewHolder(holder: PageViewHolder, position: Int) {
         val channel = channels[position]
+        val palette = ThemeEngine.resolve(activity, activity.prefs)
+        ThemeEngine.applyToViewTree(holder.itemView, palette)
+        holder.watchCta.backgroundTintList = ColorStateList.valueOf(palette.accent)
+        holder.watchCta.setTextColor(palette.onAccent)
+        holder.watchCta.iconTint = ColorStateList.valueOf(palette.onAccent)
 
         // Thumbnail
         var thumbnailUrl = channel.thumbnailUrl
@@ -103,7 +110,7 @@ class FeaturedHeroAdapter(
         tagsToShow.forEach { tag ->
             val tagView = TextView(activity).apply {
                 text = tag
-                setTextColor(Color.WHITE)
+                setTextColor(if (palette.isMaterialYou) palette.textSecondary else Color.WHITE)
                 textSize = 10f
                 setPadding(16, 6, 16, 6)
                 setBackgroundResource(R.drawable.bg_tag)
@@ -112,6 +119,7 @@ class FeaturedHeroAdapter(
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply { marginEnd = 8 }
             }
+            ThemeEngine.applyToView(tagView, palette)
             holder.tagsRow.addView(tagView)
         }
 

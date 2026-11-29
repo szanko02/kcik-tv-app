@@ -27,6 +27,7 @@ import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import dev.xacnio.kciktv.databinding.BottomSheetBlerpBinding
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.R
 
 class BlerpBottomSheetFragment : BottomSheetDialogFragment() {
@@ -78,6 +79,7 @@ class BlerpBottomSheetFragment : BottomSheetDialogFragment() {
                     override fun onSlide(bottomSheet: View, slideOffset: Float) {}
                 })
             }
+            ThemeEngine.styleBottomSheet(dialog, ThemeEngine.resolve(dialog.context))
         }
         return dialog
     }
@@ -115,6 +117,7 @@ class BlerpBottomSheetFragment : BottomSheetDialogFragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        ThemeEngine.applyToViewTree(view, ThemeEngine.resolve(requireContext()))
         
         // Fix Title
         binding.sheetTitle.text = "Blerp"

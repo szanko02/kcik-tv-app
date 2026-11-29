@@ -15,6 +15,7 @@ import androidx.appcompat.app.AlertDialog
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.model.ChannelItem
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 
 /**
  * Manages the info panel (channel header) and follow/unfollow logic.
@@ -90,13 +91,14 @@ class InfoPanelManager(private val activity: MobilePlayerActivity) {
      * Shows confirmation dialog before unfollowing.
      */
     fun showUnfollowDialog(channel: ChannelItem) {
-        AlertDialog.Builder(activity)
+        val dialog = AlertDialog.Builder(activity)
             .setTitle(activity.getString(R.string.unfollow_confirm_title, channel.username))
             .setPositiveButton(R.string.yes) { _, _ ->
                 unfollowChannel(channel)
             }
             .setNegativeButton(R.string.cancel, null)
-            .show()
+            .create()
+        ThemeEngine.styleAlertDialog(dialog, ThemeEngine.resolve(activity, prefs)).show()
     }
 
     /**

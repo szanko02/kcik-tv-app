@@ -28,6 +28,7 @@ import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import dev.xacnio.kciktv.databinding.BottomSheetBlerpBinding // Using existing layout
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.mobile.ui.player.WebViewManager
 import dev.xacnio.kciktv.R
 
@@ -51,6 +52,7 @@ class InternalBrowserSheet : BottomSheetDialogFragment() {
                 behavior.skipCollapsed = true
                 behavior.isDraggable = false // Prevent dragging to verify full screen feel
             }
+            ThemeEngine.styleBottomSheet(dialog, ThemeEngine.resolve(dialog.context))
         }
         return dialog
     }
@@ -147,6 +149,11 @@ class InternalBrowserSheet : BottomSheetDialogFragment() {
         return binding.root
     }
 
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        ThemeEngine.applyToViewTree(view, ThemeEngine.resolve(requireContext()))
+    }
+
     private fun handleBlerpUrl(context: Context, url: String): Boolean {
         if (url.contains("blerp.com/x/")) {
              val prefs = dev.xacnio.kciktv.shared.data.prefs.AppPreferences(context)
@@ -165,7 +172,7 @@ class InternalBrowserSheet : BottomSheetDialogFragment() {
              } else {
                  // Ask to enable
                  try {
-                     androidx.appcompat.app.AlertDialog.Builder(context)
+                     val alertDialog = androidx.appcompat.app.AlertDialog.Builder(context)
                          .setTitle("Blerp Overlay")
                          .setMessage(getString(R.string.blerp_overlay_disabled_message))
                          .setPositiveButton(getString(R.string.yes)) { _, _ ->
@@ -182,7 +189,8 @@ class InternalBrowserSheet : BottomSheetDialogFragment() {
                          .setNegativeButton(getString(R.string.no)) { _, _ ->
                              binding.blerpWebView.loadUrl(url)
                          }
-                         .show()
+                         .create()
+                     ThemeEngine.styleAlertDialog(alertDialog, ThemeEngine.resolve(context, prefs)).show()
                      return true // We handled the decision flow (intercepted)
                  } catch (e: Exception) { }
              }
@@ -339,7 +347,7 @@ class InternalBrowserSheet : BottomSheetDialogFragment() {
                         }
                     } else {
                         // Automatic redirect -> Ask for confirmation
-                        androidx.appcompat.app.AlertDialog.Builder(requireContext())
+                        val redirectDialog = androidx.appcompat.app.AlertDialog.Builder(requireContext())
                             .setTitle(getString(R.string.external_redirect_title))
                             .setMessage(getString(R.string.external_redirect_message))
                             .setPositiveButton(getString(R.string.open)) { _, _ ->
@@ -350,7 +358,8 @@ class InternalBrowserSheet : BottomSheetDialogFragment() {
                                 }
                             }
                             .setNegativeButton(getString(R.string.cancel), null)
-                            .show()
+                            .create()
+                        ThemeEngine.styleAlertDialog(redirectDialog, ThemeEngine.resolve(requireContext())).show()
                     }
                     return true 
                 } catch (e: Exception) {

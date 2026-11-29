@@ -28,6 +28,7 @@ import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.model.TopCategory
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
 import dev.xacnio.kciktv.shared.data.repository.ChannelRepository
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -134,7 +135,10 @@ class CategoryPickerSheetHelper(
         // Initial load
         loadTopCategories(categories, adapter, loadingIndicator, emptyText)
         
+        val palette = ThemeEngine.resolve(context, prefs)
+        ThemeEngine.applyToViewTree(view, palette)
         bottomSheetDialog.setContentView(view)
+        ThemeEngine.styleBottomSheet(bottomSheetDialog, palette)
         bottomSheetDialog.show()
     }
     
@@ -277,6 +281,7 @@ class CategoryPickerSheetHelper(
         
         override fun onBindViewHolder(holder: CategoryViewHolder, position: Int) {
             val category = items[position]
+            ThemeEngine.applyToViewTree(holder.itemView, ThemeEngine.resolve(context, prefs))
             
             holder.name.text = category.name
             
@@ -314,6 +319,7 @@ class CategoryPickerSheetHelper(
         }
         override fun onBindViewHolder(holder: RecentCategoryViewHolder, position: Int) {
             val item = items[position]
+            ThemeEngine.applyToViewTree(holder.itemView, ThemeEngine.resolve(context, prefs))
             holder.text.text = item
             holder.itemView.setOnClickListener { onClick(item) }
         }

@@ -1449,6 +1449,20 @@
     <string name="chat_quick_emote_bar_size">Размер быстрой панели смайлов</string>
     <string name="chat_refresh_rate_instant">Мгновенно</string>
     <string name="chat_refresh_rate_subtitle">Как часто обновляются сообщения в чате (меньше — быстрее)</string>
+    <string name="setting_material_you_theme">Тема Material You</string>
+    <string name="setting_material_you_theme_desc">Цвета обоев или выбранная палитра для всего приложения</string>
+    <string name="setting_material_you_theme_desc_legacy">Применить цветовую палитру Material You для всего приложения</string>
+    <string name="setting_color_palette">Цветовая палитра</string>
+    <string name="palette_wallpaper_colors">Цвета обоев</string>
+    <string name="palette_preset_blue">Синий</string>
+    <string name="palette_preset_teal">Бирюзовый</string>
+    <string name="palette_preset_amber">Янтарный</string>
+    <string name="palette_preset_rose">Розовый</string>
+    <string name="palette_preset_lilac">Сиреневый</string>
+    <string name="palette_custom_color">Свой цвет</string>
+    <string name="palette_custom_hex_hint">#RRGGBB</string>
+    <string name="palette_custom_hex_error">Введите цвет в формате #RRGGBB</string>
+    <string name="palette_preview_label">Предпросмотр</string>
     <string name="chat_pinch_to_resize">Жест масштабирования чата</string>
     <string name="chat_pinch_to_resize_subtitle">Масштабировать чат сведением и разведением двух пальцев</string>
     <string name="chat_pinch_scale_toast">Масштаб чата: %d%%</string>
@@ -1500,4 +1514,43 @@
     <string name="tv_login_code_label">КОД</string>
     <string name="tv_update_check_failed_format">Ошибка проверки обновлений: %1$s</string>
     <string name="tv_login_exchange_failed">Не удалось выполнить вход на ТВ. Попробуйте ещё раз.</string>
+
+    <!-- Picture-in-Picture & Stream Feed -->
+    <string name="pip_mode_action">Картинка в картинке</string>
+    <string name="setting_auto_pip_desc">Автоматически переходить в режим «Картинка в картинке» при нажатии «Домой» во время просмотра</string>
+    <string name="setting_stream_feed">Вертикальная лента стримов</string>
+    <string name="setting_stream_feed_desc">Перелистывать эфиры свайпами вверх и вниз из раздела «Обзор» (экспериментально)</string>
+
+    <!-- Background Update & Live Stream Notifications -->
+    <string name="notif_channel_updates_name">Обновления приложения</string>
+    <string name="notif_channel_updates_desc">Уведомления о выходе новой версии приложения</string>
+    <string name="notif_channel_live_name">Прямые эфиры</string>
+    <string name="notif_channel_live_desc">Оповещения о начале трансляции отслеживаемых каналов</string>
+    <string name="notif_update_title">Доступно обновление</string>
+    <string name="notif_update_text">Доступна версия %1$s для загрузки</string>
+    <string name="notif_live_title">%1$s в эфире</string>
+    <string name="notif_live_default_text">Начал(а) прямую трансляцию</string>
+    <string name="setting_update_notify">Уведомления об обновлениях</string>
+    <string name="setting_update_notify_desc">Уведомлять в фоне при выходе новой версии</string>
+    <string name="setting_update_check_interval">Интервал проверки обновлений</string>
+    <string name="update_interval_startup_only">Только при запуске</string>
+    <string name="interval_hours_format">Каждые %1$d ч</string>
+    <string name="settings_section_live_notifications">Уведомления о стримах</string>
+    <string name="setting_live_notifications">Уведомления о прямых эфирах</string>
+    <string name="setting_live_notifications_desc">Уведомлять, когда отслеживаемые каналы выходят в эфир</string>
+    <string name="setting_live_notifications_interval">Интервал проверки эфиров</string>
+    <string name="interval_minutes_format">Каждые %1$d мин</string>
+    <string name="setting_live_notifications_muted">Заглушенные каналы</string>
+    <string name="live_notifications_muted_none">Нет</string>
+    <string name="live_notifications_muted_count">Заглушено: %1$d</string>
+    <string name="live_notifications_muted_empty">Сначала начните отслеживать каналы, чтобы настроить исключения</string>
+    <string name="setting_live_notifications_check_now">Проверить эфиры сейчас</string>
+    <string name="setting_live_notifications_check_now_desc">Запустить фоновую проверку отслеживаемых каналов в эфире</string>
+    <string name="live_notifications_checking_now">Проверка отслеживаемых эфиров…</string>
+    <string name="live_notifications_enable_first">Сначала включите уведомления о прямых эфирах</string>
+    <string name="setting_app_icon">Значок приложения</string>
+    <string name="app_icon_follow_theme">Под тему приложения</string>
+    <string name="app_icon_green">Kick Зелёный (по умолчанию)</string>
+    <string name="app_icon_dynamic">Динамический (обои)</string>
+    <string name="app_icon_updated_toast">Значок приложения обновлён</string>
 </resources>

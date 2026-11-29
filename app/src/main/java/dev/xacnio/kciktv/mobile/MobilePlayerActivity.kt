@@ -88,6 +88,9 @@ import dev.xacnio.kciktv.mobile.ui.chat.ModActionsManager
 import dev.xacnio.kciktv.mobile.ui.chat.ChatSettingsSheetManager
 import dev.xacnio.kciktv.shared.data.repository.ChannelRepository
 import dev.xacnio.kciktv.shared.data.model.ChannelVideo
+import dev.xacnio.kciktv.shared.worker.AppUpdateCheckWorker
+import dev.xacnio.kciktv.shared.worker.NotificationWorkScheduler
+import dev.xacnio.kciktv.shared.worker.StreamLiveNotificationWorker
 import dev.xacnio.kciktv.shared.data.model.ChatHistoryResponse
 import dev.xacnio.kciktv.shared.data.model.ChatIdentityResponse
 import dev.xacnio.kciktv.shared.data.model.ChatIdentityBadge
@@ -187,6 +190,9 @@ import dev.xacnio.kciktv.mobile.ui.state.LoadingStateManager
 import dev.xacnio.kciktv.mobile.ui.chat.ChatEventHandler
 import dev.xacnio.kciktv.mobile.ui.nav.BottomNavVisibilityPolicy
 import dev.xacnio.kciktv.mobile.ui.player.OverlayControlManager
+import dev.xacnio.kciktv.shared.ui.theme.AppThemePalette
+import dev.xacnio.kciktv.shared.ui.theme.MaterialYouPalette
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.BuildConfig
 
@@ -350,6 +356,7 @@ class MobilePlayerActivity : FragmentActivity() {
     private var bottomNavIsVisible = true
     private var bottomNavScrollListenerAttached = false
     private var bottomNavLastScrollY = 0
+    private var currentNavIndex = 0
 
     // Height + its own bottom margin, so the translated container fully clears the screen edge.
     private fun bottomNavOffscreenOffset(): Float {
@@ -950,54 +957,47 @@ class MobilePlayerActivity : FragmentActivity() {
         super.attachBaseContext(localizedContext)
     }
 
-    private fun installFontInflaterFactory() {
-        val inflater = android.view.LayoutInflater.from(this)
-        if (inflater.factory2 != null) return
-        // Clone without factory so we can use it for actual view construction
-        // inside the factory callback without recursion.
-        val base = inflater.cloneInContext(this)
-        androidx.core.view.LayoutInflaterCompat.setFactory2(
-            inflater,
-            object : android.view.LayoutInflater.Factory2 {
-                override fun onCreateView(
-                    parent: android.view.View?, name: String,
-                    context: android.content.Context, attrs: android.util.AttributeSet
-                ): android.view.View? {
-                    // Use android.widget. prefix for simple (unqualified) names;
-                    // fully-qualified names (containing '.') need no prefix.
-                    val prefix = if (!name.contains('.')) "android.widget." else null
-                    val view = try {
-                        if (android.os.Build.VERSION.SDK_INT >= 29) {
-                            base.createView(context, name, prefix, attrs)
-                        } else {
-                            @Suppress("DEPRECATION") base.createView(name, prefix, attrs)
-                        }
-                    } catch (_: Exception) { return null }
-                    val tf = currentAppTypeface
-                    if (tf != null && view is android.widget.TextView && view.tag != "brand_font") {
-                        val style = view.typeface?.style ?: android.graphics.Typeface.NORMAL
-                        view.typeface = android.graphics.Typeface.create(tf, style)
-                    }
-                    return view
-                }
-                override fun onCreateView(name: String, context: android.content.Context, attrs: android.util.AttributeSet): android.view.View? =
-                    onCreateView(null, name, context, attrs)
-            }
-        )
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         // Must be before super.onCreate() so the factory is set before any layout inflation.
-        installFontInflaterFactory()
         val fontId = AppPreferences(this).appFont
         if (fontId != "default") {
             currentAppTypeface =
                 dev.xacnio.kciktv.shared.ui.font.FontManager.getSystemTypeface(fontId)
                 ?: dev.xacnio.kciktv.shared.ui.font.FontManager.getCachedGoogleFont(this, fontId)
         }
+        ThemeEngine.installInflaterFactory(this) { currentAppTypeface }
 
         super.onCreate(savedInstanceState)
         prefs = AppPreferences(this)
+        supportFragmentManager.registerFragmentLifecycleCallbacks(
+            object : androidx.fragment.app.FragmentManager.FragmentLifecycleCallbacks() {
+                override fun onFragmentViewCreated(
+                    fm: androidx.fragment.app.FragmentManager,
+                    f: androidx.fragment.app.Fragment,
+                    v: View,
+                    savedInstanceState: Bundle?
+                ) {
+                    ThemeEngine.applyToViewTree(v, ThemeEngine.resolve(this@MobilePlayerActivity, prefs))
+                }
+
+                override fun onFragmentStarted(
+                    fm: androidx.fragment.app.FragmentManager,
+                    f: androidx.fragment.app.Fragment
+                ) {
+                    if (f is androidx.fragment.app.DialogFragment) {
+                        f.dialog?.let { dlg ->
+                            val palette = ThemeEngine.resolve(this@MobilePlayerActivity, prefs)
+                            if (dlg is com.google.android.material.bottomsheet.BottomSheetDialog) {
+                                ThemeEngine.styleBottomSheet(dlg, palette)
+                            } else {
+                                ThemeEngine.styleAlertDialog(dlg, palette)
+                            }
+                        }
+                    }
+                }
+            },
+            true
+        )
         dev.xacnio.kciktv.shared.data.api.RetrofitClient.refreshProxy(prefs)
 
         // Subscribe to thermal pressure so FloatingEmote/EmoteCombo/chat-flush can
@@ -1276,6 +1276,7 @@ class MobilePlayerActivity : FragmentActivity() {
         mentionsManager.onReplyClick = ::prepareReply
         mentionsManager.onGoToMessageClick = { message -> scrollToRepliedMessage(message.id) }
         playerManager.resetPlayer()
+        updatePipButtonVisibility()
         playerGestureManager.setupPlayerGestureDetector()
         
         webViewManager.setupWebView()
@@ -1373,6 +1374,79 @@ class MobilePlayerActivity : FragmentActivity() {
         if (!BuildConfig.DEBUG && prefs.autoUpdateEnabled) {
             settingsPanelManager.checkForUpdates(isSilent = true)
         }
+
+        applyThemeLive()
+    }
+
+    fun applyThemeLive() {
+        if (!::binding.isInitialized) return
+        val palette = ThemeEngine.resolve(this, prefs)
+        val density = resources.displayMetrics.density
+        val mainBg = if (palette.isMaterialYou) palette.background else Color.BLACK
+
+        ThemeEngine.applyToViewTree(binding.root, palette)
+
+        binding.root.setBackgroundColor(mainBg)
+        binding.mobileHeader.setBackgroundColor(mainBg)
+        binding.homeScreenContainer.root.setBackgroundColor(mainBg)
+        binding.browseScreenContainer.root.setBackgroundColor(mainBg)
+        binding.followingScreenContainer.root.setBackgroundColor(mainBg)
+        binding.categoryDetailsContainer.root.setBackgroundColor(mainBg)
+        binding.playerScreenContainer.setBackgroundColor(mainBg)
+        binding.videoContainer.setBackgroundColor(Color.BLACK)
+        binding.searchContainer.getChildAt(1)?.setBackgroundColor(
+            if (palette.isMaterialYou) palette.surface else 0xFF1A1A1A.toInt()
+        )
+
+        binding.headerDivider.setBackgroundColor(palette.divider)
+
+        binding.mobileLoginBtn.backgroundTintList = ColorStateList.valueOf(palette.accent)
+        binding.mobileLoginBtn.setTextColor(palette.onAccent)
+
+        if (palette.isMaterialYou) {
+            binding.bottomNavContainer.background = ThemeEngine.makeRoundedBg(
+                fillColor = MaterialYouPalette.withAlpha(palette.surface, 0.92f),
+                cornerRadiusDp = 20f,
+                density = density,
+                strokeColor = palette.divider,
+                strokeWidthDp = 1f
+            )
+        } else {
+            binding.bottomNavContainer.setBackgroundResource(R.drawable.bg_bottom_nav_panel)
+        }
+
+        updateNavVisuals(currentNavIndex)
+        if (binding.playerScreenContainer.visibility == View.VISIBLE) {
+            updateNavigationBarColor(true)
+        }
+
+        val seekBarTint = ThemeEngine.makeSeekBarTint(palette)
+        binding.playerSeekBar.progressTintList = seekBarTint
+        binding.playerSeekBar.thumbTintList = seekBarTint
+        binding.retryButton.backgroundTintList = ColorStateList.valueOf(palette.accent)
+        binding.retryButton.setTextColor(palette.onAccent)
+        binding.loadingIndicator.indeterminateTintList = ColorStateList.valueOf(palette.accent)
+        binding.clipButtonSpinner.indeterminateTintList = ColorStateList.valueOf(palette.accent)
+        binding.searchLoading.indeterminateTintList = ColorStateList.valueOf(palette.accent)
+        binding.homeScreenContainer.homeSwipeRefresh.setColorSchemeColors(palette.accent)
+
+        if (::fullscreenToggleManager.isInitialized) fullscreenToggleManager.applyChatOverlayAppearance()
+        if (::chatUiManager.isInitialized) {
+            chatUiManager.applyTheme(palette)
+            chatSettingsSheetManager.applyThemeIfShowing()
+        }
+        if (::browseManager.isInitialized) browseManager.applyTheme(palette)
+        if (::followingManager.isInitialized) followingManager.applyTheme(palette)
+        if (::channelProfileManager.isInitialized) channelProfileManager.applyTheme(palette)
+        if (::searchUiManager.isInitialized) searchUiManager.applyTheme(palette)
+        if (::dropsManager.isInitialized) dropsManager.applyTheme(palette)
+        bottomSheetManager.applyThemeToTrackedSheets(palette)
+        accountPopupManager.applyThemeIfShowing(palette)
+        chatRulesManager.applyThemeIfShowing(palette)
+        if (::overlayManager.isInitialized) overlayManager.applyTheme(palette)
+        if (::videoSettingsDialogManager.isInitialized) videoSettingsDialogManager.applyThemeIfShowing(palette)
+        if (::homeScreenManager.isInitialized) homeScreenManager.applyTheme(palette)
+        if (::collectiblesManager.isInitialized) collectiblesManager.applyTheme(palette)
     }
 
     internal val isStreamPlaying: Boolean
@@ -1628,11 +1702,7 @@ class MobilePlayerActivity : FragmentActivity() {
         
         if (::fullscreenToggleManager.isInitialized) {
             if (isInPictureInPictureMode) {
-                 // Hide Side Chat if open when entering PiP
-                 if (fullscreenToggleManager.isSideChatVisible) {
-                     fullscreenToggleManager.hideSideChat()
-                 }
-                 // Handle Theatre Mode UI hiding
+                 // Handle Side Chat collapse synchronously and Theatre Mode UI hiding
                  fullscreenToggleManager.onEnterPipMode()
             } else {
                  // Restore Theatre Mode UI
@@ -1664,13 +1734,9 @@ class MobilePlayerActivity : FragmentActivity() {
             streamFeedManager.onPause()
         }
         
-        // Update PiP params before pause to ensure auto-enter works correctly on Android 12+
-        // This is needed when an intent is started (e.g., clicking a link in chat)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && prefs.autoPipEnabled) {
-            val isPlaying = ivsPlayer?.state == Player.State.PLAYING
-            if (isPlaying && !fullscreenToggleManager.isTheatreMode) {
-                updatePiPUi()
-            }
+        // Update PiP params before pause so auto-enter (and setAutoEnterEnabled(false)) propagates immediately on Android 12+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isInPictureInPictureMode && isStreamActive) {
+            updatePiPUi()
         }
     }
 
@@ -1891,6 +1957,10 @@ class MobilePlayerActivity : FragmentActivity() {
         binding.mobileDailyRewardBtn.setOnClickListener {
             dailyRewardManager.showDailyRewardDialog()
         }
+        // PiP button on video overlay (Top Right)
+        binding.pipButton.setOnClickListener {
+            pipManager.enterPipMode()
+        }
         // Video settings button on video overlay (Top Right)
         binding.videoSettingsButton.setOnClickListener {
             showVideoSettingsDialog()
@@ -2100,12 +2170,16 @@ class MobilePlayerActivity : FragmentActivity() {
         }
 
         // Configure bottom sheet behavior
+        val palette = ThemeEngine.resolve(this, prefs)
+        ThemeEngine.applyToViewTree(view, palette)
         dialog.findViewById<android.view.View>(com.google.android.material.R.id.design_bottom_sheet)?.let {
             val behavior = com.google.android.material.bottomsheet.BottomSheetBehavior.from(it)
             behavior.state = com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
             behavior.skipCollapsed = true
             it.setBackgroundResource(R.drawable.bg_bottom_sheet)
         }
+        ThemeEngine.styleBottomSheet(dialog, palette)
+        trackBottomSheet(dialog)
 
         dialog.show()
     }
@@ -2182,6 +2256,7 @@ class MobilePlayerActivity : FragmentActivity() {
 
         vodManager.currentPlaybackMode = dev.xacnio.kciktv.mobile.ui.player.VodManager.PlaybackMode.LIVE
         updatePlaybackUI()
+        updatePipButtonVisibility()
         
         // Cancel any ongoing loading operations to prevent race conditions
         playerManager.cancelLoadingOperations()
@@ -2782,13 +2857,8 @@ class MobilePlayerActivity : FragmentActivity() {
         webViewManager.performFollowViaWebView(slug, token, isFollow)
 
     private fun setupNotifications() {
-        // Cancel any existing background notification work
-        try {
-            androidx.work.WorkManager.getInstance(applicationContext).cancelUniqueWork("StreamNotificationWork")
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to cancel notification work", e)
-        }
-        
+        NotificationWorkScheduler.syncAll(this, prefs)
+
         // Request Permission
         if (Build.VERSION.SDK_INT >= 33) {
             if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -2817,6 +2887,15 @@ class MobilePlayerActivity : FragmentActivity() {
     private fun enterPipMode(): Boolean = pipManager.enterPipMode()
 
     internal fun updatePiPUi(overrideIsPlaying: Boolean? = null) = pipManager.updatePiPUi(overrideIsPlaying)
+
+    internal fun updatePipButtonVisibility() {
+        if (!::binding.isInitialized || !::playerManager.isInitialized) return
+        binding.pipButton.visibility = if (pipManager.canEnterPipManually()) {
+            View.VISIBLE
+        } else {
+            View.GONE
+        }
+    }
 
     @RequiresApi(Build.VERSION_CODES.O)
     private fun getPipParams(overrideIsPlaying: Boolean? = null) = pipManager.getPipParams(overrideIsPlaying)
@@ -2929,9 +3008,9 @@ class MobilePlayerActivity : FragmentActivity() {
             Build.VERSION.SDK_INT < Build.VERSION_CODES.S && 
             prefs.autoPipEnabled) {
             
-            // For Android 8-11: Enter PIP mode when going to background
+            // For Android 8-11: Enter PIP mode when going to background (unless user just closed PiP)
             val isPlaying = ivsPlayer?.state == Player.State.PLAYING
-            if (isPlaying && !isInPip) {
+            if (isPlaying && !isInPip && !pipStateManager.exitedPipMode) {
                 try {
                     if (pipManager.enterPipMode()) return // Don't continue with background audio logic if entering PIP
                 } catch (e: Exception) {
@@ -2990,13 +3069,49 @@ class MobilePlayerActivity : FragmentActivity() {
         }
     }
 
+    private fun handleNotificationDeepLinks(targetIntent: Intent?, fromNewIntent: Boolean) {
+        if (targetIntent == null) return
+
+        if (targetIntent.getBooleanExtra("open_mentions", false)) {
+            targetIntent.removeExtra("open_mentions")
+            val delay = if (fromNewIntent) 0L else 600L
+            mainHandler.postDelayed({
+                if (!isFinishing && !isDestroyed) {
+                    mentionsManager.showMentionsBottomSheet()
+                }
+            }, delay)
+        }
+
+        if (targetIntent.getBooleanExtra(AppUpdateCheckWorker.EXTRA_OPEN_UPDATE_CHECK, false)) {
+            targetIntent.removeExtra(AppUpdateCheckWorker.EXTRA_OPEN_UPDATE_CHECK)
+            val delay = if (fromNewIntent) 0L else 600L
+            mainHandler.postDelayed({
+                if (!isFinishing && !isDestroyed && ::settingsPanelManager.isInitialized) {
+                    settingsPanelManager.checkForUpdates(isSilent = false)
+                }
+            }, delay)
+        }
+
+        val channelSlug = targetIntent.getStringExtra(StreamLiveNotificationWorker.EXTRA_OPEN_CHANNEL_SLUG)
+        if (!channelSlug.isNullOrBlank()) {
+            targetIntent.removeExtra(StreamLiveNotificationWorker.EXTRA_OPEN_CHANNEL_SLUG)
+            val isSameActiveChannel = binding.playerScreenContainer.visibility == View.VISIBLE &&
+                currentChannel?.slug?.equals(channelSlug, ignoreCase = true) == true
+            if (!isSameActiveChannel) {
+                val delay = if (fromNewIntent) 0L else 400L
+                mainHandler.postDelayed({
+                    if (!isFinishing && !isDestroyed) {
+                        channelLoadManager.loadChannelBySlug(channelSlug)
+                    }
+                }, delay)
+            }
+        }
+    }
+
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent?.getBooleanExtra("open_mentions", false) == true) {
-            intent.removeExtra("open_mentions")
-            mainHandler.post { mentionsManager.showMentionsBottomSheet() }
-        }
+        handleNotificationDeepLinks(intent, fromNewIntent = true)
     }
 
     override fun onResume() {
@@ -3010,11 +3125,8 @@ class MobilePlayerActivity : FragmentActivity() {
         // Dismiss lingering mention notifications — user is back in the app and will see them
         mentionsManager.clearMentionNotifications()
 
-        // Handle mention intent (when app freshly started from a notification)
-        if (intent?.getBooleanExtra("open_mentions", false) == true) {
-            intent?.removeExtra("open_mentions")
-            mainHandler.postDelayed({ mentionsManager.showMentionsBottomSheet() }, 600)
-        }
+        // Handle mention, update, and live stream notification intents (when app freshly started from a notification)
+        handleNotificationDeepLinks(intent, fromNewIntent = false)
 
         // Ensure UI state matches physical orientation (Fix for persistent split-screen bug)
         val isLandscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
@@ -3491,6 +3603,29 @@ class MobilePlayerActivity : FragmentActivity() {
         Log.d(TAG, "  previousScreenId=$previousScreenId, returnToProfileSlug=$returnToProfileSlug")
         Log.d(TAG, "  currentChannel=${currentChannel?.slug}")
         
+        // Priority Check: If Feed is active (paused in background), stop/hide the main player cleanly
+        // and return to the feed without entering mini-player mode so there is never concurrent playback.
+        val isStreamFeedActive = ::streamFeedManager.isInitialized && streamFeedManager.isFeedActive
+        val isClipFeedActive = ::clipFeedManager.isInitialized && clipFeedManager.isFeedActive
+        if (isStreamFeedActive || isClipFeedActive) {
+            if (miniPlayerManager.isMiniPlayerMode) {
+                miniPlayerManager.closeMiniPlayer()
+            } else {
+                stopPlayer()
+                stopChatWebSocket()
+                hideNotification()
+                binding.playerScreenContainer.visibility = View.GONE
+            }
+            if (isStreamFeedActive) {
+                Log.d(TAG, "  isFeedActive=true -> returning to StreamFeed")
+                streamFeedManager.resumeFeed()
+                return
+            }
+            Log.d(TAG, "  isFeedActive=true -> returning to ClipFeed")
+            clipFeedManager.resumeFeed()
+            return
+        }
+
         // Enter mini player mode only if the player is actively streaming (playing or buffering)
         if (!miniPlayerManager.isMiniPlayerMode) {
             if (isStreamActive) {
@@ -3504,19 +3639,6 @@ class MobilePlayerActivity : FragmentActivity() {
                 stopChatWebSocket()
                 hideNotification()
             }
-        }
-        
-        // Priority Check: If Feed is active (paused in background), return to it
-        // This ensures correct behavior even if screenBeforePlayer state is stale
-        if (::streamFeedManager.isInitialized && streamFeedManager.isFeedActive) {
-             Log.d(TAG, "  isFeedActive=true -> returning to StreamFeed")
-             streamFeedManager.resumeFeed()
-             return
-        }
-        if (::clipFeedManager.isInitialized && clipFeedManager.isFeedActive) {
-             Log.d(TAG, "  isFeedActive=true -> returning to ClipFeed")
-             clipFeedManager.resumeFeed()
-             return
         }
         
         // Return to the previous screen based on previousScreenId or Manager State
@@ -3718,7 +3840,7 @@ class MobilePlayerActivity : FragmentActivity() {
             if (isTheatre) {
                 window.navigationBarColor = Color.BLACK
             } else {
-                window.navigationBarColor = Color.parseColor("#1a1a1a")
+                window.navigationBarColor = ThemeEngine.resolve(this, prefs).surface
             }
         } else {
             // Home, Browse, MiniPlayer -> Transparent
@@ -3754,30 +3876,8 @@ class MobilePlayerActivity : FragmentActivity() {
     }
 
     fun enterPiPNow() {
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-            try {
-                if (ivsPlayer?.state != com.amazonaws.ivs.player.Player.State.PLAYING) return
-                
-                val width = ivsPlayer?.quality?.width ?: 0
-                val height = ivsPlayer?.quality?.height ?: 0
-                
-                val aspectRatio = if (width > 0 && height > 0) {
-                     android.util.Rational(width, height)
-                } else {
-                     android.util.Rational(16, 9)
-                }
-                
-                val builder = android.app.PictureInPictureParams.Builder()
-                    .setAspectRatio(aspectRatio)
-                
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                    builder.setAutoEnterEnabled(true)
-                }
-                    
-                enterPictureInPictureMode(builder.build())
-            } catch (e: Exception) {
-                Log.e(TAG, "Error entering PiP", e)
-            }
+        if (prefs.autoPipEnabled && isStreamActive) {
+            pipManager.enterPipMode()
         }
     }
     
@@ -3831,11 +3931,13 @@ class MobilePlayerActivity : FragmentActivity() {
 
     private fun updateNavVisuals(selectedIndex: Int) {
         try {
+            currentNavIndex = selectedIndex
             if (!::binding.isInitialized) return
             
             val indicators = listOf(binding.indicatorNavHome, binding.indicatorNavBrowse, binding.indicatorNavFollowing, binding.indicatorNavSearch)
             val icons = listOf(binding.iconNavHome, binding.iconNavBrowse, binding.iconNavFollowing, binding.iconNavSearch)
             val texts = listOf(binding.textNavHome, binding.textNavBrowse, binding.textNavFollowing, binding.textNavSearch)
+            val selectedColor = ThemeEngine.resolveAccentColor(this, prefs)
 
             for (i in indicators.indices) {
                 val isSelected = (i == selectedIndex)
@@ -3843,9 +3945,8 @@ class MobilePlayerActivity : FragmentActivity() {
                 if (isSelected) {
                      // indicators[i].setBackgroundResource(dev.xacnio.kciktv.R.drawable.bg_nav_indicator_custom)
                      indicators[i].background = null // Ensure no background
-                     val color = android.graphics.Color.parseColor("#53FC18")
-                     icons[i].setColorFilter(color)
-                     texts[i].setTextColor(color)
+                     icons[i].setColorFilter(selectedColor)
+                     texts[i].setTextColor(selectedColor)
                 } else {
                      indicators[i].background = null
                      val color = android.graphics.Color.parseColor("#808080")

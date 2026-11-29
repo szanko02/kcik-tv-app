@@ -15,6 +15,7 @@ import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.model.ChatMessage
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.ui.utils.EmoteManager
 
 class MentionsAdapter(
@@ -51,8 +52,9 @@ class MentionsAdapter(
         private val deleteButton: View = view.findViewById(R.id.deleteMentionButton)
 
         fun bind(message: ChatMessage) {
+            val palette = ThemeEngine.resolve(itemView.context)
             senderUsername.text = message.sender.username
-            senderUsername.setTextColor(android.graphics.Color.parseColor(message.sender.color ?: "#53fc18"))
+            senderUsername.setTextColor(ThemeEngine.resolveChatterColor(message.sender.color, palette))
 
             messageTime.text = formatTimeAgo(message.createdAt)
 

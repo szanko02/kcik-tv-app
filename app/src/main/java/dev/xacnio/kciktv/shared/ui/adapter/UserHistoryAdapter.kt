@@ -22,6 +22,7 @@ import android.widget.TextView
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import dev.xacnio.kciktv.shared.data.model.ChatMessage
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.ui.utils.EmoteManager
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -177,6 +178,7 @@ class UserHistoryAdapter(
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+        val palette = ThemeEngine.resolve(parent.context)
         return when (viewType) {
             VIEW_TYPE_DATE_HEADER -> { // Date Header
                 val tv = TextView(context).apply {
@@ -186,7 +188,7 @@ class UserHistoryAdapter(
                     )
                     setPadding(16, 24, 16, 8)
                     gravity = Gravity.CENTER
-                    setTextColor(0xFFAAAAAA.toInt()) // Gray
+                    setTextColor(palette.textSecondary)
                     textSize = 12f
                     typeface = Typeface.DEFAULT_BOLD
                 }
@@ -199,7 +201,7 @@ class UserHistoryAdapter(
                         ViewGroup.LayoutParams.WRAP_CONTENT
                     )
                     setPadding(16, 4, 16, 4)
-                    setTextColor(Color.WHITE)
+                    setTextColor(palette.textPrimary)
                     textSize = 13f
                     // Force LTR for Arabic/RTL characters
                     textDirection = View.TEXT_DIRECTION_LTR
@@ -211,12 +213,17 @@ class UserHistoryAdapter(
     }
 
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+        val palette = ThemeEngine.resolve(holder.itemView.context)
         when (val item = adapterItems[position]) {
             is DateHeaderItem -> {
-                (holder.itemView as TextView).text = item.dateText
+                (holder.itemView as TextView).apply {
+                    setTextColor(palette.textSecondary)
+                    text = item.dateText
+                }
             }
             is MessageItem -> {
                 val tv = holder.itemView as TextView
+                tv.setTextColor(palette.textPrimary)
                 val msg = item.message
                 val emoteSize = (tv.textSize * 1.5f).toInt()
 
@@ -229,7 +236,7 @@ class UserHistoryAdapter(
                 val start = builder.length
                 builder.append(timeStr)
                 builder.setSpan(
-                    ForegroundColorSpan(0xFF888888.toInt()),
+                    ForegroundColorSpan(palette.textMuted),
                     start,
                     builder.length,
                     Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
@@ -252,7 +259,7 @@ class UserHistoryAdapter(
                 // Re-apply timestamp span because renderEmoteText might have reset spans
                 val finalSpan = tv.text as? Spannable
                 finalSpan?.setSpan(
-                    ForegroundColorSpan(0xFF888888.toInt()),
+                    ForegroundColorSpan(palette.textMuted),
                     0,
                     timeStr.length,
                     Spannable.SPAN_EXCLUSIVE_EXCLUSIVE

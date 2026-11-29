@@ -14,6 +14,8 @@ import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.databinding.ItemFeedCategoryBinding
+import dev.xacnio.kciktv.shared.ui.theme.MaterialYouPalette
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 
 data class FeedCategory(
     val name: String,
@@ -56,11 +58,20 @@ class FeedCategoryAdapter(
 
     inner class ViewHolder(private val binding: ItemFeedCategoryBinding) : RecyclerView.ViewHolder(binding.root) {
         fun bind(item: FeedCategory) {
+            val palette = ThemeEngine.resolve(binding.root.context)
+            val density = binding.root.resources.displayMetrics.density
             binding.categoryName.text = item.name
             
             if (item.isSelected) {
-                binding.categoryName.setBackgroundResource(R.drawable.bg_pill_white)
-                binding.categoryName.setTextColor(Color.BLACK)
+                binding.categoryName.background = ThemeEngine.makeRoundedBg(palette.accent, 16f, density)
+                binding.categoryName.setTextColor(palette.onAccent)
+            } else if (palette.isMaterialYou) {
+                binding.categoryName.background = ThemeEngine.makeRoundedBg(
+                    MaterialYouPalette.withAlpha(palette.surfaceElevated, 0.85f),
+                    16f,
+                    density
+                )
+                binding.categoryName.setTextColor(palette.textPrimary)
             } else {
                 binding.categoryName.setBackgroundResource(R.drawable.bg_pill_dark)
                 binding.categoryName.setTextColor(Color.WHITE)

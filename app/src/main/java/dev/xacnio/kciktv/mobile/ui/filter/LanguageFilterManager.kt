@@ -12,6 +12,7 @@ import android.os.Build
 import androidx.appcompat.app.AlertDialog
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.R
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 
 /**
  * Manages language filter functionality for stream browsing.
@@ -32,7 +33,7 @@ class LanguageFilterManager(private val activity: MobilePlayerActivity) {
         val tempSelected = currentApiLangs.toMutableSet()
         val checkedItems = codes.map { currentApiLangs.contains(it) }.toBooleanArray()
 
-        AlertDialog.Builder(activity)
+        val dialog = AlertDialog.Builder(activity)
             .setTitle(R.string.stream_language)
             .setMultiChoiceItems(names, checkedItems) { _, which, isChecked ->
                 if (isChecked) {
@@ -45,7 +46,8 @@ class LanguageFilterManager(private val activity: MobilePlayerActivity) {
                 prefs.streamLanguages = tempSelected
             }
             .setNegativeButton(R.string.cancel, null)
-            .show()
+            .create()
+        ThemeEngine.styleAlertDialog(dialog, ThemeEngine.resolve(activity, prefs)).show()
     }
 
     /**

@@ -12,6 +12,7 @@ import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.shared.data.api.RetrofitClient
 import dev.xacnio.kciktv.shared.data.model.ChatroomEvent
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -61,10 +62,12 @@ class ModLogManager(private val activity: MobilePlayerActivity) {
         val chatroomId = activity.chatStateManager.currentChatroomId ?: return
         val token = prefs.authToken ?: return
 
+        val palette = ThemeEngine.resolve(activity, prefs)
         val dialog = BottomSheetDialog(activity, R.style.Theme_KcikTV_Dialog)
         val view = activity.layoutInflater.inflate(R.layout.bottom_sheet_mod_log, null)
         dialog.setContentView(view)
         activity.trackBottomSheet(dialog)
+        ThemeEngine.styleBottomSheet(dialog, palette)
 
         val sheet = dialog.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)
         sheet?.let { bs ->

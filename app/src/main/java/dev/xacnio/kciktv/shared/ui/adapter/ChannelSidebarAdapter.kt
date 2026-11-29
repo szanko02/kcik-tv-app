@@ -25,7 +25,9 @@ import com.bumptech.glide.request.RequestOptions
 import com.bumptech.glide.load.resource.bitmap.RoundedCorners
 import dev.xacnio.kciktv.shared.util.Constants
 import dev.xacnio.kciktv.shared.util.ShimmerDrawable
+import android.content.res.ColorStateList
 import android.graphics.drawable.ColorDrawable
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.util.CategoryUtils
 
 class ChannelSidebarAdapter(
@@ -106,20 +108,24 @@ class ChannelSidebarAdapter(
                 holder.itemView.alpha = 1f
             }
             
-            holder.channelNumber.setTextColor(themeColor)
-            holder.selectionIndicator.setBackgroundColor(themeColor)
+            val palette = ThemeEngine.resolve(holder.itemView.context)
+            val effectiveAccent = if (palette.isMaterialYou) palette.accent else themeColor
+            holder.channelNumber.setTextColor(effectiveAccent)
+            holder.selectionIndicator.setBackgroundColor(effectiveAccent)
             
-            // Viewer icon in theme color, text in white
-            holder.viewerCount.setTextColor(Color.WHITE)
+            // Viewer icon in theme color, text in primary text color
+            holder.viewerCount.setTextColor(palette.textPrimary)
             val viewerIcon = androidx.core.content.ContextCompat.getDrawable(holder.itemView.context, R.drawable.ic_viewers_small)?.mutate()
             viewerIcon?.let {
-                it.setTint(themeColor)
+                it.setTint(effectiveAccent)
                 val size = (14 * holder.itemView.resources.displayMetrics.density).toInt()
                 it.setBounds(0, 0, size, size)
                 holder.viewerCount.setCompoundDrawables(it, null, null, null)
             }
 
             holder.liveBadge.visibility = if (channel.isLive) View.VISIBLE else View.GONE
+            holder.liveBadge.backgroundTintList = ColorStateList.valueOf(palette.accent)
+            (holder.liveBadge as? TextView)?.setTextColor(palette.onAccent)
             holder.matureBadge.visibility = if (channel.isMature) View.VISIBLE else View.GONE
 
             val thumbUrl = if (channel.isLive) channel.thumbnailUrl else channel.getEffectiveOfflineBannerUrl()
@@ -146,19 +152,21 @@ class ChannelSidebarAdapter(
 
             val isPlaying = position == currentIndex
             holder.selectionIndicator.visibility = if (isPlaying) View.VISIBLE else View.GONE
-            holder.channelName.setTextColor(if (isPlaying) themeColor else Color.WHITE)
+            holder.channelName.setTextColor(if (isPlaying) effectiveAccent else palette.textPrimary)
             
             fun applyFocusStyle(view: View, hasFocus: Boolean) {
+                val focusPalette = ThemeEngine.resolve(view.context)
+                val accent = if (focusPalette.isMaterialYou) focusPalette.accent else themeColor
                 val bg = GradientDrawable()
                 val density = view.resources.displayMetrics.density
                 bg.cornerRadius = 16f * density
 
                 if (hasFocus) {
-                    val alphaColor = (themeColor and 0x00FFFFFF) or 0x4D000000 // 30% alpha
+                    val alphaColor = (accent and 0x00FFFFFF) or 0x4D000000 // 30% alpha
                     bg.setColor(alphaColor)
-                    bg.setStroke((2.5f * density).toInt(), themeColor)
+                    bg.setStroke((2.5f * density).toInt(), accent)
                 } else {
-                    bg.setColor(Color.parseColor("#141A26")) // background_card color
+                    bg.setColor(if (focusPalette.isMaterialYou) focusPalette.surfaceCard else Color.parseColor("#141A26"))
                     bg.setStroke(0, Color.TRANSPARENT)
                 }
                 view.background = bg

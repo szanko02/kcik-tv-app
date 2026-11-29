@@ -28,6 +28,7 @@ import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.model.ChannelItem
 import kotlinx.coroutines.launch
 import dev.xacnio.kciktv.mobile.ui.player.VodManager
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.util.FormatUtils
 
 /**
@@ -241,7 +242,7 @@ class ChannelUiManager(private val activity: MobilePlayerActivity) {
             val d = androidx.core.content.ContextCompat.getDrawable(activity, R.drawable.ic_verified)
             if (d != null) {
                 d.mutate()
-                d.setTint(prefs.themeColor)
+                d.setTint(ThemeEngine.resolveAccentColor(activity, prefs))
                 val size = (binding.infoChannelName.textSize).toInt()
                 d.setBounds(0, 0, size, size)
                 val alignment = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

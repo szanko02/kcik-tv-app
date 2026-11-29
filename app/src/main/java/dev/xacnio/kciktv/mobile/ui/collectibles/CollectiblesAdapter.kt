@@ -23,6 +23,7 @@ import com.bumptech.glide.request.RequestListener
 import com.bumptech.glide.request.target.Target
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.model.CollectibleCard
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.util.CardImageUrl
 
 class CollectiblesAdapter(
@@ -72,6 +73,7 @@ class CollectiblesAdapter(
     }
 
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+        ThemeEngine.applyToViewTree(holder.itemView, ThemeEngine.resolve(holder.itemView.context))
         when (val item = items[position]) {
             is Item.Inventory -> (holder as InventoryViewHolder).bind(item)
             is Item.Section -> (holder as SectionViewHolder).bind(item)

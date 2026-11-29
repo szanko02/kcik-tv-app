@@ -10,11 +10,13 @@
  */
 package dev.xacnio.kciktv.mobile.ui.dialog
 
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.cardview.widget.CardView
@@ -25,6 +27,8 @@ import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.databinding.BottomSheetLoyaltyBinding
 import dev.xacnio.kciktv.shared.data.repository.ChannelRepository
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
+import dev.xacnio.kciktv.shared.ui.theme.MaterialYouPalette
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import java.text.NumberFormat
@@ -95,11 +99,51 @@ class LoyaltyPointsBottomSheet : BottomSheetDialogFragment() {
                 behavior.isHideable = true
                 behavior.state = com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
             }
+            (dialog as? com.google.android.material.bottomsheet.BottomSheetDialog)?.let { bs ->
+                ThemeEngine.styleBottomSheet(bs, ThemeEngine.resolve(requireContext(), prefs))
+            }
         }
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+
+        val palette = ThemeEngine.resolve(requireContext(), prefs)
+        val density = resources.displayMetrics.density
+        ThemeEngine.applyToViewTree(view, palette)
+        val accentTint = ColorStateList.valueOf(palette.accent)
+        if (palette.isMaterialYou) {
+            binding.root.background = ThemeEngine.makeTopRoundedSheetBg(
+                palette.surface,
+                20f,
+                density
+            )
+            binding.footerLayout.setBackgroundColor(palette.surfaceCard)
+        }
+        val accentPillFill = MaterialYouPalette.withAlpha(palette.accent, 0.12f)
+        val accentPillStroke = MaterialYouPalette.withAlpha(palette.accent, 0.30f)
+        binding.pointsContainer.background = ThemeEngine.makeRoundedBg(
+            accentPillFill,
+            18f,
+            density,
+            accentPillStroke,
+            1f
+        )
+        binding.activePredictionStatus.background = ThemeEngine.makeRoundedBg(
+            accentPillFill,
+            12f,
+            density,
+            accentPillStroke,
+            1f
+        )
+        binding.rewardsLoading.indeterminateTintList = accentTint
+        binding.pointsLoading.indeterminateTintList = accentTint
+        binding.loyaltyInfinityIcon.imageTintList = accentTint
+        binding.resolvedPointsText.setTextColor(palette.accent)
+        binding.detailCost.setTextColor(palette.accent)
+        binding.currentPointsText.setTextColor(palette.accent)
+        (binding.defaultPredictionLayout.getChildAt(0) as? ImageView)?.imageTintList = accentTint
+        (binding.pointsContainer.getChildAt(0) as? ImageView)?.imageTintList = accentTint
 
         binding.btnClose.setOnClickListener {
             dismiss()
@@ -173,13 +217,14 @@ class LoyaltyPointsBottomSheet : BottomSheetDialogFragment() {
         val hasEnoughPoints = currentPoints >= item.rawCost
         binding.btnRedeemReward.isEnabled = hasEnoughPoints
         
+        val palette = ThemeEngine.resolve(requireContext(), prefs)
         if (hasEnoughPoints) {
-            binding.btnRedeemReward.backgroundTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.parseColor("#53FC18"))
-            binding.btnRedeemReward.setTextColor(android.graphics.Color.parseColor("#000000"))
+            binding.btnRedeemReward.backgroundTintList = ColorStateList.valueOf(palette.accent)
+            binding.btnRedeemReward.setTextColor(palette.onAccent)
             binding.insufficientPointsText.visibility = View.GONE
         } else {
-            binding.btnRedeemReward.backgroundTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.parseColor("#404040"))
-            binding.btnRedeemReward.setTextColor(android.graphics.Color.parseColor("#808080"))
+            binding.btnRedeemReward.backgroundTintList = ColorStateList.valueOf(palette.surfaceElevated)
+            binding.btnRedeemReward.setTextColor(palette.textMuted)
             val neededPoints = item.rawCost - currentPoints
             val formattedNeeded = NumberFormat.getNumberInstance(Locale("tr")).format(neededPoints)
             binding.insufficientPointsText.text = getString(R.string.points_needed_format, formattedNeeded)
@@ -353,7 +398,7 @@ class LoyaltyPointsBottomSheet : BottomSheetDialogFragment() {
                 if (state == "active") {
                     binding.activePredictionStatusIcon.visibility = View.GONE
                     binding.activePredictionStatus.text = getString(R.string.prediction_active)
-                    binding.activePredictionStatus.setTextColor(android.graphics.Color.parseColor("#53FC18"))
+                    binding.activePredictionStatus.setTextColor(ThemeEngine.resolveAccentColor(requireContext(), prefs))
                 } else {
                     // Locked state - show lock icon on right
                     binding.activePredictionStatusIcon.visibility = View.VISIBLE
@@ -458,19 +503,24 @@ class LoyaltyPointsBottomSheet : BottomSheetDialogFragment() {
 
         override fun onBindViewHolder(holder: ViewHolder, position: Int) {
             val item = items[position]
+            val palette = ThemeEngine.resolve(holder.itemView.context)
+            holder.cardView.tag = "theme_ignore"
+            ThemeEngine.applyToViewTree(holder.itemView, palette)
             holder.titleText.text = item.title
             holder.costText.text = item.cost
             
-            try {
-                // Handle hex colors
-                if (item.color.startsWith("#")) {
-                    holder.cardView.setCardBackgroundColor(Color.parseColor(item.color))
-                } else {
-                    holder.cardView.setCardBackgroundColor(Color.parseColor("#" + item.color))
+            val fallbackCardColor = if (palette.isMaterialYou) palette.surfaceCard else Color.parseColor("#333333")
+            val normalizedHex = if (item.color.startsWith("#")) item.color else "#${item.color}"
+            val bgColor = if (normalizedHex.equals("#202020", ignoreCase = true) || normalizedHex.equals("#333333", ignoreCase = true)) {
+                if (palette.isMaterialYou) palette.surfaceCard else Color.parseColor(normalizedHex)
+            } else {
+                try {
+                    Color.parseColor(normalizedHex)
+                } catch (e: Exception) {
+                    fallbackCardColor
                 }
-            } catch (e: Exception) {
-                holder.cardView.setCardBackgroundColor(Color.parseColor("#333333"))
             }
+            holder.cardView.setCardBackgroundColor(bgColor)
             
             holder.itemView.setOnClickListener {
                 onItemClick(item)

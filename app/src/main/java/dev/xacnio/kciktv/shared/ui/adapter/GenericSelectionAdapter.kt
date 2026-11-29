@@ -18,6 +18,7 @@ import android.widget.ImageView
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 import dev.xacnio.kciktv.R
+import dev.xacnio.kciktv.shared.ui.theme.MaterialYouPalette
 
 data class SelectionItem(
     val id: String,
@@ -127,7 +128,9 @@ class GenericSelectionAdapter(
                     checkBg.setColor(if (hasFocus) Color.WHITE else themeColor)
                     imgIndicator.background = checkBg
                     imgIndicator.setImageResource(R.drawable.ic_check)
-                    imgIndicator.setColorFilter(if (hasFocus) themeColor else Color.WHITE)
+                    imgIndicator.setColorFilter(
+                        if (hasFocus) themeColor else MaterialYouPalette.contrastTextColor(themeColor)
+                    )
                     imgIndicator.setPadding((2 * density).toInt(), (2 * density).toInt(), (2 * density).toInt(), (2 * density).toInt())
                 } else {
                     imgIndicator.setImageResource(0)

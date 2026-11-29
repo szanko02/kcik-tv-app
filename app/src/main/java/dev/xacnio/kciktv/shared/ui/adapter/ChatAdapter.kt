@@ -37,6 +37,9 @@ import dev.xacnio.kciktv.shared.util.Constants
 import dev.xacnio.kciktv.shared.ui.widget.ShimmerLayout
 import dev.xacnio.kciktv.shared.ui.utils.EmoteManager
 import dev.xacnio.kciktv.mobile.util.DialogUtils
+import dev.xacnio.kciktv.shared.ui.theme.AppThemePalette
+import dev.xacnio.kciktv.shared.ui.theme.MaterialYouPalette
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.util.FormatUtils
 
 data class CachedClipInfo(
@@ -231,6 +234,7 @@ class ChatAdapter(
     var isLoggedIn: Boolean = false
     var isVodMode: Boolean = false // New flag for VOD
     var isAutoScrollEnabled: Boolean = true // When false, don't trim old messages
+    private var palette: AppThemePalette = MaterialYouPalette.DEFAULT_KICK
     private var themeColor: Int = 0xFF53FC18.toInt()
     private var subscriberBadges: Map<Int, String> = emptyMap() // months -> badge URL
     private var showTimestamps: Boolean = true
@@ -783,11 +787,7 @@ class ChatAdapter(
         val data = message.giftData ?: return
         
         // Parse user color
-        val usernameColor = try {
-            message.sender.color?.let { Color.parseColor(it) } ?: themeColor
-        } catch (e: Exception) {
-            themeColor
-        }
+        val usernameColor = ThemeEngine.resolveChatterColor(message.sender.color, palette, themeColor)
         
         val amount = data.gift?.amount ?: 0
         val isSmallGift = amount < 500
@@ -956,7 +956,7 @@ class ChatAdapter(
                         override fun updateDrawState(ds: android.text.TextPaint) {
                             super.updateDrawState(ds)
                             ds.isUnderlineText = false
-                            ds.color = 0xFF53FC18.toInt()
+                            ds.color = themeColor
                         }
                     }
                     spannable.setSpan(linkSpan, start, end, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -981,14 +981,14 @@ class ChatAdapter(
             holder.costLayout.visibility = View.GONE
         }
         
-        val colorHex = data.rewardBackgroundColor ?: "#53FC18"
-        try {
-            val color = Color.parseColor(colorHex)
-            holder.accentStripe.setBackgroundColor(color)
-            holder.rewardIcon.setColorFilter(color)
-        } catch (e: Exception) {
-            holder.accentStripe.setBackgroundColor(0xFF53FC18.toInt())
+        val colorHex = data.rewardBackgroundColor
+        val resolvedColor = if (!colorHex.isNullOrEmpty()) {
+            try { Color.parseColor(colorHex) } catch (_: Exception) { themeColor }
+        } else {
+            themeColor
         }
+        holder.accentStripe.setBackgroundColor(resolvedColor)
+        holder.rewardIcon.setColorFilter(resolvedColor)
     }
 
     private fun bindCelebrationMessage(holder: CelebrationViewHolder, message: ChatMessage) {
@@ -1021,11 +1021,11 @@ class ChatAdapter(
         holder.celebrationUser.text = message.sender.username
         
         // Identity color
-        val identityColor = try {
-            message.sender.color?.let { Color.parseColor(it) } ?: 0xFFDEB2FF.toInt()
-        } catch (e: Exception) {
-            0xFFDEB2FF.toInt()
-        }
+        val identityColor = ThemeEngine.resolveChatterColor(
+            message.sender.color,
+            palette,
+            nullFallbackColor = 0xFFDEB2FF.toInt()
+        )
         
         holder.celebrationUser.setTextColor(identityColor)
         holder.celebrationIcon.setColorFilter(identityColor)
@@ -1270,11 +1270,7 @@ class ChatAdapter(
         builder.append(message.sender.username)
         val usernameEnd = builder.length
         
-        val usernameColor = try {
-            message.sender.color?.let { Color.parseColor(it) } ?: themeColor
-        } catch (e: Exception) {
-            themeColor
-        }
+        val usernameColor = ThemeEngine.resolveChatterColor(message.sender.color, palette, themeColor)
         builder.setSpan(ForegroundColorSpan(usernameColor), usernameStart, usernameEnd, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
         builder.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), usernameStart, usernameEnd, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
         
@@ -1481,7 +1477,7 @@ class ChatAdapter(
                     }
                     override fun updateDrawState(ds: android.text.TextPaint) {
                         ds.isUnderlineText = false
-                        ds.color = 0xFF53FC18.toInt()
+                        ds.color = themeColor
                     }
                 }
                 spannable.setSpan(newSpan, start, end, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -1525,7 +1521,7 @@ class ChatAdapter(
                     }
                     override fun updateDrawState(ds: android.text.TextPaint) {
                         ds.isUnderlineText = false
-                        ds.color = 0xFF53FC18.toInt()
+                        ds.color = themeColor
                     }
                 }
                 spannable.setSpan(newSpan, start, end, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -1773,19 +1769,18 @@ class ChatAdapter(
         val isOg = highlightOg && message.sender.badges?.any { it.type == "og" } == true
 
         if (isOwn || isMention || isMod || isVip || isOg) {
-            if (useNameColorForHighlight) {
+            if (useNameColorForHighlight && !message.sender.color.isNullOrBlank()) {
                 // Priority: Use name color if enabled
-                try {
-                    borderColor = message.sender.color?.let { Color.parseColor(it) }
-                } catch (e: Exception) {
-                    // Fallback to default logic if parsing fails
+                val resolved = ThemeEngine.resolveChatterColor(message.sender.color, palette, nullFallbackColor = 0)
+                if (resolved != 0) {
+                    borderColor = resolved
                 }
             }
 
             if (borderColor == null) {
                 // Default Highlight Colors
                 borderColor = when {
-                    isOwn -> 0xFF53FC18.toInt() // Own: Kick Green
+                    isOwn -> themeColor // Own: Theme Accent
                     isMention -> 0xFF00F2FF.toInt() // Mentions: Cyan
                     isMod -> 0xFFFFD700.toInt() // Mods: Gold
                     isVip -> 0xFFFF00FF.toInt() // VIPs: Pink
@@ -1797,7 +1792,7 @@ class ChatAdapter(
 
         val context = holder.itemView.context
         val baseBg = if (isHighlightedByNav) {
-            android.graphics.drawable.ColorDrawable(0x4453FC18)
+            android.graphics.drawable.ColorDrawable(MaterialYouPalette.withAlpha(themeColor, 0.27f))
         } else {
             androidx.core.content.ContextCompat.getDrawable(context, R.drawable.chat_message_background)
         }
@@ -2180,11 +2175,7 @@ class ChatAdapter(
         val usernameEnd = builder.length
         
         // Apply username color
-        val usernameColor = try {
-            message.sender.color?.let { Color.parseColor(it) } ?: themeColor
-        } catch (e: Exception) {
-            themeColor
-        }
+        val usernameColor = ThemeEngine.resolveChatterColor(message.sender.color, palette, themeColor)
         builder.setSpan(
             ForegroundColorSpan(usernameColor),
             usernameStart,
@@ -2679,6 +2670,12 @@ class ChatAdapter(
         } catch (e: Exception) {
             android.util.Log.e("ChatAdapter", "Emote span error: ${e.message}", e)
         }
+    }
+
+    fun updatePalette(newPalette: AppThemePalette) {
+        palette = newPalette
+        themeColor = newPalette.accent
+        notifyDataSetChanged()
     }
 
     fun updateThemeColor(color: Int) {

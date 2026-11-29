@@ -24,6 +24,7 @@ import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
 import dev.xacnio.kciktv.shared.data.repository.ChannelRepository
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import kotlinx.coroutines.launch
 
 class CreatePredictionBottomSheet : BottomSheetDialogFragment() {
@@ -93,11 +94,14 @@ class CreatePredictionBottomSheet : BottomSheetDialogFragment() {
                 android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN or 
                 android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
             )
+            ThemeEngine.styleBottomSheet(d, ThemeEngine.resolve(requireContext(), prefs))
         }
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        val palette = ThemeEngine.resolve(requireContext(), prefs)
+        ThemeEngine.applyToViewTree(view, palette)
 
         val btnClose = view.findViewById<ImageButton>(R.id.btnClose)
         val titleInput = view.findViewById<EditText>(R.id.predictionTitleInput)

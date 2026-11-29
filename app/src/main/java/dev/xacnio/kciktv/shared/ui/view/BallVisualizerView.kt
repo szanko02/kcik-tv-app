@@ -14,6 +14,7 @@ import android.graphics.Paint
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import kotlin.math.abs
 import kotlin.math.sqrt
 import kotlin.random.Random
@@ -28,8 +29,13 @@ class BallVisualizerView @JvmOverloads constructor(
     private val particles = mutableListOf<Particle>()
     
     private val greenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF53FC18.toInt()
+        color = ThemeEngine.resolve(context).accent
         style = Paint.Style.FILL
+    }
+
+    fun setAccentColor(color: Int) {
+        greenPaint.color = color
+        invalidate()
     }
     private val redPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFFFF4D4D.toInt()

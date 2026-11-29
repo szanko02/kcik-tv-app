@@ -19,10 +19,12 @@ import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
+import android.graphics.drawable.StateListDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.InputType
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
@@ -30,6 +32,7 @@ import android.view.WindowManager
 import android.view.ViewGroup
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.DecelerateInterpolator
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
@@ -138,6 +141,9 @@ import dev.xacnio.kciktv.shared.data.model.ChannelDetailResponse
 import dev.xacnio.kciktv.shared.data.repository.ChannelListData
 import dev.xacnio.kciktv.shared.data.repository.UpdateReleaseSelector
 import dev.xacnio.kciktv.shared.data.util.PreloadCache
+import dev.xacnio.kciktv.shared.ui.theme.AppThemePalette
+import dev.xacnio.kciktv.shared.ui.theme.MaterialYouPalette
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.ui.tv.TvModeRoutingPolicy
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.BuildConfig
@@ -745,6 +751,7 @@ class PlayerActivity : FragmentActivity() {
         prefs = AppPreferences(this)
         dev.xacnio.kciktv.shared.data.api.RetrofitClient.refreshProxy(prefs)
         applyLocale()
+        ThemeEngine.installInflaterFactory(this)
         super.onCreate(savedInstanceState)
         binding = ActivityPlayerBinding.inflate(layoutInflater)
         setContentView(binding.root)
@@ -1281,8 +1288,9 @@ class PlayerActivity : FragmentActivity() {
     }
 
     private fun setupRecyclerView() {
+        val palette = ThemeEngine.resolve(this, prefs)
         binding.sidebarRecyclerView.layoutManager = LinearLayoutManager(this)
-        channelSidebarAdapter = ChannelSidebarAdapter(mutableListOf(), 0, prefs.themeColor, java.util.Locale.getDefault().language, nextCursor != null, { pos ->
+        channelSidebarAdapter = ChannelSidebarAdapter(mutableListOf(), 0, palette.accent, java.util.Locale.getDefault().language, nextCursor != null, { pos ->
             currentChannelIndex = pos
             playCurrentChannelInternal()
         }, { loadMoreChannels() })
@@ -1325,7 +1333,7 @@ class PlayerActivity : FragmentActivity() {
         binding.drawerUserContainer.setOnClickListener {
             if (prefs.isLoggedIn) {
                 // Show logout confirmation dialog
-                android.app.AlertDialog.Builder(this)
+                val logoutDlg = android.app.AlertDialog.Builder(this)
                     .setTitle(getString(R.string.logout_confirm_title))
                     .setMessage(getString(R.string.logout_confirm_message))
                     .setPositiveButton(getString(R.string.yes)) { _, _ ->
@@ -1344,7 +1352,17 @@ class PlayerActivity : FragmentActivity() {
                         }
                     }
                     .setNegativeButton(getString(R.string.no), null)
-                    .show()
+                    .create()
+                logoutDlg.show()
+                listOf(
+                    logoutDlg.getButton(android.app.AlertDialog.BUTTON_NEGATIVE),
+                    logoutDlg.getButton(android.app.AlertDialog.BUTTON_POSITIVE)
+                ).forEach { btn ->
+                    btn?.isFocusable = true
+                    btn?.isFocusableInTouchMode = false
+                }
+                ThemeEngine.styleAlertDialog(logoutDlg, ThemeEngine.resolve(this, prefs))
+                logoutDlg.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)?.requestFocus()
             } else {
                 hideDrawer(immediate = true)
                 showLoginPanel()
@@ -1405,7 +1423,8 @@ class PlayerActivity : FragmentActivity() {
 
     private fun updateDrawerUserInfo() {
         val isLoggedIn = prefs.isLoggedIn
-        val themeColor = prefs.themeColor
+        val palette = ThemeEngine.resolve(this, prefs)
+        val themeColor = palette.accent
 
         if (isLoggedIn) {
             binding.drawerUsername.text = prefs.username ?: getString(R.string.guest)
@@ -2333,30 +2352,81 @@ class PlayerActivity : FragmentActivity() {
         binding.channelInfoOverlay.alpha = 1.0f
         binding.quickMenuOverlay.alpha = 1.0f
         
-        val themeColor = prefs.themeColor
+        val palette = ThemeEngine.resolve(this, prefs)
+        val themeColor = palette.accent
+        val density = resources.displayMetrics.density
+
         binding.channelNumber.setTextColor(themeColor)
         binding.sidebarTitle.setTextColor(themeColor)
+        binding.channelInputText.setTextColor(themeColor)
         
         // Info Overlay Tints
         binding.qualityBadge.backgroundTintList = ColorStateList.valueOf(themeColor)
+        binding.qualityBadge.setTextColor(palette.onAccent)
         binding.fpsBadge.backgroundTintList = ColorStateList.valueOf(themeColor)
+        binding.fpsBadge.setTextColor(palette.onAccent)
         binding.viewerIcon.setColorFilter(themeColor)
         binding.sidebarLoadingBar.indeterminateTintList = ColorStateList.valueOf(themeColor)
+
+        // Sidebar, Drawer, Popup, Stats, Error & Channel Input Surfaces (keep video surfaces #000000 untouched)
+        ThemeEngine.applyToViewTree(binding.drawerLanguageContent, palette)
+        if (palette.isMaterialYou) {
+            val panelSurface = MaterialYouPalette.withAlpha(palette.surface, 0.94f)
+            binding.sidebarMenu.setBackgroundColor(panelSurface)
+            binding.drawerPanel.setBackgroundColor(panelSurface)
+            binding.qualityPopup.background = ThemeEngine.makeRoundedBg(panelSurface, 12f, density, palette.divider, 1f)
+            binding.channelInputOverlay.background = ThemeEngine.makeRoundedBg(panelSurface, 12f, density, palette.divider, 1f)
+            binding.statsOverlay.background = ThemeEngine.makeRoundedBg(panelSurface, 12f, density, palette.divider, 1f)
+            binding.errorPanel.background = ThemeEngine.makeRoundedBg(panelSurface, 12f, density, palette.divider, 1f)
+            binding.chatPanel.setBackgroundColor(panelSurface)
+        } else {
+            binding.sidebarMenu.setBackgroundResource(R.drawable.sidebar_background)
+            binding.drawerPanel.setBackgroundResource(R.drawable.sidebar_background)
+            binding.qualityPopup.setBackgroundResource(R.drawable.sidebar_background)
+            binding.channelInputOverlay.setBackgroundResource(R.drawable.sidebar_background)
+            binding.statsOverlay.setBackgroundResource(R.drawable.sidebar_background)
+            binding.errorPanel.setBackgroundResource(R.drawable.sidebar_background)
+            binding.chatPanel.setBackgroundResource(R.drawable.chat_panel_background)
+        }
+
+        // Login, QR, Search & Mature Warning Overlays
+        ThemeEngine.applyToViewTree(binding.loginPanel, palette)
+        binding.loginPanel.setBackgroundColor(if (palette.isMaterialYou) palette.background else Color.BLACK)
+        binding.qrLoadingSpinner.indeterminateTintList = ColorStateList.valueOf(themeColor)
+        binding.tvLoginCode.setTextColor(themeColor)
+        binding.loginSubmitBtn.background = makeTvButtonStateDrawable(themeColor, 10f, density)
+        binding.loginSubmitText.setTextColor(palette.onAccent)
+        binding.loginLoadingSpinner.indeterminateTintList = ColorStateList.valueOf(palette.onAccent)
+
+        ThemeEngine.applyToViewTree(binding.searchPanel, palette)
+        binding.searchLoading.indeterminateTintList = ColorStateList.valueOf(themeColor)
+
+        binding.btnMatureAccept.background = makeTvButtonStateDrawable(themeColor, 12f, density)
+        binding.btnMatureAccept.setTextColor(palette.onAccent)
+        if (palette.isMaterialYou) {
+            binding.btnMatureExit.background = makeTvButtonStateDrawable(palette.surfaceElevated, 12f, density)
+            binding.btnMatureExit.setTextColor(palette.textPrimary)
+        } else {
+            binding.btnMatureExit.setBackgroundResource(R.drawable.bg_button_mature_exit)
+            binding.btnMatureExit.setTextColor(Color.WHITE)
+        }
+
+        styleTagViews(palette)
         
         // Apply to Quick Menu Buttons
-        applyThemeToQuickButton(binding.btnChannelsQuick, themeColor)
-        applyThemeToQuickButton(binding.btnQualityQuick, themeColor)
-        applyThemeToQuickButton(binding.btnRefreshQuick, themeColor)
-        applyThemeToQuickButton(binding.btnStatsQuick, themeColor)
-        applyThemeToQuickButton(binding.btnPipQuick, themeColor, Color.parseColor("#1976D2")) // Distinct Blue for PIP
-        applyThemeToQuickButton(binding.btnSettingsQuick, themeColor)
-        applyThemeToQuickButton(binding.btnMobileUiQuick, themeColor)
+        applyThemeToQuickButton(binding.btnChannelsQuick, themeColor, onAccent = palette.onAccent)
+        applyThemeToQuickButton(binding.btnQualityQuick, themeColor, onAccent = palette.onAccent)
+        applyThemeToQuickButton(binding.btnRefreshQuick, themeColor, onAccent = palette.onAccent)
+        applyThemeToQuickButton(binding.btnStatsQuick, themeColor, onAccent = palette.onAccent)
+        applyThemeToQuickButton(binding.btnPipQuick, themeColor, Color.parseColor("#1976D2"), palette.onAccent) // Distinct Blue for PIP
+        applyThemeToQuickButton(binding.btnSettingsQuick, themeColor, onAccent = palette.onAccent)
+        applyThemeToQuickButton(binding.btnMobileUiQuick, themeColor, onAccent = palette.onAccent)
         
         // Update Adapter Themes
         // Update Sidebar themes
         channelSidebarAdapter?.updateThemeColor(themeColor)
         (binding.sidebarRecyclerView.adapter as? GenericSelectionAdapter)?.updateThemeColor(themeColor)
-        chatAdapter?.updateThemeColor(themeColor)
+        chatAdapter?.updatePalette(palette)
         
         // Update Drawer theme
         updateDrawerUserInfo()
@@ -2367,10 +2437,42 @@ class PlayerActivity : FragmentActivity() {
         }
     }
 
-    private fun applyThemeToQuickButton(view: View, themeColor: Int, focusColor: Int? = null) {
+    private fun makeTvButtonStateDrawable(fillColor: Int, cornerRadiusDp: Float, density: Float): StateListDrawable {
+        val focused = ThemeEngine.makeRoundedBg(fillColor, cornerRadiusDp, density, Color.WHITE, 2.5f)
+        val normal = ThemeEngine.makeRoundedBg(fillColor, cornerRadiusDp, density)
+        return StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_focused), focused)
+            addState(intArrayOf(), normal)
+        }
+    }
+
+    private fun styleTagViews(palette: AppThemePalette) {
+        val density = resources.displayMetrics.density
+        for (i in 0 until binding.tagContainer.childCount) {
+            val tagView = binding.tagContainer.getChildAt(i) as? TextView ?: continue
+            if (palette.isMaterialYou) {
+                tagView.background = ThemeEngine.makeRoundedBg(
+                    MaterialYouPalette.withAlpha(palette.surfaceElevated, 0.85f),
+                    8f,
+                    density
+                )
+                tagView.setTextColor(palette.textSecondary)
+            } else {
+                ThemeEngine.applyToViewTree(tagView, palette)
+            }
+        }
+    }
+
+    private fun applyThemeToQuickButton(
+        view: View,
+        themeColor: Int,
+        focusColor: Int? = null,
+        onAccent: Int = MaterialYouPalette.contrastTextColor(themeColor)
+    ) {
         view.background = null // Remove any legacy rectangle background
         val greyColor = Color.parseColor("#BBBBBB")
         val finalFocusColor = focusColor ?: themeColor
+        val focusedChildColor = if (focusColor == null) onAccent else Color.WHITE
         
         view.setOnFocusChangeListener { v, hasFocus ->
             // Find the FrameLayout (selection background) which is the first child in our new XML
@@ -2380,7 +2482,7 @@ class PlayerActivity : FragmentActivity() {
                 bg.shape = GradientDrawable.OVAL
                 if (hasFocus) {
                     bg.setColor(finalFocusColor)
-                    v.setAllChildrenColor(Color.WHITE)
+                    v.setAllChildrenColor(focusedChildColor)
                 } else {
                     bg.setColor(Color.TRANSPARENT)
                     v.setAllChildrenColor(greyColor)
@@ -2388,9 +2490,17 @@ class PlayerActivity : FragmentActivity() {
                 selectionBg.background = bg
             }
         }
-        // Initial state
-        view.background = null
-        view.setAllChildrenColor(greyColor)
+        // Sync current state
+        val hasFocusNow = view.hasFocus()
+        val selectionBg = (view as? ViewGroup)?.getChildAt(0) as? FrameLayout
+        if (selectionBg != null) {
+            val bg = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(if (hasFocusNow) finalFocusColor else Color.TRANSPARENT)
+            }
+            selectionBg.background = bg
+        }
+        view.setAllChildrenColor(if (hasFocusNow) focusedChildColor else greyColor)
     }
 
     private fun View.setAllChildrenColor(color: Int) {
@@ -2919,11 +3029,13 @@ class PlayerActivity : FragmentActivity() {
         // Add other tags
         channel.tags?.let { tagsToShow.addAll(it) }
         
+        val tagPalette = ThemeEngine.resolve(this, prefs)
         tagsToShow.forEach { tag ->
             val tagView = LayoutInflater.from(this).inflate(R.layout.item_tag, binding.tagContainer, false) as TextView
             tagView.text = tag
             binding.tagContainer.addView(tagView)
         }
+        styleTagViews(tagPalette)
 
         // Start tag scroll marquee if needed
         startTagMarquee()
@@ -3229,7 +3341,8 @@ class PlayerActivity : FragmentActivity() {
             
             if (!isRefresh) {
                 this.layoutManager = LinearLayoutManager(this@PlayerActivity)
-                this.adapter = GenericSelectionAdapter(items, prefs.themeColor, onFocused) { onSelected(it) }
+                val accentColor = ThemeEngine.resolve(this@PlayerActivity, prefs).accent
+                this.adapter = GenericSelectionAdapter(items, accentColor, onFocused) { onSelected(it) }
             } else {
                 currentAdapter?.updateItems(items)
                 // Critical: Update listeners because we might be in a different sub-menu sharing the same context ID
@@ -3386,7 +3499,8 @@ class PlayerActivity : FragmentActivity() {
 
         binding.qualityRecyclerView.apply {
             layoutManager = LinearLayoutManager(this@PlayerActivity)
-            adapter = GenericSelectionAdapter(items, prefs.themeColor) { item ->
+            val accentColor = ThemeEngine.resolve(this@PlayerActivity, prefs).accent
+            adapter = GenericSelectionAdapter(items, accentColor) { item ->
                 if (item.id == "auto") ivsPlayer?.setAutoQualityMode(true)
                 else (item.payload as? Quality)?.let { ivsPlayer?.setQuality(it) }
                 hideAllOverlays()
@@ -3561,15 +3675,41 @@ class PlayerActivity : FragmentActivity() {
 
 
 
-    private fun showAppearanceSettings() {
+    private fun showAppearanceSettings(initialFocusId: String? = null) {
         val items = listOf(
+            SelectionItem(
+                "material_you",
+                getString(R.string.setting_material_you_theme),
+                isSelected = prefs.systemPaletteEnabled,
+                showCheckbox = true
+            ),
+            SelectionItem(
+                "material_you_palette",
+                getString(R.string.setting_color_palette)
+            ),
             SelectionItem("trans", getString(R.string.setting_transparency)),
             SelectionItem("delay", getString(R.string.setting_info_delay)),
             SelectionItem("anim", getString(R.string.setting_animations), prefs.animationsEnabled, showCheckbox = true)
         )
         
-        showSidebar(getString(R.string.settings_category_appearance), items, "settings_sub") { item ->
+        showSidebar(
+            getString(R.string.settings_category_appearance),
+            items,
+            "settings_sub",
+            animate = sidebarContext != "settings_sub",
+            initialFocusId = initialFocusId ?: lastSubSettingsFocusId
+        ) { item ->
+            lastSubSettingsFocusId = item.id
             when (item.id) {
+                "material_you" -> {
+                    prefs.systemPaletteEnabled = !prefs.systemPaletteEnabled
+                    ThemeEngine.invalidateCache()
+                    applySettings()
+                    showAppearanceSettings(initialFocusId = "material_you")
+                }
+                "material_you_palette" -> {
+                    showMaterialYouPaletteSidebar()
+                }
                 "trans" -> { lastSubSettingsFocusId = null; showTransparencySidebar() }
                 "delay" -> { lastSubSettingsFocusId = null; showDelaySidebar() }
                 "anim" -> {
@@ -3578,6 +3718,146 @@ class PlayerActivity : FragmentActivity() {
                 }
             }
         }
+    }
+
+    private fun showMaterialYouPaletteSidebar(initialFocusId: String? = null) {
+        val wallpaperSupported = ThemeEngine.isWallpaperColorsSupported()
+        val savedSeed = prefs.systemPaletteSeed
+        val normalizedSaved = MaterialYouPalette.normalizeSeedHex(savedSeed)
+        val isWallpaperSelected = savedSeed.isEmpty() && wallpaperSupported
+        val effectiveSeed = if (savedSeed.isEmpty() && !wallpaperSupported) {
+            MaterialYouPalette.DEFAULT_FALLBACK_SEED_HEX
+        } else {
+            normalizedSaved
+        }
+        val matchedPreset = if (isWallpaperSelected) null else MaterialYouPalette.findPresetBySeed(effectiveSeed)
+        val isCustomSelected = !isWallpaperSelected && matchedPreset == null && normalizedSaved.isNotEmpty()
+
+        val items = mutableListOf<SelectionItem>()
+        if (wallpaperSupported) {
+            items.add(
+                SelectionItem(
+                    id = "wallpaper",
+                    title = getString(R.string.palette_wallpaper_colors),
+                    isSelected = isWallpaperSelected,
+                    payload = ""
+                )
+            )
+        }
+
+        MaterialYouPalette.PRESETS.forEach { preset ->
+            val labelRes = when (preset.id) {
+                "blue" -> R.string.palette_preset_blue
+                "teal" -> R.string.palette_preset_teal
+                "amber" -> R.string.palette_preset_amber
+                "rose" -> R.string.palette_preset_rose
+                "lilac" -> R.string.palette_preset_lilac
+                else -> R.string.palette_custom_color
+            }
+            items.add(
+                SelectionItem(
+                    id = "preset_${preset.id}",
+                    title = getString(labelRes),
+                    isSelected = matchedPreset?.id == preset.id,
+                    payload = preset.seedHex
+                )
+            )
+        }
+
+        val customTitle = if (isCustomSelected) {
+            "${getString(R.string.palette_custom_color)} ($normalizedSaved)"
+        } else {
+            getString(R.string.palette_custom_color)
+        }
+        items.add(
+            SelectionItem(
+                id = "custom_color",
+                title = customTitle,
+                isSelected = isCustomSelected
+            )
+        )
+
+        showSidebar(
+            getString(R.string.setting_color_palette),
+            items,
+            "settings_palette",
+            animate = sidebarContext != "settings_palette",
+            initialFocusId = initialFocusId ?: items.firstOrNull { it.isSelected }?.id
+        ) { item ->
+            if (item.id == "custom_color") {
+                showCustomHexPaletteDialog()
+            } else {
+                val chosenSeed = item.payload as? String ?: ""
+                prefs.systemPaletteSeed = chosenSeed
+                prefs.systemPaletteEnabled = true
+                ThemeEngine.invalidateCache()
+                applySettings()
+                showMaterialYouPaletteSidebar(initialFocusId = item.id)
+            }
+        }
+    }
+
+    private fun showCustomHexPaletteDialog() {
+        val palette = ThemeEngine.resolve(this, prefs)
+        val density = resources.displayMetrics.density
+        val padH = (24 * density).toInt()
+        val padTop = (16 * density).toInt()
+
+        val container = FrameLayout(this).apply {
+            setPadding(padH, padTop, padH, 0)
+        }
+        val initialHex = MaterialYouPalette.normalizeSeedHex(prefs.systemPaletteSeed)
+        val editText = EditText(this).apply {
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            hint = getString(R.string.palette_custom_hex_hint)
+            setTextColor(palette.textPrimary)
+            setHintTextColor(palette.textMuted)
+            val padInput = (12 * density).toInt()
+            setPadding(padInput, padInput, padInput, padInput)
+            background = ThemeEngine.makeRoundedBg(palette.surfaceInput, 10f, density, palette.divider, 1f)
+            isFocusable = true
+            isFocusableInTouchMode = true
+            if (initialHex.isNotEmpty()) {
+                setText(initialHex)
+                setSelection(initialHex.length)
+            }
+        }
+        container.addView(editText)
+
+        val dlg = android.app.AlertDialog.Builder(this)
+            .setTitle(getString(R.string.palette_custom_color))
+            .setView(container)
+            .setPositiveButton(getString(R.string.save), null)
+            .setNegativeButton(getString(R.string.cancel), null)
+            .create()
+
+        dlg.show()
+        val posBtn = dlg.getButton(android.app.AlertDialog.BUTTON_POSITIVE)
+        val negBtn = dlg.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)
+        listOf(posBtn, negBtn).forEach { btn ->
+            btn?.isFocusable = true
+            btn?.isFocusableInTouchMode = false
+        }
+        posBtn?.setOnClickListener {
+            val raw = editText.text?.toString()
+            if (MaterialYouPalette.parseSeedHex(raw) == null) {
+                editText.error = getString(R.string.palette_custom_hex_error)
+                Toast.makeText(this, getString(R.string.palette_custom_hex_error), Toast.LENGTH_SHORT).show()
+                editText.requestFocus()
+                return@setOnClickListener
+            }
+            prefs.systemPaletteSeed = MaterialYouPalette.normalizeSeedHex(raw)
+            prefs.systemPaletteEnabled = true
+            ThemeEngine.invalidateCache()
+            applySettings()
+            dlg.dismiss()
+            showMaterialYouPaletteSidebar(initialFocusId = "custom_color")
+        }
+        ThemeEngine.styleAlertDialog(dlg, palette)
+        editText.requestFocus()
     }
 
     private fun showAboutSidebar() {
@@ -3730,16 +4010,32 @@ class PlayerActivity : FragmentActivity() {
         activeUpdateDialog?.takeIf { it.isShowing }?.dismiss()
 
         // Wrap context with Material Theme to support MaterialButton in shared layout
+        val palette = ThemeEngine.resolve(this, prefs)
         val contextWrapper = android.view.ContextThemeWrapper(this, com.google.android.material.R.style.Theme_MaterialComponents_DayNight_NoActionBar)
         val dialogView = LayoutInflater.from(contextWrapper).inflate(R.layout.dialog_update, null)
+        ThemeEngine.applyToViewTree(dialogView, palette)
         val titleText = dialogView.findViewById<TextView>(R.id.updateTitle)
         val versionText = dialogView.findViewById<TextView>(R.id.updateVersion)
+        val whatsNewHeader = dialogView.findViewById<TextView>(R.id.whatsNewHeader)
         val changelogText = dialogView.findViewById<TextView>(R.id.updateChangelog)
         val btnUpdate = dialogView.findViewById<com.google.android.material.button.MaterialButton>(R.id.btnUpdateNow)
         val btnLater = dialogView.findViewById<com.google.android.material.button.MaterialButton>(R.id.btnUpdateLater)
         val progressSection = dialogView.findViewById<android.widget.LinearLayout>(R.id.progressSection)
         val progressBar = dialogView.findViewById<android.widget.ProgressBar>(R.id.updateProgressBar)
         val progressPercent = dialogView.findViewById<TextView>(R.id.progressPercent)
+
+        whatsNewHeader?.setTextColor(palette.accent)
+        progressPercent.setTextColor(palette.accent)
+        progressBar.progressTintList = ColorStateList.valueOf(palette.accent)
+        progressBar.progressBackgroundTintList = ColorStateList.valueOf(palette.divider)
+        btnUpdate.backgroundTintList = ColorStateList.valueOf(palette.accent)
+        btnUpdate.setTextColor(palette.onAccent)
+        btnUpdate.iconTint = ColorStateList.valueOf(palette.onAccent)
+        val tvFocusStroke = androidx.core.content.ContextCompat.getColorStateList(this, R.color.selector_tv_focus_stroke)
+        if (tvFocusStroke != null) {
+            btnUpdate.strokeColor = tvFocusStroke
+            btnLater.strokeColor = tvFocusStroke
+        }
         
         val currentVersion = BuildConfig.VERSION_NAME
         val newVersion = UpdateReleaseSelector.normalizeVersion(release.safeTagName)
@@ -4134,6 +4430,7 @@ class PlayerActivity : FragmentActivity() {
                 isFocusable = true
                 isFocusableInTouchMode = false
             }
+            ThemeEngine.styleAlertDialog(dlg, ThemeEngine.resolve(this, prefs))
             dlg.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)?.requestFocus()
         } else {
             performSwitchToMobileUi()
@@ -4176,6 +4473,7 @@ class PlayerActivity : FragmentActivity() {
             btn?.isFocusable = true
             btn?.isFocusableInTouchMode = false
         }
+        ThemeEngine.styleAlertDialog(dialog, ThemeEngine.resolve(this, prefs))
         dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE)?.requestFocus()
     }
 
@@ -4215,13 +4513,16 @@ class PlayerActivity : FragmentActivity() {
                 if (sidebarContext == "settings_sub" ||
                     sidebarContext == "settings_engine" ||
                     sidebarContext == "settings_background" ||
-                    sidebarContext == "settings_auto_pip"
+                    sidebarContext == "settings_auto_pip" ||
+                    sidebarContext == "settings_palette"
                 ) {
                     if (sidebarContext == "settings_engine" ||
                         sidebarContext == "settings_background" ||
                         sidebarContext == "settings_auto_pip"
                     ) {
                         showPlayerSettings()
+                    } else if (sidebarContext == "settings_palette") {
+                        showAppearanceSettings(initialFocusId = "material_you_palette")
                     } else {
                         showSettingsSidebar()
                     }
@@ -5287,7 +5588,8 @@ class PlayerActivity : FragmentActivity() {
 
         binding.drawerLanguageRecyclerView.apply {
             layoutManager = LinearLayoutManager(this@PlayerActivity)
-            adapter = GenericSelectionAdapter(items, prefs.themeColor) { item ->
+            val accentColor = ThemeEngine.resolve(this@PlayerActivity, prefs).accent
+            adapter = GenericSelectionAdapter(items, accentColor) { item ->
                 handleLanguageToggle(item.id)
             }
             if (savedScrollState != null) {

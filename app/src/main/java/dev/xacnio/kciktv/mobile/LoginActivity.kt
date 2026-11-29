@@ -11,19 +11,23 @@
 package dev.xacnio.kciktv.mobile
 
 import android.annotation.SuppressLint
+import android.content.res.ColorStateList
 import android.os.Bundle
 import android.util.Log
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.cardview.widget.CardView
 import androidx.lifecycle.lifecycleScope
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.databinding.ActivityLoginBinding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -98,6 +102,7 @@ class LoginActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        ThemeEngine.installInflaterFactory(this)
         super.onCreate(savedInstanceState)
         
         binding = ActivityLoginBinding.inflate(layoutInflater)
@@ -109,14 +114,24 @@ class LoginActivity : ComponentActivity() {
         prefs = AppPreferences(this)
         
         // Apply Theme Color
-        val themeColor = prefs.themeColor
-        binding.loginSubmitButton.backgroundTintList = android.content.res.ColorStateList.valueOf(themeColor)
+        val palette = ThemeEngine.resolve(this, prefs)
+        val themeColor = palette.accent
+        binding.loginSubmitButton.backgroundTintList = ColorStateList.valueOf(themeColor)
+        binding.loginSubmitText.setTextColor(palette.onAccent)
+        binding.loginLoadingSpinner.indeterminateTintList = ColorStateList.valueOf(palette.onAccent)
         binding.btnSwitchToWebView.setTextColor(themeColor)
+        binding.webViewLoading.indeterminateTintList = ColorStateList.valueOf(themeColor)
         try {
             binding.otpLogoP1.setTextColor(themeColor)
             binding.otpLogoP2.setTextColor(themeColor)
         } catch (e: Exception) {
             // Layout mismatch
+        }
+        if (palette.isMaterialYou) {
+            binding.root.setBackgroundColor(palette.background)
+            binding.webViewContainer.setBackgroundColor(palette.background)
+            binding.loginOtpContainer.setBackgroundColor(palette.background)
+            findFirstCardView(binding.root)?.setCardBackgroundColor(palette.surface)
         }
         
         // Apply cursor color to OTP fields
@@ -124,6 +139,16 @@ class LoginActivity : ComponentActivity() {
         fields.forEach { setCursorColor(it, themeColor) }
         
         setupWebViewLogin()
+    }
+
+    private fun findFirstCardView(root: View): CardView? {
+        if (root is CardView) return root
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                findFirstCardView(root.getChildAt(i))?.let { return it }
+            }
+        }
+        return null
     }
     
     // Helper to set cursor color programmatically
@@ -1041,7 +1066,7 @@ class LoginActivity : ComponentActivity() {
         val edits = listOf(binding.otp1, binding.otp2, binding.otp3, binding.otp4, binding.otp5, binding.otp6)
         
         // Apply Theme Color to OTP logic
-        val themeColor = prefs.themeColor
+        val themeColor = ThemeEngine.resolve(this, prefs).accent
         
         for (i in edits.indices) {
             val editText = edits[i]

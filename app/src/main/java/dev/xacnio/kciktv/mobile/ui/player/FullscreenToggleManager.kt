@@ -32,6 +32,9 @@ import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.mobile.ui.feed.StreamFeedAdapter
 import dev.xacnio.kciktv.shared.data.model.PinnedMessage
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
+import dev.xacnio.kciktv.shared.ui.theme.AppThemePalette
+import dev.xacnio.kciktv.shared.ui.theme.MaterialYouPalette
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import kotlin.math.roundToInt
 
 class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
@@ -49,6 +52,7 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
     var hasAutoEnteredTheatreMode = false
 
     // Saved state for PiP transition
+    private var isInPipLayout = false
     private var savedVideoParams: ConstraintLayout.LayoutParams? = null
     private var savedResizeMode: com.amazonaws.ivs.player.ResizeMode? = null
 
@@ -398,11 +402,12 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         }
         binding.sideChatDividerPill.background = pillDrawable
 
+        val palette = ThemeEngine.resolve(activity, prefs)
         badgeDrawable = android.graphics.drawable.GradientDrawable().apply {
             shape = android.graphics.drawable.GradientDrawable.RECTANGLE
             cornerRadius = 8f * density
-            setColor(Color.parseColor("#CC121212"))
-            setStroke((1f * density).toInt().coerceAtLeast(1), Color.parseColor("#53FC18"))
+            setColor(MaterialYouPalette.withAlpha(palette.surface, 0.80f))
+            setStroke((1f * density).toInt().coerceAtLeast(1), palette.accent)
         }
         binding.sideChatWidthBadge.background = badgeDrawable
 
@@ -424,7 +429,7 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
                     lastHandleTapMs = now
                     isDraggingDivider = true
                     clearSideChatWidthPreview()
-                    pillDrawable?.setColor(Color.parseColor("#53FC18"))
+                    pillDrawable?.setColor(ThemeEngine.resolve(activity, prefs).accent)
                     v.alpha = 1.0f
                     true
                 }
@@ -502,6 +507,7 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         val parentWidth = effectiveRootWidth(parent.width)
         val targetChatWidthPx = computeSideChatWidthPx(parentWidth, clamped)
 
+        val previewAccent = ThemeEngine.resolve(activity, prefs).accent
         val line = sideChatWidthPreviewLine ?: View(activity).apply {
             val density = activity.resources.displayMetrics.density
             val lineWidthPx = (2f * density).toInt().coerceAtLeast(1)
@@ -513,7 +519,7 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
                 topToTop = ConstraintLayout.LayoutParams.PARENT_ID
                 bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID
             }
-            setBackgroundColor(Color.parseColor("#53FC18"))
+            setBackgroundColor(previewAccent)
             isClickable = false
             isFocusable = false
             // Keep above sideChatContainer (180dp) and sideChatDividerHandle (190dp)
@@ -522,6 +528,7 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
             visibility = View.GONE
             parent.addView(this)
         }.also { sideChatWidthPreviewLine = it }
+        line.setBackgroundColor(previewAccent)
 
         val lineWidthPx = line.layoutParams.width.coerceAtLeast(1)
         val maxX = (parentWidth - lineWidthPx).coerceAtLeast(0).toFloat()
@@ -557,12 +564,13 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
 
         sideChatWidthPreviewLine?.visibility = View.GONE
 
+        val boxAccent = ThemeEngine.resolve(activity, prefs).accent
         val box = sideChatEdgePreviewBox ?: View(activity).apply {
             val drawable = android.graphics.drawable.GradientDrawable().apply {
                 shape = android.graphics.drawable.GradientDrawable.RECTANGLE
                 cornerRadius = 0f
-                setColor(Color.parseColor("#1A53FC18"))
-                setStroke((2f * density).roundToInt().coerceAtLeast(1), Color.parseColor("#53FC18"))
+                setColor(MaterialYouPalette.withAlpha(boxAccent, 0.10f))
+                setStroke((2f * density).roundToInt().coerceAtLeast(1), boxAccent)
             }
             sideChatEdgePreviewDrawable = drawable
             background = drawable
@@ -580,6 +588,10 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
             }
             parent.addView(this)
         }.also { sideChatEdgePreviewBox = it }
+        sideChatEdgePreviewDrawable?.apply {
+            setColor(MaterialYouPalette.withAlpha(boxAccent, 0.10f))
+            setStroke((2f * density).roundToInt().coerceAtLeast(1), boxAccent)
+        }
 
         box.elevation = kotlin.math.max(120f, binding.sideChatContainer.elevation + 16f * density)
         val boxParams = box.layoutParams as ConstraintLayout.LayoutParams
@@ -651,7 +663,7 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         }
         if (isDraggingDivider) {
             binding.sideChatDividerHandle.alpha = 1.0f
-            pillDrawable?.setColor(Color.parseColor("#53FC18"))
+            pillDrawable?.setColor(ThemeEngine.resolve(activity, prefs).accent)
             val displayPercent = if (lastDraggedPercent > 0) lastDraggedPercent else prefs.sideChatWidthPercent
             binding.sideChatWidthBadge.text = "$displayPercent%"
             binding.sideChatWidthBadge.visibility = View.VISIBLE
@@ -1297,7 +1309,7 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         // Ensure visibility and styling
         binding.infoPanel.visibility = View.GONE
         binding.infoPanel.bringToFront()
-        binding.infoPanel.setBackgroundColor(android.graphics.Color.parseColor("#CC0f0f0f")) // Semi-transparent black
+        binding.infoPanel.setBackgroundColor(MaterialYouPalette.withAlpha(ThemeEngine.resolve(activity, prefs).background, 0.80f)) // Semi-transparent dark background
         ViewCompat.setElevation(binding.infoPanel, 150f)
         ViewCompat.setZ(binding.infoPanel, 150f)
 
@@ -1680,7 +1692,8 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
             }
         }
         originalInfoPanelParent = null
-        binding.infoPanel.setBackgroundColor(android.graphics.Color.parseColor("#CC0f0f0f")) 
+        val exitPalette = ThemeEngine.resolve(activity, prefs)
+        binding.infoPanel.setBackgroundColor(MaterialYouPalette.withAlpha(exitPalette.background, 0.80f))
 
         // --- Restore ActionBar ---
         val actionBar = binding.actionBar
@@ -1696,7 +1709,7 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
             }
         }
         originalActionBarParent = null
-        binding.actionBar.setBackgroundColor(android.graphics.Color.parseColor("#CC121212"))
+        binding.actionBar.setBackgroundColor(MaterialYouPalette.withAlpha(exitPalette.surface, 0.80f))
 
         // --- Restore Pinned Gifts ---
         val pinnedGifts = binding.pinnedGiftsBlur
@@ -1710,7 +1723,7 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         val displayDensity = activity.resources.displayMetrics.density
         ViewCompat.setElevation(pinnedGifts, 10f * displayDensity) 
         ViewCompat.setZ(pinnedGifts, 0f)
-        pinnedGifts.setBackgroundColor(android.graphics.Color.parseColor("#CC0f0f0f"))
+        pinnedGifts.setBackgroundColor(MaterialYouPalette.withAlpha(exitPalette.background, 0.80f))
 
         // --- Restore Pinned Message ---
         val pinnedContainer = binding.pinnedMessageContainer
@@ -1953,7 +1966,7 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         binding.chatContainer.layoutParams = chatParams
 
         // Reset chat container styling
-        binding.chatContainer.setBackgroundColor(Color.parseColor("#0f0f0f"))
+        binding.chatContainer.setBackgroundColor(exitPalette.background)
         ViewCompat.setElevation(binding.chatContainer, 0f)
         ViewCompat.setZ(binding.chatContainer, 0f)
         
@@ -1967,8 +1980,8 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
 
         // Reset chat list container background
         binding.chatListContainer.setBackgroundColor(android.graphics.Color.TRANSPARENT)
-        binding.chatInputRoot.setBackgroundColor(android.graphics.Color.parseColor("#1a1a1a"))
-        binding.chatInput.setBackgroundResource(dev.xacnio.kciktv.R.drawable.bg_chat_input)
+        binding.chatInputRoot.setBackgroundColor(exitPalette.surface)
+        applyChatInputBackground(opacityPercent = 100, forceSolid = true, palette = exitPalette)
         
         // Reset chatInputRoot bottom margin and elevation
         val chatInputParams = binding.chatInputRoot.layoutParams as ConstraintLayout.LayoutParams
@@ -1994,9 +2007,7 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         originalReturnLiveParent = null
         
         // Reset quick emote bar background
-        
-        // Reset quick emote bar background
-        binding.quickEmoteRecyclerView.setBackgroundColor(android.graphics.Color.parseColor("#151515"))
+        binding.quickEmoteRecyclerView.setBackgroundColor(exitPalette.surfaceQuickBar)
         
         // Hide bottom gradient and restore solid styling/shadows across all chat & overlay cards
         binding.theatreBottomGradient.visibility = View.GONE
@@ -2483,7 +2494,7 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         val tintColor = if (effectiveMode == VideoScaleMode.FIT) {
             Color.WHITE
         } else {
-            Color.parseColor("#53FC18")
+            ThemeEngine.resolve(activity, prefs).accent
         }
         binding.fullscreenScaleButton.imageTintList = ColorStateList.valueOf(tintColor)
         binding.fullscreenScaleButton.contentDescription = activity.getString(
@@ -2628,6 +2639,7 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
             activity.chatRulesManager.updateContainer(binding.sideChatContainer)
         }
         
+        val sideChatBg = ThemeEngine.resolve(activity, prefs).background
         val useTabletSplitInfo = useTabletSplitInfoLayout(isTablet)
         if (useTransparentOverlay) {
             binding.sideChatContainer.elevation = 180f * density
@@ -2635,12 +2647,12 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
                 binding.infoPanel.visibility = View.GONE
             }
         } else if (useTabletSplitInfo) {
-            chat.setBackgroundColor(android.graphics.Color.parseColor("#0f0f0f"))
-            binding.sideChatContainer.setBackgroundColor(android.graphics.Color.parseColor("#0f0f0f"))
+            chat.setBackgroundColor(sideChatBg)
+            binding.sideChatContainer.setBackgroundColor(sideChatBg)
             binding.sideChatContainer.elevation = 0f
             binding.infoPanel.visibility = View.VISIBLE
         } else {
-            chat.setBackgroundColor(android.graphics.Color.parseColor("#FF0F0F0F"))
+            chat.setBackgroundColor(sideChatBg)
             binding.sideChatContainer.elevation = 180f * density
             if (isTablet) {
                 binding.infoPanel.visibility = View.GONE
@@ -2965,7 +2977,16 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         animator.start()
     }
     fun onEnterPipMode() {
-        // 1. Save Current Component State
+        if (isInPipLayout) return
+        isInPipLayout = true
+
+        // Synchronously collapse side chat (and cancel any in-flight hide animation)
+        // before snapshotting/mutating videoContainer for PiP.
+        if (isSideChatVisible || activeSideChatAnimator != null || binding.sideChatContainer.visibility == View.VISIBLE) {
+            cleanupSideChat(forceReset = false)
+        }
+
+        // 1. Save Current Component State (captured before PiP layout mutation)
         val currentParams = binding.videoContainer.layoutParams as ConstraintLayout.LayoutParams
         savedVideoParams = ConstraintLayout.LayoutParams(currentParams)
         savedResizeMode = binding.playerView.resizeMode
@@ -3006,12 +3027,12 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         params.matchConstraintDefaultWidth = ConstraintLayout.LayoutParams.MATCH_CONSTRAINT_SPREAD
         params.matchConstraintDefaultHeight = ConstraintLayout.LayoutParams.MATCH_CONSTRAINT_SPREAD
         
-        params.topMargin = 0
-        params.bottomMargin = 0
+        params.setMargins(0, 0, 0, 0)
         params.topToTop = ConstraintLayout.LayoutParams.PARENT_ID
         params.bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID
         params.startToStart = ConstraintLayout.LayoutParams.PARENT_ID
         params.endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
+        params.endToStart = ConstraintLayout.LayoutParams.UNSET
         
         // Center it
         params.verticalBias = 0.5f 
@@ -3023,6 +3044,9 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
     }
 
     fun onExitPipMode() {
+        if (!isInPipLayout) return
+        isInPipLayout = false
+
         val isTablet = activity.resources.getBoolean(R.bool.is_tablet)
         val isPortrait = activity.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
         if (isTablet && isSideChatVisible && activity.vodManager.currentPlaybackMode == VodManager.PlaybackMode.LIVE) {
@@ -3243,6 +3267,11 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
     fun applyChatOverlayAppearance(overrideOpacityPercent: Int? = null) {
         val rawOpacity = overrideOpacityPercent ?: prefs.chatOverlayOpacityPercent
         val opacity = ChatOverlayStyleUtils.clampOpacityPercent(rawOpacity)
+        val palette = ThemeEngine.resolve(activity, prefs)
+        val bgRgb = palette.background and 0x00FFFFFF
+        val surfaceRgb = palette.surface and 0x00FFFFFF
+        val quickBarRgb = palette.surfaceQuickBar and 0x00FFFFFF
+        val elevatedRgb = palette.surfaceElevated and 0x00FFFFFF
 
         if (isTransparentSideChatActive()) {
             // 1. Landscape Transparent Side Chat Overlay
@@ -3254,35 +3283,35 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
             binding.chatListContainer.setBackgroundColor(Color.TRANSPARENT)
             binding.chatRecyclerView.setBackgroundColor(Color.TRANSPARENT)
             binding.actionBar.setBackgroundColor(
-                ChatOverlayStyleUtils.argbWithOpacity(0x121212, opacity)
+                ChatOverlayStyleUtils.argbWithOpacity(surfaceRgb, opacity)
             )
             binding.chatInputRoot.setBackgroundColor(
-                ChatOverlayStyleUtils.argbWithOpacity(0x1A1A1A, opacity)
+                ChatOverlayStyleUtils.argbWithOpacity(surfaceRgb, opacity)
             )
             binding.quickEmoteRecyclerView.setBackgroundColor(
-                ChatOverlayStyleUtils.argbWithOpacity(0x151515, opacity)
+                ChatOverlayStyleUtils.argbWithOpacity(quickBarRgb, opacity)
             )
             binding.commandSuggestionsRecycler.setBackgroundColor(
-                ChatOverlayStyleUtils.argbWithOpacity(0x1A1A1A, maxOf(opacity, 50))
+                ChatOverlayStyleUtils.argbWithOpacity(surfaceRgb, maxOf(opacity, 50))
             )
             binding.replyContainer.setBackgroundColor(
-                ChatOverlayStyleUtils.argbWithOpacity(0x222222, opacity)
+                ChatOverlayStyleUtils.argbWithOpacity(elevatedRgb, opacity)
             )
-            applyLoginAndBannedOverlayBackgrounds(opacityPercent = opacity, translucent = true)
-            applyChatInputBackground(opacityPercent = opacity, forceSolid = false)
+            applyLoginAndBannedOverlayBackgrounds(opacityPercent = opacity, translucent = true, palette = palette)
+            applyChatInputBackground(opacityPercent = opacity, forceSolid = false, palette = palette)
 
             binding.pinnedGiftsBlur.setBackgroundColor(
-                ChatOverlayStyleUtils.argbWithOpacity(0x0F0F0F, opacity)
+                ChatOverlayStyleUtils.argbWithOpacity(bgRgb, opacity)
             )
             val cardOpacity = maxOf(opacity, 35)
             binding.pinnedBlurView.setBackgroundColor(
-                ChatOverlayStyleUtils.argbWithOpacity(0x1A1A1A, cardOpacity)
+                ChatOverlayStyleUtils.argbWithOpacity(surfaceRgb, cardOpacity)
             )
             binding.pollContainer.setCardBackgroundColor(
-                ChatOverlayStyleUtils.argbWithOpacity(0x1A1A1A, cardOpacity)
+                ChatOverlayStyleUtils.argbWithOpacity(surfaceRgb, cardOpacity)
             )
             binding.predictionContainer.setCardBackgroundColor(
-                ChatOverlayStyleUtils.argbWithOpacity(0x1A1A1A, cardOpacity)
+                ChatOverlayStyleUtils.argbWithOpacity(surfaceRgb, cardOpacity)
             )
 
             applyOverlayTextShadows(
@@ -3298,31 +3327,31 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
             binding.chatRecyclerView.setBackgroundColor(Color.TRANSPARENT)
             binding.theatreBottomGradient.alpha = ChatOverlayStyleUtils.theatreGradientAlpha(effectiveOpacity)
             binding.actionBar.setBackgroundColor(
-                ChatOverlayStyleUtils.argbWithOpacity(0x121212, maxOf(opacity, 65))
+                ChatOverlayStyleUtils.argbWithOpacity(surfaceRgb, maxOf(opacity, 65))
             )
             binding.chatInputRoot.setBackgroundColor(Color.TRANSPARENT)
             binding.quickEmoteRecyclerView.setBackgroundColor(Color.TRANSPARENT)
             binding.commandSuggestionsRecycler.setBackgroundColor(
-                ChatOverlayStyleUtils.argbWithOpacity(0x1A1A1A, maxOf(effectiveOpacity, 60))
+                ChatOverlayStyleUtils.argbWithOpacity(surfaceRgb, maxOf(effectiveOpacity, 60))
             )
             binding.replyContainer.setBackgroundColor(
-                ChatOverlayStyleUtils.argbWithOpacity(0x222222, effectiveOpacity)
+                ChatOverlayStyleUtils.argbWithOpacity(elevatedRgb, effectiveOpacity)
             )
-            applyLoginAndBannedOverlayBackgrounds(opacityPercent = effectiveOpacity, translucent = true)
-            applyChatInputBackground(opacityPercent = effectiveOpacity, forceSolid = false)
+            applyLoginAndBannedOverlayBackgrounds(opacityPercent = effectiveOpacity, translucent = true, palette = palette)
+            applyChatInputBackground(opacityPercent = effectiveOpacity, forceSolid = false, palette = palette)
 
             binding.pinnedGiftsBlur.setBackgroundColor(
-                ChatOverlayStyleUtils.argbWithOpacity(0x0F0F0F, maxOf(opacity, 35))
+                ChatOverlayStyleUtils.argbWithOpacity(bgRgb, maxOf(opacity, 35))
             )
             val cardOpacity = maxOf(opacity, 35)
             binding.pinnedBlurView.setBackgroundColor(
-                ChatOverlayStyleUtils.argbWithOpacity(0x1A1A1A, cardOpacity)
+                ChatOverlayStyleUtils.argbWithOpacity(surfaceRgb, cardOpacity)
             )
             binding.pollContainer.setCardBackgroundColor(
-                ChatOverlayStyleUtils.argbWithOpacity(0x1A1A1A, cardOpacity)
+                ChatOverlayStyleUtils.argbWithOpacity(surfaceRgb, cardOpacity)
             )
             binding.predictionContainer.setCardBackgroundColor(
-                ChatOverlayStyleUtils.argbWithOpacity(0x1A1A1A, cardOpacity)
+                ChatOverlayStyleUtils.argbWithOpacity(surfaceRgb, cardOpacity)
             )
 
             applyOverlayTextShadows(
@@ -3332,62 +3361,84 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
                 )
             )
         } else {
-            // 3. Solid / Docked / Normal Mode — restore exact XML & dark UI defaults
+            // 3. Solid / Docked / Normal Mode — apply palette surfaces (exact dark defaults in Kick mode)
             binding.sideChatContainer.clipToOutline = false
-            binding.sideChatContainer.setBackgroundColor(Color.parseColor("#0f0f0f"))
-            binding.chatContainer.setBackgroundColor(Color.parseColor("#0f0f0f"))
+            binding.sideChatContainer.setBackgroundColor(palette.background)
+            binding.chatContainer.setBackgroundColor(palette.background)
             binding.chatListContainer.setBackgroundColor(Color.TRANSPARENT)
             binding.chatRecyclerView.setBackgroundColor(Color.TRANSPARENT)
             binding.theatreBottomGradient.alpha = 1f
-            binding.actionBar.setBackgroundColor(Color.parseColor("#CC1a1a1a"))
-            binding.chatInputRoot.setBackgroundColor(Color.parseColor("#1a1a1a"))
-            binding.quickEmoteRecyclerView.setBackgroundColor(Color.parseColor("#151515"))
-            binding.commandSuggestionsRecycler.setBackgroundColor(Color.parseColor("#1A1A1A"))
-            binding.replyContainer.setBackgroundColor(Color.parseColor("#222222"))
-            applyLoginAndBannedOverlayBackgrounds(opacityPercent = 100, translucent = false)
-            applyChatInputBackground(opacityPercent = 100, forceSolid = true)
+            binding.actionBar.setBackgroundColor(MaterialYouPalette.withAlpha(palette.surface, 0.80f))
+            binding.chatInputRoot.setBackgroundColor(palette.surface)
+            binding.quickEmoteRecyclerView.setBackgroundColor(palette.surfaceQuickBar)
+            binding.commandSuggestionsRecycler.setBackgroundColor(palette.surface)
+            binding.replyContainer.setBackgroundColor(palette.surfaceElevated)
+            applyLoginAndBannedOverlayBackgrounds(opacityPercent = 100, translucent = false, palette = palette)
+            applyChatInputBackground(opacityPercent = 100, forceSolid = true, palette = palette)
 
-            binding.pinnedGiftsBlur.setBackgroundColor(Color.parseColor("#CC0f0f0f"))
-            binding.pinnedBlurView.setBackgroundColor(Color.parseColor("#EB1A1A1A"))
-            binding.pollContainer.setCardBackgroundColor(Color.parseColor("#F21A1A1A"))
-            binding.predictionContainer.setCardBackgroundColor(Color.parseColor("#F21A1A1A"))
+            binding.pinnedGiftsBlur.setBackgroundColor(MaterialYouPalette.withAlpha(palette.background, 0.80f))
+            binding.pinnedBlurView.setBackgroundColor(MaterialYouPalette.withAlpha(palette.surface, 0.92f))
+            binding.pollContainer.setCardBackgroundColor(MaterialYouPalette.withAlpha(palette.surface, 0.95f))
+            binding.predictionContainer.setCardBackgroundColor(MaterialYouPalette.withAlpha(palette.surface, 0.95f))
 
             applyOverlayTextShadows(false)
         }
+
+        badgeDrawable?.let {
+            val density = activity.resources.displayMetrics.density
+            it.setColor(MaterialYouPalette.withAlpha(palette.surface, 0.80f))
+            it.setStroke((1f * density).toInt().coerceAtLeast(1), palette.accent)
+        }
+        sideChatWidthPreviewLine?.setBackgroundColor(palette.accent)
+        sideChatEdgePreviewDrawable?.let {
+            val density = activity.resources.displayMetrics.density
+            it.setColor(MaterialYouPalette.withAlpha(palette.accent, 0.10f))
+            it.setStroke((2f * density).roundToInt().coerceAtLeast(1), palette.accent)
+        }
     }
 
-    private fun applyChatInputBackground(opacityPercent: Int, forceSolid: Boolean) {
+    private fun applyChatInputBackground(
+        opacityPercent: Int,
+        forceSolid: Boolean,
+        palette: AppThemePalette = ThemeEngine.resolve(activity, prefs)
+    ) {
+        val density = activity.resources.displayMetrics.density
         if (!forceSolid &&
             ChatOverlayStyleUtils.clampOpacityPercent(opacityPercent) < ChatOverlayStyleUtils.TEXT_SHADOW_OPACITY_THRESHOLD
         ) {
-            val density = activity.resources.displayMetrics.density
             binding.chatInput.background = android.graphics.drawable.GradientDrawable().apply {
                 shape = android.graphics.drawable.GradientDrawable.RECTANGLE
                 cornerRadius = 8f * density
-                setColor(ChatOverlayStyleUtils.argbWithOpacity(0x2A2A2A, opacityPercent))
+                setColor(ChatOverlayStyleUtils.argbWithOpacity(palette.surfaceInput and 0x00FFFFFF, opacityPercent))
                 setStroke((1f * density).toInt().coerceAtLeast(1), Color.parseColor("#33FFFFFF"))
             }
+        } else if (palette.isMaterialYou) {
+            binding.chatInput.background = ThemeEngine.makeRoundedBg(palette.surfaceInput, 8f, density)
         } else {
             binding.chatInput.setBackgroundResource(R.drawable.bg_chat_input)
         }
     }
 
-    private fun applyLoginAndBannedOverlayBackgrounds(opacityPercent: Int, translucent: Boolean) {
+    private fun applyLoginAndBannedOverlayBackgrounds(
+        opacityPercent: Int,
+        translucent: Boolean,
+        palette: AppThemePalette = ThemeEngine.resolve(activity, prefs)
+    ) {
         if (translucent) {
             val density = activity.resources.displayMetrics.density
             // Keep login pill opaque enough to cover underlying chatInput hint while matching rounded pill style
             binding.chatLoginOverlay.background = android.graphics.drawable.GradientDrawable().apply {
                 shape = android.graphics.drawable.GradientDrawable.RECTANGLE
                 cornerRadius = 8f * density
-                setColor(ChatOverlayStyleUtils.argbWithOpacity(0x1A1A1A, maxOf(opacityPercent, 85)))
+                setColor(ChatOverlayStyleUtils.argbWithOpacity(palette.surface and 0x00FFFFFF, maxOf(opacityPercent, 85)))
                 setStroke((1f * density).toInt().coerceAtLeast(1), Color.parseColor("#33FFFFFF"))
             }
             binding.chatBannedOverlay.setBackgroundColor(
-                ChatOverlayStyleUtils.argbWithOpacity(0x1A1A1A, opacityPercent)
+                ChatOverlayStyleUtils.argbWithOpacity(palette.surface and 0x00FFFFFF, opacityPercent)
             )
         } else {
-            binding.chatLoginOverlay.setBackgroundColor(Color.parseColor("#1a1a1a"))
-            binding.chatBannedOverlay.setBackgroundColor(Color.parseColor("#1a1a1a"))
+            binding.chatLoginOverlay.setBackgroundColor(palette.surface)
+            binding.chatBannedOverlay.setBackgroundColor(palette.surface)
         }
     }
 

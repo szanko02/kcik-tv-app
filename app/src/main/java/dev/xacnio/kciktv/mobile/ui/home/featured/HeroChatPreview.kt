@@ -91,6 +91,10 @@ class HeroChatPreview(
         connect(chatroomId, channelId)
     }
 
+    fun refreshTheme() {
+        adapter.notifyDataSetChanged()
+    }
+
     fun release() {
         disconnect()
         scope.cancel()

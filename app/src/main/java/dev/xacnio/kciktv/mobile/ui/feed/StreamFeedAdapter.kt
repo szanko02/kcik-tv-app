@@ -10,6 +10,7 @@
  */
 package dev.xacnio.kciktv.mobile.ui.feed
 
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.view.LayoutInflater
@@ -28,6 +29,7 @@ import dev.xacnio.kciktv.databinding.LayoutFeedStreamBinding
 import jp.wasabeef.glide.transformations.BlurTransformation
 import dev.xacnio.kciktv.shared.util.CategoryUtils
 import dev.xacnio.kciktv.shared.util.Constants
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 
 class StreamFeedAdapter(
     private val streams: MutableList<ChannelItem>,
@@ -211,6 +213,11 @@ class StreamFeedAdapter(
 
         fun bind(stream: ChannelItem) {
             val context = binding.root.context
+            val palette = ThemeEngine.resolve(context)
+            binding.feedLoadingSpinner.indeterminateTintList = ColorStateList.valueOf(palette.accent)
+            binding.followBtnSpinner.indeterminateTintList = ColorStateList.valueOf(palette.accent)
+            ThemeEngine.applyToView(binding.liveBadge, palette)
+            ThemeEngine.applyToView(binding.btnFollow, palette)
             
             // Apply tablet/portrait width constraint for vertical feed
             applyFeedWidthConstraint()
@@ -470,15 +477,23 @@ class StreamFeedAdapter(
         
         fun setFollowingState(isFollowing: Boolean) {
              val context = binding.root.context
+             val palette = ThemeEngine.resolve(context)
              binding.btnFollow.visibility = View.VISIBLE
              binding.followBtnSpinner.visibility = View.GONE
+             binding.followBtnSpinner.indeterminateTintList = ColorStateList.valueOf(palette.accent)
              
              if (isFollowing) {
                  binding.btnFollow.text = context.getString(R.string.following_status)
                  binding.btnFollow.setIconResource(R.drawable.ic_check)
+                 binding.btnFollow.backgroundTintList = ColorStateList.valueOf(palette.surfaceElevated)
+                 binding.btnFollow.setTextColor(palette.textPrimary)
+                 binding.btnFollow.iconTint = ColorStateList.valueOf(palette.textPrimary)
              } else {
                  binding.btnFollow.text = context.getString(R.string.follow)
                  binding.btnFollow.setIconResource(R.drawable.ic_heart_outline)
+                 binding.btnFollow.backgroundTintList = ColorStateList.valueOf(palette.accent)
+                 binding.btnFollow.setTextColor(palette.onAccent)
+                 binding.btnFollow.iconTint = ColorStateList.valueOf(palette.onAccent)
              }
         }
         

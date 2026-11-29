@@ -11,13 +11,16 @@
 package dev.xacnio.kciktv.mobile.ui.channel
 
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.view.View
+import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.LifecycleCoroutineScope
@@ -27,6 +30,9 @@ import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.model.*
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
 import dev.xacnio.kciktv.shared.data.repository.ChannelRepository
+import dev.xacnio.kciktv.shared.ui.theme.AppThemePalette
+import dev.xacnio.kciktv.shared.ui.theme.MaterialYouPalette
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.databinding.ActivityMobilePlayerBinding
 import dev.xacnio.kciktv.shared.util.dpToPx
 import com.google.android.material.tabs.TabLayout
@@ -667,6 +673,7 @@ class ChannelProfileManager(
 
         // Setup tabs
         setupChannelProfileTabs(channel)
+        applyTheme(ThemeEngine.resolve(activity, prefs))
         
         // Load videos and clips for home tab
         channel.slug?.let { 
@@ -675,30 +682,57 @@ class ChannelProfileManager(
         }
     }
 
+    fun applyTheme(palette: AppThemePalette) {
+        val layout = binding.channelProfileContainer
+        (layout.root as? ViewGroup)?.getChildAt(0)?.setBackgroundColor(
+            if (palette.isMaterialYou) palette.background else ContextCompat.getColor(activity, R.color.background_dark)
+        )
+        layout.channelAvatar.strokeColor = ColorStateList.valueOf(palette.accent)
+        layout.cardLiveCategory.setTextColor(palette.accent)
+        layout.btnGoToChat.backgroundTintList = ColorStateList.valueOf(palette.accent)
+        layout.btnGoToChat.setTextColor(palette.onAccent)
+        layout.btnGoToChat.iconTint = ColorStateList.valueOf(palette.onAccent)
+        layout.liveStreamCard.setCardBackgroundColor(palette.surface)
+        layout.offlineStreamCard.setCardBackgroundColor(palette.surface)
+        layout.channelTabs.setSelectedTabIndicatorColor(palette.accent)
+        layout.channelTabs.setTabTextColors(0xFF888888.toInt(), palette.accent)
+        layout.channelTabs.tabRippleColor = ColorStateList.valueOf(
+            MaterialYouPalette.withAlpha(palette.accent, 0.125f)
+        )
+        layout.refreshProfile.setColorSchemeColors(palette.accent)
+        updateChannelProfileFollowButton(activity.currentIsFollowing)
+    }
+
     fun updateChannelProfileFollowButton(isFollowing: Boolean) {
         // Access via root view to ensure we find the newly added elements
         val container = binding.channelProfileContainer.root
         val btnFollowIcon = container.findViewById<ImageView>(R.id.btnFollowIcon)
         val btnFollowLoader = container.findViewById<ProgressBar>(R.id.btnFollowLoader)
         val btnFollowContainer = container.findViewById<View>(R.id.btnFollow) // Common View for any container
+        val palette = ThemeEngine.resolve(activity, prefs)
 
         if (btnFollowIcon != null) {
             btnFollowIcon.visibility = View.VISIBLE
             if (isFollowing) {
                 btnFollowIcon.setImageResource(R.drawable.ic_check)
+                btnFollowIcon.imageTintList = ColorStateList.valueOf(Color.WHITE)
             } else {
                 btnFollowIcon.setImageResource(R.drawable.ic_person_add)
+                btnFollowIcon.imageTintList = ColorStateList.valueOf(palette.onAccent)
             }
         }
         
         btnFollowLoader?.setVisibility(View.GONE)
+        btnFollowLoader?.indeterminateTintList = ColorStateList.valueOf(
+            if (isFollowing) Color.WHITE else palette.onAccent
+        )
         
         if (btnFollowContainer != null) {
             btnFollowContainer.setEnabled(true)
             if (isFollowing) {
-                 btnFollowContainer.backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#1A1A1A"))
+                btnFollowContainer.backgroundTintList = ColorStateList.valueOf(palette.surface)
             } else {
-                 btnFollowContainer.backgroundTintList = android.content.res.ColorStateList.valueOf(prefs.themeColor)
+                btnFollowContainer.backgroundTintList = ColorStateList.valueOf(palette.accent)
             }
         }
     }
@@ -768,7 +802,7 @@ class ChannelProfileManager(
         setupResponsiveGrid(homeRecyclerView)
 
         // Initialize Profile Refresh Layout (Centralized)
-        layout.refreshProfile.setColorSchemeColors(Color.parseColor("#53FC18"))
+        layout.refreshProfile.setColorSchemeColors(ThemeEngine.resolveAccentColor(activity, prefs))
         layout.refreshProfile.setOnRefreshListener {
             val activeTab = layout.channelTabs.selectedTabPosition
             when (activeTab) {

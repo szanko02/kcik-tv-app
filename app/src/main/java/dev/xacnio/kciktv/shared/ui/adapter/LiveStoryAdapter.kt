@@ -10,6 +10,7 @@ import com.bumptech.glide.Glide
 import com.bumptech.glide.load.resource.bitmap.CircleCrop
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.model.ChannelItem
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 
 class LiveStoryAdapter(
     private val onStoryClick: (ChannelItem) -> Unit
@@ -40,6 +41,7 @@ class LiveStoryAdapter(
         private val username: TextView = itemView.findViewById(R.id.liveStoryUsername)
 
         fun bind(channel: ChannelItem) {
+            ThemeEngine.applyToViewTree(itemView, ThemeEngine.resolve(itemView.context))
             username.text = channel.username
             Glide.with(profilePic)
                 .load(channel.getEffectiveProfilePicUrl())

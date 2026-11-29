@@ -19,12 +19,21 @@ import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.util.CategoryUtils
 
 class SearchHistoryAdapter(
     private val items: List<AppPreferences.HistoryEntry>,
     private val onClick: (AppPreferences.HistoryEntry) -> Unit
 ) : RecyclerView.Adapter<SearchHistoryAdapter.SearchHistoryViewHolder>() {
+
+    private var themeColor: Int? = null
+
+    fun updateThemeColor(color: Int) {
+        if (themeColor == color) return
+        themeColor = color
+        notifyDataSetChanged()
+    }
 
     class SearchHistoryViewHolder(view: View) : RecyclerView.ViewHolder(view) {
         val text: TextView = view.findViewById(R.id.historyText)
@@ -50,7 +59,8 @@ class SearchHistoryAdapter(
                 holder.text.text = channel?.username
                 holder.icon.imageTintList = null
                 holder.icon.setImageResource(R.drawable.ic_person)
-                holder.icon.imageTintList = ColorStateList.valueOf(Color.parseColor("#53FC18"))
+                val accentColor = themeColor ?: ThemeEngine.resolve(holder.itemView.context).accent
+                holder.icon.imageTintList = ColorStateList.valueOf(accentColor)
             }
             "category" -> {
                 val category = entry.categoryItem

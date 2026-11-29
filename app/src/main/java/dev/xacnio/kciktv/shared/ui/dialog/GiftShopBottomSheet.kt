@@ -28,6 +28,7 @@ import kotlinx.coroutines.launch
 import com.bumptech.glide.Glide
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
 import dev.xacnio.kciktv.shared.data.repository.AuthRepository
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 
 data class GiftItem(
     val id: String,
@@ -98,11 +99,15 @@ class GiftShopBottomSheet : BottomSheetDialogFragment() {
                 val maxHeight = (displayMetrics.heightPixels * 0.85).toInt()
                 it.layoutParams.height = maxHeight
             }
+            (dialog as? com.google.android.material.bottomsheet.BottomSheetDialog)?.let { bs ->
+                ThemeEngine.styleBottomSheet(bs, ThemeEngine.resolve(requireContext()))
+            }
         }
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        ThemeEngine.applyToViewTree(view, ThemeEngine.resolve(requireContext()))
 
         view.findViewById<View>(R.id.btnClose).setOnClickListener {
             dismiss()
@@ -213,16 +218,20 @@ class GiftShopBottomSheet : BottomSheetDialogFragment() {
         )
 
         fun updateQuantityUI(selectedIndex: Int) {
+            val palette = ThemeEngine.resolve(view.context)
+            val density = view.resources.displayMetrics.density
             qtyButtons.forEachIndexed { index, btn ->
                 if (index == selectedIndex) {
-                    btn.setBackgroundResource(R.drawable.bg_quantity_chip_selected)
-                    btn.setTextColor(android.graphics.Color.parseColor("#000000"))
+                    btn.background = ThemeEngine.makeRoundedBg(palette.accent, 8f, density)
+                    btn.setTextColor(palette.onAccent)
                 } else {
-                    btn.setBackgroundResource(R.drawable.bg_quantity_chip)
-                    btn.setTextColor(android.graphics.Color.parseColor("#FFFFFF"))
+                    btn.background = ThemeEngine.makeRoundedBg(palette.surfaceElevated, 8f, density)
+                    btn.setTextColor(palette.textPrimary)
                 }
             }
         }
+
+        updateQuantityUI((currentQuantity - 1).coerceIn(0, qtyButtons.lastIndex))
 
         qtyButtons.forEachIndexed { index, btn ->
             btn.setOnClickListener {
@@ -240,9 +249,14 @@ class GiftShopBottomSheet : BottomSheetDialogFragment() {
         flipper.displayedChild = 1
 
         val prefs = dev.xacnio.kciktv.shared.data.prefs.AppPreferences(requireContext())
+        val palette = ThemeEngine.resolve(requireContext(), prefs)
         val username = prefs.username ?: getString(R.string.anonymous_user)
-        val chatColorHex = prefs.chatColor ?: "#A970FF"
-        val userColor = try { android.graphics.Color.parseColor(chatColorHex) } catch (e: Exception) { android.graphics.Color.parseColor("#A970FF") }
+        val defaultGiftUserColor = android.graphics.Color.parseColor("#A970FF")
+        val userColor = if (prefs.chatColor != null) {
+            ThemeEngine.resolveChatterColor(prefs.chatColor, palette, defaultGiftUserColor)
+        } else {
+            defaultGiftUserColor
+        }
 
         // Dynamic Background Gradient
         val cardBg = view.findViewById<View>(R.id.previewCardBackground)
@@ -251,6 +265,7 @@ class GiftShopBottomSheet : BottomSheetDialogFragment() {
         
         if (cardBg != null) {
             if (isPinGift) {
+                cardBg.tag = "theme_ignore"
                 val r = android.graphics.Color.red(userColor)
                 val g = android.graphics.Color.green(userColor)
                 val b = android.graphics.Color.blue(userColor)
@@ -258,7 +273,7 @@ class GiftShopBottomSheet : BottomSheetDialogFragment() {
                 val gradient = android.graphics.drawable.GradientDrawable(
                     android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
                     intArrayOf(
-                        android.graphics.Color.parseColor("#1A1A1A"),
+                        palette.surfaceCard,
                         android.graphics.Color.argb(80, r, g, b),
                         android.graphics.Color.argb(120, r, g, b)
                     )
@@ -273,7 +288,9 @@ class GiftShopBottomSheet : BottomSheetDialogFragment() {
                 )
             } else {
                 // Small gift: No gradient, smaller padding
+                cardBg.tag = null
                 cardBg.setBackgroundResource(R.drawable.bg_gift_input) // Simple border/dark bg
+                ThemeEngine.applyToView(cardBg, palette)
                 cardBg.setPadding(
                     (16 * resources.displayMetrics.density).toInt(),
                     (10 * resources.displayMetrics.density).toInt(),
@@ -301,9 +318,9 @@ class GiftShopBottomSheet : BottomSheetDialogFragment() {
             fullText.length,
             android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
         )
-        // White color for the rest
+        // Primary text color for the rest
         spannable.setSpan(
-            android.text.style.ForegroundColorSpan(android.graphics.Color.WHITE),
+            android.text.style.ForegroundColorSpan(palette.textPrimary),
             username.length,
             fullText.length,
             android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
@@ -378,6 +395,7 @@ class GiftShopBottomSheet : BottomSheetDialogFragment() {
 
         override fun onBindViewHolder(holder: ViewHolder, position: Int) {
             val item = items[position]
+            ThemeEngine.applyToViewTree(holder.itemView, ThemeEngine.resolve(holder.itemView.context))
             holder.title.text = item.title
             
             if (item.subtitle != null) {

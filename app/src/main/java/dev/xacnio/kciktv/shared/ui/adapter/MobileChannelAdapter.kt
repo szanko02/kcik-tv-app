@@ -24,6 +24,8 @@ import com.bumptech.glide.load.engine.DiskCacheStrategy
 import com.google.android.material.card.MaterialCardView
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.model.ChannelItem
+import dev.xacnio.kciktv.shared.ui.theme.AppThemePalette
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.util.CategoryUtils
 import dev.xacnio.kciktv.shared.util.Constants
 import dev.xacnio.kciktv.shared.util.ShimmerDrawable
@@ -38,7 +40,7 @@ class MobileChannelAdapter(
     private val channels: List<ChannelItem>,
     private var selectedSlug: String?,
     private val isGrid: Boolean,
-    private val themeColor: Int,
+    private var themeColor: Int,
     private val formatViewerCount: (Long) -> String,
     private val getLanguageName: (String?) -> String,
     private var isLoading: Boolean = false,
@@ -53,6 +55,13 @@ class MobileChannelAdapter(
     // Captured at construction; toggle changes take effect on next list re-creation.
     private val lowBattery = context.getSharedPreferences("kick_tv_prefs", Context.MODE_PRIVATE)
         .getBoolean("low_battery_mode_enabled", false)
+    private var currentPalette: AppThemePalette? = null
+
+    fun updateTheme(palette: AppThemePalette) {
+        currentPalette = palette
+        themeColor = palette.accent
+        notifyDataSetChanged()
+    }
 
     fun setIsLoading(loading: Boolean) {
         if (this.isLoading != loading) {
@@ -123,6 +132,8 @@ class MobileChannelAdapter(
 
         val vh = holder as ViewHolder
         val channel = channels[position]
+        val palette = currentPalette ?: ThemeEngine.resolve(vh.itemView.context)
+        ThemeEngine.applyToViewTree(vh.itemView, palette)
 
         vh.name.text = channel.username
         vh.verifiedBadge.visibility = if (channel.verified) View.VISIBLE else View.GONE
@@ -235,7 +246,7 @@ class MobileChannelAdapter(
             channel.tags?.take(2)?.forEach { tag: String ->
                 val tagView = TextView(container.context).apply {
                     text = tag
-                    setTextColor(0xFFAAAAAA.toInt())
+                    setTextColor(if (palette.isMaterialYou) palette.textSecondary else 0xFFAAAAAA.toInt())
                     textSize = 10f
                     setPadding(12, 6, 12, 6)
                     setBackgroundResource(R.drawable.bg_language_tag)
@@ -246,6 +257,7 @@ class MobileChannelAdapter(
                         marginStart = 8
                     }
                 }
+                ThemeEngine.applyToView(tagView, palette)
                 container.addView(tagView)
             }
         }
@@ -255,21 +267,23 @@ class MobileChannelAdapter(
 
         // Highlight selected channel with border
         val cardView = vh.container as? MaterialCardView
+        val activeAccent = if (palette.isMaterialYou) palette.accent else themeColor
         cardView?.let { cv ->
+            cv.tag = "theme_ignore"
             if (channel.slug == selectedSlug) {
                 cv.strokeWidth = (2 * cv.context.resources.displayMetrics.density).toInt()
-                cv.strokeColor = themeColor
+                cv.strokeColor = activeAccent
                 // Derive a subtle background tint from theme color
                 val bgColor = Color.argb(
                     40,
-                    Color.red(themeColor),
-                    Color.green(themeColor),
-                    Color.blue(themeColor)
+                    Color.red(activeAccent),
+                    Color.green(activeAccent),
+                    Color.blue(activeAccent)
                 )
                 cv.setCardBackgroundColor(bgColor)
             } else {
                 cv.strokeWidth = 0
-                cv.setCardBackgroundColor(0xFF1a1a1a.toInt())
+                cv.setCardBackgroundColor(if (palette.isMaterialYou) palette.surfaceCard else 0xFF1a1a1a.toInt())
             }
         }
 

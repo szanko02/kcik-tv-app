@@ -27,6 +27,7 @@ import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.model.ChannelUserBadge
 import dev.xacnio.kciktv.shared.data.model.ChatMessage
 import dev.xacnio.kciktv.shared.data.model.ChatSender
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.ui.utils.BadgeRenderUtils
 import dev.xacnio.kciktv.shared.ui.utils.EmoteManager
 import dev.xacnio.kciktv.shared.util.ShimmerDrawable
@@ -58,25 +59,22 @@ class MessageActionsSheetManager(private val activity: MobilePlayerActivity) {
         Log.d(TAG, "Showing message actions for: ${message.sender.username}")
         selectedMessage = message
         
+        val palette = ThemeEngine.resolve(activity, prefs)
         val sheetView = activity.layoutInflater.inflate(R.layout.bottom_sheet_message_actions, null)
         Log.d(TAG, "Inflated action sheet view")
-        messageActionsSheet = BottomSheetDialog(activity).apply {
+        val sheet = BottomSheetDialog(activity).apply {
             setContentView(sheetView)
             
             // Configure background
             window?.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)
                 ?.setBackgroundColor(android.graphics.Color.TRANSPARENT)
         }
+        messageActionsSheet = sheet
         
         // Populate message preview
         sheetView.findViewById<TextView>(R.id.previewUsername)?.apply {
             text = message.sender.username
-            try {
-                val color = message.sender.color?.let { android.graphics.Color.parseColor(it) } ?: 0xFF53FC18.toInt()
-                setTextColor(color)
-            } catch (_: Exception) {
-                setTextColor(0xFF53FC18.toInt())
-            }
+            setTextColor(ThemeEngine.resolveChatterColor(message.sender.color, palette))
         }
         // Render message with emotes
         sheetView.findViewById<TextView>(R.id.previewMessage)?.let { previewText ->
@@ -108,7 +106,9 @@ class MessageActionsSheetManager(private val activity: MobilePlayerActivity) {
         loadDetailedUserInfoForSheet(sheetView, message.sender)
         
         Log.d(TAG, "Showing bottom sheet...")
-        messageActionsSheet?.show()
+        activity.trackBottomSheet(sheet)
+        ThemeEngine.styleBottomSheet(sheet, palette)
+        sheet.show()
     }
     
     /**

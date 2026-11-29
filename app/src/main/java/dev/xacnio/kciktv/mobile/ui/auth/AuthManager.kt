@@ -35,6 +35,7 @@ import java.net.URLDecoder
 import dev.xacnio.kciktv.mobile.ui.chat.ChatStateManager
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences.StoredAccount
 import dev.xacnio.kciktv.shared.data.util.PreloadCache
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 
 class AuthManager(
     private val activity: MobilePlayerActivity,
@@ -101,14 +102,16 @@ class AuthManager(
     }
 
     fun showLogoutConfirmDialog() {
-        AlertDialog.Builder(activity)
+        val dialog = AlertDialog.Builder(activity)
             .setTitle(R.string.logout_confirm_title)
             .setMessage(R.string.logout_confirm_message)
             .setPositiveButton(R.string.yes) { _, _ ->
                 performServerSideLogout()
             }
             .setNegativeButton(R.string.cancel, null)
-            .show()
+            .create()
+        ThemeEngine.styleAlertDialog(dialog, ThemeEngine.resolve(activity, prefs))
+        dialog.show()
     }
 
     private fun performServerSideLogout() {

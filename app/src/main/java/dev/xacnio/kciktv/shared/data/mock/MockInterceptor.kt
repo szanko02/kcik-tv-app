@@ -54,6 +54,12 @@ class MockInterceptor : Interceptor {
             isWebKick(host) && path.contains("/api/v1/kicks/gifts") ->
                 """{"data":[]}"""
 
+            isWebKick(host) && path == "/api/v1/gamification/user/level" ->
+                gson.toJson(MockDataFactory.buildUserLevelResponse(99999L))
+
+            isWebKick(host) && path.matches(Regex("/api/v1/gamification/users/.+/streak")) ->
+                """{"data":{"length_days":7},"message":"Success"}"""
+
             // ---- kick.com ----
 
             isMainKick(host) && path == "/api/v2/channels/followed-page" ->

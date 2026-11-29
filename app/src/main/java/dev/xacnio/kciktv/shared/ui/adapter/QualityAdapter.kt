@@ -15,6 +15,7 @@ import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 import com.amazonaws.ivs.player.Quality
 import dev.xacnio.kciktv.R
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 
 class QualityAdapter(
     private val qualities: List<Quality>,
@@ -33,15 +34,16 @@ class QualityAdapter(
     }
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
+        val accentColor = ThemeEngine.resolve(holder.itemView.context).accent
         if (position == 0) {
             holder.txtName.text = holder.itemView.context.getString(R.string.auto)
-            holder.txtName.setTextColor(if (isAuto) 0xFF53FC18.toInt() else 0xFFFFFFFF.toInt())
+            holder.txtName.setTextColor(if (isAuto) accentColor else 0xFFFFFFFF.toInt())
             holder.itemView.setOnClickListener { onQualitySelected(null) }
         } else {
             val quality = qualities[position - 1]
             holder.txtName.text = quality.name.uppercase()
             val isSelected = !isAuto && currentQuality?.name == quality.name
-            holder.txtName.setTextColor(if (isSelected) 0xFF53FC18.toInt() else 0xFFFFFFFF.toInt())
+            holder.txtName.setTextColor(if (isSelected) accentColor else 0xFFFFFFFF.toInt())
             holder.itemView.setOnClickListener { onQualitySelected(quality) }
         }
     }

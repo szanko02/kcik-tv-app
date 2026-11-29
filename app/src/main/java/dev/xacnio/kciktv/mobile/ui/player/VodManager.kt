@@ -44,6 +44,7 @@ import android.graphics.drawable.Drawable
 import dev.xacnio.kciktv.shared.data.model.ChannelDetailResponse
 import dev.xacnio.kciktv.shared.data.model.ChannelVideo
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.util.DateParseUtils
 
 class VodManager(
@@ -1110,10 +1111,14 @@ class VodManager(
                         if (me.isSuperAdmin == true) badges.add(dev.xacnio.kciktv.shared.data.model.ChatBadge("staff", "Staff", null))
                         if (me.subscription != null) badges.add(dev.xacnio.kciktv.shared.data.model.ChatBadge("subscriber", "Subscriber", null))
                         
+                        val palette = ThemeEngine.resolve(activity, prefs)
+                        val senderColorHex = ThemeEngine.toCssHex(
+                            ThemeEngine.resolveChatterColor(prefs.chatColor, palette)
+                        )
                         val sender = dev.xacnio.kciktv.shared.data.model.ChatSender(
                             id = prefs.userId,
                             username = prefs.username ?: "User",
-                            color = "#53fc18",
+                            color = senderColorHex,
                             badges = badges
                         )
                         activity.chatUiManager.setCurrentUserSender(sender)
