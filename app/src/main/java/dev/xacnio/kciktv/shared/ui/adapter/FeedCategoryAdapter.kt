@@ -63,12 +63,12 @@ class FeedCategoryAdapter(
             binding.categoryName.text = item.name
             
             if (item.isSelected) {
-                binding.categoryName.background = ThemeEngine.makeRoundedBg(palette.accent, 16f, density)
+                binding.categoryName.background = ThemeEngine.makeRoundedBg(palette.accent, 99f, density)
                 binding.categoryName.setTextColor(palette.onAccent)
             } else if (palette.isMaterialYou) {
                 binding.categoryName.background = ThemeEngine.makeRoundedBg(
                     MaterialYouPalette.withAlpha(palette.surfaceElevated, 0.85f),
-                    16f,
+                    99f,
                     density
                 )
                 binding.categoryName.setTextColor(palette.textPrimary)

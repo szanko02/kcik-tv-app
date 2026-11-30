@@ -322,14 +322,14 @@ class ActiveChattersManager(private val activity: MobilePlayerActivity) {
             val density = activity.resources.displayMetrics.density
             val selectedBg = ThemeEngine.makeRoundedBg(
                 MaterialYouPalette.withAlpha(palette.accent, 0.20f),
-                16f,
+                8f,
                 density,
                 palette.accent,
                 1f
             )
             val normalBg = ThemeEngine.makeRoundedBg(
                 palette.surfaceCard,
-                16f,
+                8f,
                 density,
                 palette.divider,
                 1f

@@ -36,6 +36,7 @@ import dev.xacnio.kciktv.mobile.ui.chat.ChatStateManager
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences.StoredAccount
 import dev.xacnio.kciktv.shared.data.util.PreloadCache
 import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
+import dev.xacnio.kciktv.shared.worker.NotificationWorkScheduler
 
 class AuthManager(
     private val activity: MobilePlayerActivity,
@@ -45,6 +46,10 @@ class AuthManager(
 ) {
     private companion object {
         const val TAG = "AuthManager"
+    }
+
+    internal fun syncLiveNotifications() {
+        NotificationWorkScheduler.syncLiveStreamCheck(activity, prefs)
     }
 
     fun handleLoginClick() {
@@ -57,6 +62,7 @@ class AuthManager(
         if (prefs.activeAccountId == userId) return
 
         prefs.applyAccount(target)
+        syncLiveNotifications()
 
         val cookieManager = CookieManager.getInstance()
         cookieManager.removeAllCookies(null)
@@ -198,6 +204,7 @@ class AuthManager(
                         Toast.makeText(activity, R.string.logged_out, Toast.LENGTH_SHORT).show()
                     }
 
+                    syncLiveNotifications()
                     activity.updateChatLoginState()
                     activity.updateUserHeaderState()
                     activity.rebindCurrentChannelSession()
@@ -270,6 +277,7 @@ class AuthManager(
             ).show()
         }
 
+        syncLiveNotifications()
         activity.updateChatLoginState()
         activity.updateUserHeaderState()
         activity.rebindCurrentChannelSession()

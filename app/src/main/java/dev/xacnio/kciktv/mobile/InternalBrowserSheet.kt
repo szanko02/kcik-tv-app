@@ -18,6 +18,7 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.net.Uri
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -155,7 +156,7 @@ class InternalBrowserSheet : BottomSheetDialogFragment() {
     }
 
     private fun handleBlerpUrl(context: Context, url: String): Boolean {
-        if (url.contains("blerp.com/x/")) {
+        if (isBlerpExtensionUrl(url)) {
              val prefs = dev.xacnio.kciktv.shared.data.prefs.AppPreferences(context)
              
              if (prefs.blerpEnabled) {
@@ -202,64 +203,70 @@ class InternalBrowserSheet : BottomSheetDialogFragment() {
     private fun setupWebView() {
         val webView = binding.blerpWebView
         val url = arguments?.getString("url") ?: "https://kick.com"
-        val ignoreBlerpLogic = arguments?.getBoolean("ignoreBlerpLogic") ?: false
-        
-        // Initial Blerp Check - Skip if explicitly ignored
-        if (!ignoreBlerpLogic && handleBlerpUrl(requireContext(), url)) {
-            return // Stop setup if Blerp handled it
+        val uri = Uri.parse(url)
+        val host = validatedWebHost(uri)
+        if ((uri.scheme != "http" && uri.scheme != "https") || host == null) {
+            dismissAllowingStateLoss()
+            return
         }
+        val ignoreBlerpLogic = arguments?.getBoolean("ignoreBlerpLogic") ?: false
 
         binding.blerpProgress.visibility = View.VISIBLE
-        // ... (rest of setupWebView)
 
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
         cookieManager.setAcceptThirdPartyCookies(webView, false)
 
-        // Inject Cookies from Encrypted Prefs
-        try {
-            val prefs = AppPreferences(requireContext())
-            
-            // 1. Saved Cookie Groups. Two formats supported (see WebViewManager.restoreSavedCookies
-            //    for the full rationale): legacy `|:|`-separated Set-Cookie headers, vs. the new
-            //    `name=value; name=value` snapshot from CookieManager.getCookie().
-            val savedCookies = prefs.savedCookies
-            if (savedCookies != null) {
-                if (savedCookies.contains("|:|")) {
-                    val cookieGroups = savedCookies.split("|:|")
-                    for (cookieGroup in cookieGroups) {
-                        if (cookieGroup.isNotBlank()) {
-                            cookieManager.setCookie("https://kick.com", cookieGroup.trim())
+        // Restore the Kick session only for a browser opened on Kick.
+        if (isHostOrSubdomain(host, "kick.com")) {
+            try {
+                val prefs = AppPreferences(requireContext())
+
+                // 1. Saved Cookie Groups. Two formats supported (see WebViewManager.restoreSavedCookies
+                //    for the full rationale): legacy `|:|`-separated Set-Cookie headers, vs. the new
+                //    `name=value; name=value` snapshot from CookieManager.getCookie().
+                val savedCookies = prefs.savedCookies
+                if (savedCookies != null) {
+                    if (savedCookies.contains("|:|")) {
+                        val cookieGroups = savedCookies.split("|:|")
+                        for (cookieGroup in cookieGroups) {
+                            if (cookieGroup.isNotBlank()) {
+                                cookieManager.setCookie("https://kick.com", cookieGroup.trim())
+                            }
                         }
-                    }
-                } else {
-                    val pairs = savedCookies.split(";")
-                    for (pair in pairs) {
-                        val trimmed = pair.trim()
-                        if (trimmed.contains("=")) {
-                            cookieManager.setCookie(
-                                "https://kick.com",
-                                "$trimmed; Domain=.kick.com; Path=/; Secure"
-                            )
+                    } else {
+                        val pairs = savedCookies.split(";")
+                        for (pair in pairs) {
+                            val trimmed = pair.trim()
+                            if (trimmed.contains("=")) {
+                                cookieManager.setCookie(
+                                    "https://kick.com",
+                                    "$trimmed; Domain=.kick.com; Path=/; Secure"
+                                )
+                            }
                         }
                     }
                 }
-            }
-            
-            // 2. Force Inject Auth Token (Critical for immediate login state)
-            val authToken = prefs.authToken
-            if (!authToken.isNullOrEmpty()) {
-                val sessionCookie = "kick_session=$authToken; Domain=.kick.com; Path=/; Secure; HttpOnly; SameSite=Lax"
-                cookieManager.setCookie("https://kick.com", sessionCookie)
-                // Also redundant keys just in case
-                cookieManager.setCookie("https://kick.com", "session_token=$authToken; Domain=.kick.com; Path=/; Secure; SameSite=Lax")
-            }
-            
-            cookieManager.flush()
-            
-        } catch (e: Exception) { }
+
+                // 2. Force Inject Auth Token (Critical for immediate login state)
+                val authToken = prefs.authToken
+                if (!authToken.isNullOrEmpty()) {
+                    val sessionCookie = "kick_session=$authToken; Domain=.kick.com; Path=/; Secure; HttpOnly; SameSite=Lax"
+                    cookieManager.setCookie("https://kick.com", sessionCookie)
+                    // Also redundant keys just in case
+                    cookieManager.setCookie("https://kick.com", "session_token=$authToken; Domain=.kick.com; Path=/; Secure; SameSite=Lax")
+                }
+
+                cookieManager.flush()
+
+            } catch (e: Exception) { }
+        }
 
         webView.settings.apply {
+            allowFileAccess = false
+            allowContentAccess = false
+            allowFileAccessFromFileURLs = false
+            allowUniversalAccessFromFileURLs = false
             javaScriptEnabled = true
             domStorageEnabled = true
             databaseEnabled = true
@@ -368,6 +375,8 @@ class InternalBrowserSheet : BottomSheetDialogFragment() {
             }
         }
         
+        if (!ignoreBlerpLogic && handleBlerpUrl(requireContext(), url)) return
+
         val headers = HashMap<String, String>()
         headers["Accept-Language"] = java.util.Locale.getDefault().toLanguageTag()
         webView.loadUrl(url, headers)

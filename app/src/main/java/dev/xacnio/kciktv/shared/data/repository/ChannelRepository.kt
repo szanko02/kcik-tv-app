@@ -12,7 +12,10 @@ import android.util.Log
 import dev.xacnio.kciktv.shared.data.api.RetrofitClient
 import dev.xacnio.kciktv.shared.data.model.*
 import com.google.gson.Gson
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import retrofit2.HttpException
+import retrofit2.Response
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -545,19 +548,31 @@ class ChannelRepository {
             // Call both APIs in parallel
             val (v1Res, v2Res) = coroutineScope {
                 // v1 usually doesn't need pagination for following (it's a live-only list)
-                val v1Def = async { if (after == null) try { channelService.getFollowingLiveStreamsV1(bearer) } catch (e: Exception) { null } else null }
-                val v2Def = async { try { channelService.getFollowingLiveStreams(bearer, after?.toIntOrNull()) } catch (e: Exception) { null } }
-                v1Def.await() to v2Def.await()
+                val v1Def = if (after == null) {
+                    async { readFollowingResponse { channelService.getFollowingLiveStreamsV1(bearer) } }
+                } else null
+                val v2Def = async {
+                    readFollowingResponse { channelService.getFollowingLiveStreams(bearer, after?.toIntOrNull()) }
+                }
+                v1Def?.await() to v2Def.await()
             }
+            if (v1Res?.isSuccess != true && v2Res.isFailure) {
+                return@withContext Result.failure(
+                    selectFollowingFailure(listOfNotNull(v1Res?.exceptionOrNull(), v2Res.exceptionOrNull()))
+                )
+            }
+
+            val v1Body = v1Res?.getOrNull()
+            val v2Body = v2Res.getOrNull()
             
             val finalChannels = mutableListOf<ChannelItem>()
             
             // 1. Get live channels from v1 (With Thumbnails)
-            val v1Channels = v1Res?.body()?.map { ChannelItem.fromLiveStreamItem(it) } ?: emptyList()
+            val v1Channels = v1Body?.map { ChannelItem.fromLiveStreamItem(it) } ?: emptyList()
             finalChannels.addAll(v1Channels)
             
             // 2. Add offline channels from v2 and complete missing live ones from v1
-            val v2ChannelsData = v2Res?.body()?.channels ?: emptyList()
+            val v2ChannelsData = v2Body?.channels ?: emptyList()
             val v2Processed = coroutineScope {
                 v2ChannelsData.map { v2Item ->
                     async {
@@ -574,6 +589,8 @@ class ChannelRepository {
                                             ch = ChannelItem.fromChannelDetailResponse(details)
                                         }
                                     }
+                                } catch (e: CancellationException) {
+                                    throw e
                                 } catch (e: Exception) {
                                     Log.w(TAG, "Failed to fetch details for ${v2Item.channelSlug}: ${e.message}")
                                 }
@@ -601,11 +618,13 @@ class ChannelRepository {
                 finalChannels // Don't change order from v2 (for pagination)
             }
             
-            val nextCursor = v2Res?.body()?.nextCursor?.toString()
+            val nextCursor = v2Body?.nextCursor?.toString()
             
             Log.d(TAG, "Following Hybrid success: ${sortedChannels.size} channels total, next: $nextCursor")
             Result.success(ChannelListData(sortedChannels, nextCursor))
             
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Following Hybrid Exception: ${e.message}", e)
             Result.failure(e)
@@ -2252,3 +2271,20 @@ class ChannelRepository {
 
 
 
+
+private suspend fun <T> readFollowingResponse(request: suspend () -> Response<T>): Result<T?> =
+    try {
+        val response = request()
+        if (response.isSuccessful) Result.success(response.body())
+        else Result.failure(HttpException(response))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+internal fun selectFollowingFailure(failures: List<Throwable>): Throwable =
+    failures.firstOrNull { (it as? HttpException)?.code() == 401 }
+        ?: failures.firstOrNull { (it as? HttpException)?.code()?.let { code -> code in 500..599 } == true }
+        ?: failures.firstOrNull { it is java.io.IOException }
+        ?: failures.first()

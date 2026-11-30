@@ -16,6 +16,7 @@ import android.content.pm.PackageManager
 import android.graphics.Rect
 import android.os.Build
 import android.util.Log
+import android.view.View
 import androidx.annotation.RequiresApi
 import com.amazonaws.ivs.player.Player
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
@@ -46,7 +47,7 @@ class PipManager(private val activity: MobilePlayerActivity) {
      * Returns true when the user can manually enter PiP right now (supported & not audio-only).
      */
     fun canEnterPipManually(): Boolean {
-        return isPipSupported() && !activity.playerManager.isAudioOnlyActive
+        return isPipSupported() && activity.isStreamActive && !activity.playerManager.isAudioOnlyActive
     }
 
     /**
@@ -68,12 +69,6 @@ class PipManager(private val activity: MobilePlayerActivity) {
         // stream is active (playing or buffering), and not in Theatre Mode.
         val isTheatreMode = try { activity.fullscreenToggleManager.isTheatreMode } catch (_: Exception) { false }
         if (isPipSupported() && prefs.autoPipEnabled && activity.isStreamActive && !isTheatreMode) {
-            // Ensure we exit mini-player mode before entering PIP to avoid UI glitches
-            if (activity.miniPlayerManager.isMiniPlayerMode) {
-                // Signal to PipStateManager that we were in mini-player mode before exiting it here
-                activity.pipStateManager.setWasMiniPlayerModeBeforePip(true)
-                activity.exitMiniPlayerMode()
-            }
             enterPipMode()
         }
     }
@@ -84,8 +79,7 @@ class PipManager(private val activity: MobilePlayerActivity) {
      * Returns true if PiP was successfully entered, false otherwise.
      */
     fun enterPipMode(): Boolean {
-        if (!isPipSupported()) return false
-        if (activity.playerManager.isAudioOnlyActive) return false
+        if (!canEnterPipManually()) return false
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try {
@@ -108,8 +102,7 @@ class PipManager(private val activity: MobilePlayerActivity) {
                     // PiP was rejected by the system — roll back the state change so the UI
                     // isn't stuck in the "everything hidden" PiP layout when the user returns.
                     Log.w(TAG, "enterPictureInPictureMode returned false — rolling back PiP state")
-                    activity.fullscreenToggleManager.onExitPipMode()
-                    activity.pipStateManager.onPictureInPictureModeChanged(false)
+                    activity.pipStateManager.rollbackPipEntry()
                     return false
                 }
 
@@ -117,8 +110,10 @@ class PipManager(private val activity: MobilePlayerActivity) {
                 return true
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to enter PIP mode: ${e.message}")
-                try { activity.fullscreenToggleManager.onExitPipMode() } catch (_: Exception) {}
-                try { activity.pipStateManager.onPictureInPictureModeChanged(false) } catch (_: Exception) {}
+                if (!activity.isInPictureInPictureMode) {
+                    runCatching { activity.pipStateManager.rollbackPipEntry() }
+                        .onFailure { Log.e(TAG, "Failed to restore UI after PiP entry failure", it) }
+                }
             }
         }
         return false
@@ -149,13 +144,18 @@ class PipManager(private val activity: MobilePlayerActivity) {
         val h = quality?.height ?: 0
         val isMuted = ivsPlayer?.volume == 0f
         val isPlaying = overrideIsPlaying ?: (ivsPlayer?.state == Player.State.PLAYING)
+        val autoEnter = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && shouldAutoEnter(isPlaying)
+        return "$w:$h:$isMuted:$isPlaying:$autoEnter"
+    }
+
+    private fun shouldAutoEnter(isPlaying: Boolean): Boolean {
         val isTheatreMode = try { activity.fullscreenToggleManager.isTheatreMode } catch (_: Exception) { false }
-        val autoEnter = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            prefs.autoPipEnabled &&
+        return prefs.autoPipEnabled &&
             !activity.playerManager.isAudioOnlyActive &&
             !isTheatreMode &&
-            (overrideIsPlaying ?: activity.isStreamActive)
-        return "$w:$h:$isMuted:$isPlaying:$autoEnter"
+            activity.binding.playerScreenContainer.visibility == View.VISIBLE &&
+            activity.currentChannel != null &&
+            isPlaying
     }
 
     /**
@@ -271,11 +271,7 @@ class PipManager(private val activity: MobilePlayerActivity) {
         // Android 12+ (API 31): Always explicitly update auto-enter PiP so toggling autoPipEnabled
         // off or entering Theatre Mode / Audio-Only takes effect immediately.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val isTheatreMode = try { activity.fullscreenToggleManager.isTheatreMode } catch (_: Exception) { false }
-            val autoEnter = prefs.autoPipEnabled &&
-                !activity.playerManager.isAudioOnlyActive &&
-                !isTheatreMode &&
-                (overrideIsPlaying ?: activity.isStreamActive)
+            val autoEnter = shouldAutoEnter(isPlaying)
             Log.d(TAG, "getPipParams: setAutoEnterEnabled($autoEnter)")
             builder.setAutoEnterEnabled(autoEnter)
         }

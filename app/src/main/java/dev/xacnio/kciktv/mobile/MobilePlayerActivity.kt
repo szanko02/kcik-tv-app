@@ -1321,7 +1321,8 @@ class MobilePlayerActivity : FragmentActivity() {
                          Log.w(TAG, "⚠️ Session Expired (401)")
                          withContext(Dispatchers.Main) {
                              prefs.clearAuth()
- 
+                             authManager.syncLiveNotifications()
+
                              Toast.makeText(this@MobilePlayerActivity, getString(R.string.session_expired), Toast.LENGTH_SHORT).show()
                          }
                     }
@@ -1383,6 +1384,7 @@ class MobilePlayerActivity : FragmentActivity() {
         val palette = ThemeEngine.resolve(this, prefs)
         val density = resources.displayMetrics.density
         val mainBg = if (palette.isMaterialYou) palette.background else Color.BLACK
+        val isMiniPlayer = ::miniPlayerManager.isInitialized && miniPlayerManager.isMiniPlayerMode
 
         ThemeEngine.applyToViewTree(binding.root, palette)
 
@@ -1392,7 +1394,7 @@ class MobilePlayerActivity : FragmentActivity() {
         binding.browseScreenContainer.root.setBackgroundColor(mainBg)
         binding.followingScreenContainer.root.setBackgroundColor(mainBg)
         binding.categoryDetailsContainer.root.setBackgroundColor(mainBg)
-        binding.playerScreenContainer.setBackgroundColor(mainBg)
+        if (!isMiniPlayer) binding.playerScreenContainer.setBackgroundColor(mainBg)
         binding.videoContainer.setBackgroundColor(Color.BLACK)
         binding.searchContainer.getChildAt(1)?.setBackgroundColor(
             if (palette.isMaterialYou) palette.surface else 0xFF1A1A1A.toInt()
@@ -1416,7 +1418,7 @@ class MobilePlayerActivity : FragmentActivity() {
         }
 
         updateNavVisuals(currentNavIndex)
-        if (binding.playerScreenContainer.visibility == View.VISIBLE) {
+        if (!isMiniPlayer && binding.playerScreenContainer.visibility == View.VISIBLE) {
             updateNavigationBarColor(true)
         }
 
@@ -1712,11 +1714,12 @@ class MobilePlayerActivity : FragmentActivity() {
         
         // CRITICAL: Set suppress flag BEFORE calling pipStateManager
         // This ensures the flag is set before any onConfigurationChanged post blocks execute
-        if (!isInPictureInPictureMode && ::pipStateManager.isInitialized) {
-            pipStateManager.setSuppressAutoFullscreen(true)
+        if (::pipStateManager.isInitialized) {
+            if (!isInPictureInPictureMode) {
+                pipStateManager.setSuppressAutoFullscreen(true)
+            }
+            pipStateManager.onPictureInPictureModeChanged(isInPictureInPictureMode)
         }
-        
-        pipStateManager.onPictureInPictureModeChanged(isInPictureInPictureMode)
     }
 
     private fun restoreUiFromPip() {
@@ -1735,7 +1738,7 @@ class MobilePlayerActivity : FragmentActivity() {
         }
         
         // Update PiP params before pause so auto-enter (and setAutoEnterEnabled(false)) propagates immediately on Android 12+
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isInPictureInPictureMode && isStreamActive) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isInPictureInPictureMode) {
             updatePiPUi()
         }
     }
@@ -2886,7 +2889,10 @@ class MobilePlayerActivity : FragmentActivity() {
 
     private fun enterPipMode(): Boolean = pipManager.enterPipMode()
 
-    internal fun updatePiPUi(overrideIsPlaying: Boolean? = null) = pipManager.updatePiPUi(overrideIsPlaying)
+    internal fun updatePiPUi(overrideIsPlaying: Boolean? = null) {
+        updatePipButtonVisibility()
+        pipManager.updatePiPUi(overrideIsPlaying)
+    }
 
     internal fun updatePipButtonVisibility() {
         if (!::binding.isInitialized || !::playerManager.isInitialized) return
@@ -2952,6 +2958,7 @@ class MobilePlayerActivity : FragmentActivity() {
 
         // Resume UI updates and flush buffer
         chatUiManager.resumeChatUi()
+        if (!isInPip) chatUiManager.startFlushing()
 
         // Resume viewer count polling if we have an active livestream (paired with onStop cancel).
         if (currentLivestreamId != null) {
@@ -2970,9 +2977,11 @@ class MobilePlayerActivity : FragmentActivity() {
     override fun onStop() {
         super.onStop()
 
+        playbackStatusManager.stopUptimeUpdater()
+        viewerCountHandler.removeCallbacks(viewerCountRunnable)
+        chatUiManager.stopFlushing()
+
         if (isFinishing) {
-            playbackStatusManager.stopUptimeUpdater()
-            viewerCountHandler.removeCallbacks(viewerCountRunnable)
             stopBlerpEarnTicker()
             ivsPlayer?.pause()
             isBackgroundAudioEnabled = false
@@ -2992,13 +3001,6 @@ class MobilePlayerActivity : FragmentActivity() {
             exitedPipMode = false
             return
         }
-
-        playbackStatusManager.stopUptimeUpdater()
-
-        // Viewer count badge is not visible when activity is stopped (PIP, background audio
-        // notification, screen off). Cancel the 60s network poll to avoid keeping the radio
-        // warm and doing UI-thread JSON work the user can't see. onStart will re-post it.
-        viewerCountHandler.removeCallbacks(viewerCountRunnable)
 
         // Don't do anything if already in PIP mode
         val isInPip = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) isInPictureInPictureMode else false
@@ -3071,6 +3073,7 @@ class MobilePlayerActivity : FragmentActivity() {
 
     private fun handleNotificationDeepLinks(targetIntent: Intent?, fromNewIntent: Boolean) {
         if (targetIntent == null) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode) return
 
         if (targetIntent.getBooleanExtra("open_mentions", false)) {
             targetIntent.removeExtra("open_mentions")
@@ -3097,7 +3100,9 @@ class MobilePlayerActivity : FragmentActivity() {
             targetIntent.removeExtra(StreamLiveNotificationWorker.EXTRA_OPEN_CHANNEL_SLUG)
             val isSameActiveChannel = binding.playerScreenContainer.visibility == View.VISIBLE &&
                 currentChannel?.slug?.equals(channelSlug, ignoreCase = true) == true
-            if (!isSameActiveChannel) {
+            if (isSameActiveChannel) {
+                if (miniPlayerManager.isMiniPlayerMode) exitMiniPlayerMode()
+            } else {
                 val delay = if (fromNewIntent) 0L else 400L
                 mainHandler.postDelayed({
                     if (!isFinishing && !isDestroyed) {
@@ -3802,7 +3807,8 @@ class MobilePlayerActivity : FragmentActivity() {
             updateNavigationBarColor(false) // Set navigation bar to transparent for home screen
         }
         isHomeScreenVisible = true
-        
+        updatePiPUi()
+
         // Sync Nav
         if (binding.mainBottomNavigation.selectedItemId != R.id.nav_home) {
             isNavigationProgrammatic = true

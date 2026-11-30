@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.util.Log
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
 
 enum class AppIconVariant(
@@ -116,21 +117,26 @@ object AppIconManager {
         if (alreadyActive) return
 
         // Enable target alias first so the app is never left with zero launcher entries.
-        pm.setComponentEnabledSetting(
-            targetComponent,
-            PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-            PackageManager.DONT_KILL_APP
-        )
+        val enabled = runCatching {
+            pm.setComponentEnabledSetting(
+                targetComponent,
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                PackageManager.DONT_KILL_APP
+            )
+        }.onFailure { Log.w("AppIconManager", "Could not enable $targetComponent", it) }
+        if (enabled.isFailure) return
 
         for (other in AppIconVariant.entries) {
             if (other == target) continue
             val otherComponent = ComponentName(pkg, other.aliasClassName)
             if (isVariantEffectivelyEnabled(pm, pkg, other)) {
-                pm.setComponentEnabledSetting(
-                    otherComponent,
-                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                    PackageManager.DONT_KILL_APP
-                )
+                runCatching {
+                    pm.setComponentEnabledSetting(
+                        otherComponent,
+                        PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                        PackageManager.DONT_KILL_APP
+                    )
+                }.onFailure { Log.w("AppIconManager", "Could not disable $otherComponent", it) }
             }
         }
     }
@@ -140,11 +146,17 @@ object AppIconManager {
         pkg: String,
         variant: AppIconVariant
     ): Boolean {
-        val state = pm.getComponentEnabledSetting(ComponentName(pkg, variant.aliasClassName))
-        return when (state) {
-            PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
-            PackageManager.COMPONENT_ENABLED_STATE_DISABLED -> false
-            else -> variant == AppIconVariant.GREEN
-        }
+        val component = ComponentName(pkg, variant.aliasClassName)
+        val state = runCatching { pm.getComponentEnabledSetting(component) }
+            .onFailure { Log.w("AppIconManager", "Could not read $component", it) }
+            .getOrNull() ?: return false
+        return isStateEffectivelyEnabled(state, variant)
     }
+
+    internal fun isStateEffectivelyEnabled(state: Int, variant: AppIconVariant): Boolean =
+        when (state) {
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
+            PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> variant == AppIconVariant.GREEN
+            else -> false
+        }
 }

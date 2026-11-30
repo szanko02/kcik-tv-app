@@ -137,15 +137,15 @@ class CustomEqDialogManager(
                 val chip = view.findViewById<TextView>(viewId) ?: return@forEach
                 val isSelected = bands.contentEquals(targetBands)
                 if (isSelected) {
-                    chip.background = ThemeEngine.makeRoundedBg(activePalette.accent, 18f, density)
+                    chip.background = ThemeEngine.makeRoundedBg(activePalette.accent, 16f, density)
                     chip.setTextColor(activePalette.onAccent)
                 } else {
-                    chip.background = ThemeEngine.makeRoundedBg(activePalette.surfaceElevated, 18f, density)
+                    chip.background = ThemeEngine.makeRoundedBg(activePalette.surfaceElevated, 16f, density)
                     chip.setTextColor(activePalette.textPrimary)
                 }
             }
             view.findViewById<TextView>(R.id.btnResetEq)?.let { resetChip ->
-                resetChip.background = ThemeEngine.makeRoundedBg(activePalette.surfaceElevated, 18f, density)
+                resetChip.background = ThemeEngine.makeRoundedBg(activePalette.surfaceElevated, 16f, density)
                 resetChip.setTextColor(activePalette.textPrimary)
             }
         }

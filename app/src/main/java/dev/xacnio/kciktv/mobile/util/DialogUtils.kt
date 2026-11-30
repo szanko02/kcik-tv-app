@@ -25,6 +25,7 @@ import android.view.View
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
+import dev.xacnio.kciktv.mobile.isBlerpExtensionUrl
 import dev.xacnio.kciktv.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -250,7 +251,7 @@ object DialogUtils {
     
     fun showLinkConfirmationDialog(context: Context, url: String) {
         // Intercept Blerp Logic
-        if (url.contains("blerp.com/x/")) {
+        if (isBlerpExtensionUrl(url)) {
              val activity = findMobilePlayerActivity(context)
              if (activity != null) {
                  val prefs = dev.xacnio.kciktv.shared.data.prefs.AppPreferences(context)
@@ -602,7 +603,7 @@ object DialogUtils {
             btnInternal?.setOnClickListener {
                 val activity = findMobilePlayerActivity(context)
                 if (activity != null) {
-                     if (url.contains("blerp.com/x/")) {
+                     if (isBlerpExtensionUrl(url)) {
                          if (prefs.blerpEnabled) {
                              activity.cachedBlerpFragment = dev.xacnio.kciktv.mobile.BlerpBottomSheetFragment.newInstance(url)
                              activity.cachedBlerpFragment?.show(activity.supportFragmentManager, "blerp_sheet")
@@ -819,7 +820,7 @@ object DialogUtils {
             
             if (activity != null) {
                 // Intercept Blerp Logic Here to avoid double-opening
-                if (url.contains("blerp.com/x/")) {
+                if (isBlerpExtensionUrl(url)) {
                      if (prefs.blerpEnabled) {
                          activity.cachedBlerpFragment = dev.xacnio.kciktv.mobile.BlerpBottomSheetFragment.newInstance(url)
                          activity.cachedBlerpFragment?.show(activity.supportFragmentManager, "blerp_sheet")

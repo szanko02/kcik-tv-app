@@ -12,7 +12,6 @@ package dev.xacnio.kciktv.mobile.ui.player
 
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
-import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -343,9 +342,7 @@ class VideoSettingsDialogManager(
         val playMode = activity.vodManager.currentPlaybackMode
         val isVodOrClip = playMode != VodManager.PlaybackMode.LIVE
         val hasAudio = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
-        val hasPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-            activity.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) &&
-            !activity.playerManager.isAudioOnlyActive
+        val hasPip = activity.pipManager.canEnterPipManually()
 
         // Build quality items upfront so sub-page height matches actual row count.
         val qualities = activity.ivsPlayer?.qualities?.sortedByDescending { it.height } ?: emptyList()

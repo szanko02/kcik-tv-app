@@ -14,6 +14,7 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.net.Uri
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -91,8 +92,13 @@ class BlerpBottomSheetFragment : BottomSheetDialogFragment() {
         inflater: LayoutInflater,
         container: ViewGroup?,
         savedInstanceState: Bundle?
-    ): View {
-        val url = arguments?.getString("url") ?: ""
+    ): View? {
+        val url = arguments?.getString("url").orEmpty()
+        val uri = Uri.parse(url)
+        if (uri.scheme != "https" || !isTrustedBlerpFlowHost(validatedWebHost(uri))) {
+            dismissAllowingStateLoss()
+            return null
+        }
         
         if (_binding == null) {
             _binding = BottomSheetBlerpBinding.inflate(inflater, container, false)
@@ -107,7 +113,7 @@ class BlerpBottomSheetFragment : BottomSheetDialogFragment() {
         // Always re-inject cookies when the view is created/re-shown to catch session changes
         injectCookies()
 
-        if (!isUrlLoaded && url.isNotEmpty()) {
+        if (!isUrlLoaded) {
             persistentWebView?.loadUrl(url)
             isUrlLoaded = true
         }
@@ -231,11 +237,10 @@ class BlerpBottomSheetFragment : BottomSheetDialogFragment() {
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                     val uri = request?.url ?: return false
-                    val scheme = uri.scheme?.lowercase()
-                    if (scheme != "http" && scheme != "https") {
+                    if (uri.scheme != "https") {
                         return true
                     }
-                    if (request.isForMainFrame && !isTrustedBlerpFlowHost(uri.host)) {
+                    if (request.isForMainFrame && !isTrustedBlerpFlowHost(validatedWebHost(uri))) {
                         try {
                             val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, uri).apply {
                                 addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -262,7 +267,7 @@ class BlerpBottomSheetFragment : BottomSheetDialogFragment() {
                         CookieManager.getInstance().flush()
 
                         // Save Blerp Cookies (Only from Blerp domains)
-                        if (url != null && url.contains("blerp.com", ignoreCase = true)) {
+                        if (url != null && isHostOrSubdomain(validatedWebHost(Uri.parse(url)), "blerp.com")) {
                             try {
                                 val cookies = CookieManager.getInstance().getCookie(url)
                                 if (cookies != null) {
@@ -484,10 +489,7 @@ class BlerpBottomSheetFragment : BottomSheetDialogFragment() {
                         // Set for base domains to ensure coverage
                         cookieManager.setCookie("https://blerp.com", "$nameValue$baseBlerpFlags")
                         cookieManager.setCookie("https://www.blerp.com", "$nameValue$baseBlerpFlags")
-                        
-                        // Also set for the current target URL specifically
-                        val targetUrl = arguments?.getString("url") ?: "https://blerp.com"
-                        cookieManager.setCookie(targetUrl, "$nameValue; Path=/; Secure; SameSite=None")
+
                     }
                 }
             }
@@ -499,8 +501,7 @@ class BlerpBottomSheetFragment : BottomSheetDialogFragment() {
     }
 
     private fun isTrustedBlerpFlowHost(host: String?): Boolean {
-        val h = host?.lowercase()?.trim('.') ?: return false
-        return TRUSTED_BLERP_FLOW_HOSTS.any { allowed -> h == allowed || h.endsWith(".$allowed") }
+        return TRUSTED_BLERP_FLOW_HOSTS.any { isHostOrSubdomain(host, it) }
     }
 
     override fun onDestroyView() {
@@ -631,4 +632,21 @@ class BlerpBottomSheetFragment : BottomSheetDialogFragment() {
             }
         }
     }
+}
+
+internal fun isHostOrSubdomain(host: String?, domain: String): Boolean =
+    host != null && (host.equals(domain, ignoreCase = true) || host.endsWith(".$domain", ignoreCase = true))
+
+// Require the host to agree with a strict parser before passing a URL to WebView.
+internal fun validatedWebHost(uri: Uri): String? {
+    val parsed = runCatching { java.net.URI(uri.toString()) }.getOrNull() ?: return null
+    return parsed.host?.takeIf { parsed.rawUserInfo == null && it.equals(uri.host, ignoreCase = true) }
+}
+
+internal fun isBlerpExtensionTarget(scheme: String?, host: String?, path: String?): Boolean =
+    scheme == "https" && isHostOrSubdomain(host, "blerp.com") && path?.startsWith("/x/") == true
+
+internal fun isBlerpExtensionUrl(url: String): Boolean {
+    val uri = Uri.parse(url)
+    return isBlerpExtensionTarget(uri.scheme, validatedWebHost(uri), uri.path)
 }

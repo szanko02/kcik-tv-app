@@ -16,6 +16,7 @@ import android.os.Bundle
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
+import android.net.Uri
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -26,13 +27,17 @@ import androidx.cardview.widget.CardView
 import androidx.lifecycle.lifecycleScope
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
+import dev.xacnio.kciktv.shared.data.api.ProxyConfig
+import dev.xacnio.kciktv.shared.data.api.RetrofitClient
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
 import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
+import dev.xacnio.kciktv.shared.worker.NotificationWorkScheduler
 import dev.xacnio.kciktv.databinding.ActivityLoginBinding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import dev.xacnio.kciktv.R
@@ -64,14 +69,7 @@ class LoginActivity : ComponentActivity() {
     private var is2FaMode = false
     private var isLoginCompleted = false
     
-    // JavaScript Interface to receive login body
     inner class LoginJsInterface {
-        @android.webkit.JavascriptInterface
-        fun onLoginBody(body: String) {
-            Log.d(TAG, "Login body captured from JS")
-            capturedLoginBody = body
-        }
-
         @android.webkit.JavascriptInterface
         fun onKpsdkReady() {
             Log.d(TAG, "🟢 JS reports KPSDK is Ready!")
@@ -226,8 +224,9 @@ class LoginActivity : ComponentActivity() {
             setSupportMultipleWindows(false)
             loadWithOverviewMode = true
             useWideViewPort = true
-            allowContentAccess = true
-            mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            allowFileAccess = false
+            allowContentAccess = false
+            mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
             cacheMode = android.webkit.WebSettings.LOAD_DEFAULT
             mediaPlaybackRequiresUserGesture = true
             setSupportZoom(true)
@@ -252,7 +251,7 @@ class LoginActivity : ComponentActivity() {
             // Ignore
         }
         
-        // Add JavaScript Interface to receive login body from JS
+        // Listen for KPSDK readiness.
         webView.addJavascriptInterface(LoginJsInterface(), "KCIKTVLogin")
         
         // Setup Native Login TextWatchers and Button
@@ -264,23 +263,11 @@ class LoginActivity : ComponentActivity() {
             override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): android.webkit.WebResourceResponse? {
                 if (request == null) return null
                 
-                val url = request.url.toString()
-                val method = request.method.uppercase()
-                
-                // Only intercept kick.com requests (ALL of them - including assets)
-                if (!url.contains("kick.com")) {
-                    return null 
-                }
-                
-                // CRITICAL FIX: Only intercept POST if it is the login request (to use our captured body)
-                if (method == "POST" && !url.contains(LOGIN_ENDPOINT)) {
-                    return null
-                }
-                
-                // Only intercept POST to /mobile/login (we handle this specially with body from JS)
-                if (method == "POST" && url.contains(LOGIN_ENDPOINT)) {
-                    Log.d(TAG, "🎯 LOGIN REQUEST INTERCEPTED!")
-                    Log.d(TAG, "URL: $url")
+                val uri = request.url
+                if (request.method == "POST" &&
+                    isKickLoginEndpoint(uri.scheme, validatedWebHost(uri), uri.path, uri.port)
+                ) {
+                    Log.d(TAG, "Login request intercepted")
                     
                     // Extract KPSDK and auth headers
                     val headers = request.requestHeaders ?: emptyMap()
@@ -296,13 +283,13 @@ class LoginActivity : ComponentActivity() {
                     
                     // Use body directly (set by Native Flow before triggering fetch)
                     // No need to wait/sleep, avoiding thread blocking/freezing.
-                    val body = capturedLoginBody ?: "{}" 
+                    val body = capturedLoginBody ?: return null
                     
                     try {
                         val client = buildLoginHttpClient()
                         
                         val requestBuilder = Request.Builder()
-                            .url(url)
+                            .url("$KICK_URL$LOGIN_ENDPOINT")
                             .post(body.toRequestBody(contentType.toMediaType()))
                         
                         // 1. Browser Identifiers / Fingerprint (Updated to Real Chrome 132)
@@ -503,7 +490,10 @@ class LoginActivity : ComponentActivity() {
                                             cookieManager.flush()
                                             Log.d(TAG, "🧹 WebView Cookies cleared for security after login")
 
+                                            capturedLoginBody = null
+                                            prefs.notifiedLiveSessions = emptySet()
                                             prefs.commitActiveAccountToList()
+                                            NotificationWorkScheduler.syncLiveStreamCheck(this@LoginActivity, prefs)
                                             Toast.makeText(this@LoginActivity, getString(R.string.login_success_welcome, username), Toast.LENGTH_LONG).show()
                                             setResult(android.app.Activity.RESULT_OK)
                                             finish()
@@ -551,7 +541,7 @@ class LoginActivity : ComponentActivity() {
                             responseMessage.ifEmpty { "OK" },
                             mapOf(
                                 "Content-Type" to "application/json",
-                                "Access-Control-Allow-Origin" to "*",
+                                "Access-Control-Allow-Origin" to KICK_URL,
                                 "Access-Control-Allow-Credentials" to "true"
                             ),
                             java.io.ByteArrayInputStream(responseBodyBytes)
@@ -568,7 +558,13 @@ class LoginActivity : ComponentActivity() {
             }
             
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                return false
+                return shouldOverrideUrlLoading(view, request?.url?.toString())
+            }
+
+            @Suppress("DEPRECATION")
+            override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
+                val uri = url?.let(Uri::parse) ?: return true
+                return !isAllowedLoginNavigation(uri.scheme, validatedWebHost(uri))
             }
             
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
@@ -693,15 +689,48 @@ class LoginActivity : ComponentActivity() {
         fetchInitialTokens(webView)
     }
     
-    private fun buildLoginHttpClient(): okhttp3.OkHttpClient {
-        return dev.xacnio.kciktv.shared.data.api.RetrofitClient.proxiedOkHttpClient.newBuilder()
-            .connectionSpecs(listOf(okhttp3.ConnectionSpec.RESTRICTED_TLS, okhttp3.ConnectionSpec.CLEARTEXT))
+    private fun submitLoginPayload(webView: WebView, bodyJson: String) {
+        val uri = webView.url?.let(Uri::parse) ?: return
+        if (uri.scheme != "https" || !validatedWebHost(uri).equals("kick.com", ignoreCase = true) ||
+            (uri.port != -1 && uri.port != 443)
+        ) return
+
+        capturedLoginBody = bodyJson
+        // KPSDK needs the real payload to compute its request headers.
+        webView.evaluateJavascript("""
+            (function() {
+                if (location.origin !== '$KICK_URL') return;
+                fetch('$KICK_URL$LOGIN_ENDPOINT', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify($bodyJson)
+                }).catch(err => console.error(err));
+            })();
+        """.trimIndent(), null)
+    }
+
+    private fun buildLoginHttpClient(): OkHttpClient {
+        // Set the redirect policy on the transport that actually sends the credentials.
+        val builder = if (ProxyConfig.isConfigured && ProxyConfig.scope == ProxyConfig.SCOPE_ALL) {
+            val type = if (ProxyConfig.type == ProxyConfig.TYPE_SOCKS5) {
+                java.net.Proxy.Type.SOCKS
+            } else {
+                java.net.Proxy.Type.HTTP
+            }
+            val address = java.net.InetSocketAddress.createUnresolved(ProxyConfig.host, ProxyConfig.port)
+            val proxy = java.net.Proxy(type, address)
+            RetrofitClient.buildProxyTestClient(proxy, ProxyConfig.username, ProxyConfig.password).newBuilder()
+        } else {
+            OkHttpClient.Builder()
+        }
+
+        return builder.connectionSpecs(listOf(okhttp3.ConnectionSpec.MODERN_TLS))
             .protocols(listOf(okhttp3.Protocol.HTTP_2, okhttp3.Protocol.HTTP_1_1))
-            .followRedirects(true)
-            .followSslRedirects(true)
+            .followRedirects(false)
             .cookieJar(okhttp3.CookieJar.NO_COOKIES)
             .connectTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
             .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+            .writeTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
             .build()
     }
 
@@ -802,20 +831,8 @@ class LoginActivity : ComponentActivity() {
                 try {
                     val json = org.json.JSONObject(capturedLoginBody ?: "{}")
                     json.put("one_time_password", code)
-                    capturedLoginBody = json.toString()
-                    
-                    Log.d(TAG, "🚀 Resubmitting request with 2FA code...")
-                    
-                    // Trigger Request Again
-                     webView.evaluateJavascript("""
-                        var loginPayload = $capturedLoginBody;
-                        fetch('https://kick.com/mobile/login', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify(loginPayload)
-                        }).catch(err => console.error(err));
-                    """.trimIndent(), null)
-                    
+                    val bodyJson = json.toString()
+                    submitLoginPayload(webView, bodyJson)
                 } catch (e: Exception) {
                     Log.e(TAG, "Failed to update 2FA payload", e)
                 }
@@ -923,24 +940,8 @@ class LoginActivity : ComponentActivity() {
                         put("isMobileRequest", true)
                     }.toString()
                     
-                    capturedLoginBody = bodyJson // Set directly
-                    Log.d(TAG, "🚀 Triggering native login flow...")
-                    
-                    // Inject a dummy POST request to trigger shouldInterceptRequest
-                    // CRITICAL: Send the REAL body so KPSDK calculates the correct headers/checksums!
                     try {
-                        webView.evaluateJavascript("""
-                            var loginPayload = $capturedLoginBody;
-                            fetch('https://kick.com/mobile/login', {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify(loginPayload)
-                            }).then(res => {
-                                console.log('Dummy fetch completed');
-                            }).catch(err => {
-                                console.error('Dummy fetch error', err);
-                            });
-                        """.trimIndent(), null)
+                        submitLoginPayload(webView, bodyJson)
                     } catch (t: Throwable) {
                         Log.e(TAG, "Failed to inject login script", t)
                     }
@@ -1036,7 +1037,14 @@ class LoginActivity : ComponentActivity() {
                             prefs.saveAuth(token, username, profilePic, userId, slug)
                             // Save the full cookie set too
                             prefs.cookies = allCookies
+                            capturedLoginBody = null
+                            prefs.notifiedLiveSessions = emptySet()
                             prefs.commitActiveAccountToList()
+                            NotificationWorkScheduler.syncLiveStreamCheck(this@LoginActivity, prefs)
+                            CookieManager.getInstance().apply {
+                                removeAllCookies(null)
+                                flush()
+                            }
                             Toast.makeText(this@LoginActivity, getString(R.string.login_success_cookie), Toast.LENGTH_LONG).show()
                             setResult(android.app.Activity.RESULT_OK)
                             finish()
@@ -1210,3 +1218,18 @@ class LoginActivity : ComponentActivity() {
         super.onDestroy()
     }
 }
+
+private val LOGIN_SUBDOMAIN_SUFFIXES = setOf(
+    ".google.com", ".apple.com", ".cloudflare.com", ".hcaptcha.com", ".arkoselabs.com",
+    ".funcaptcha.com", ".gstatic.com", ".recaptcha.net"
+)
+
+internal fun isAllowedLoginNavigation(scheme: String?, host: String?): Boolean =
+    scheme == "https" && host != null && (
+        isHostOrSubdomain(host, "kick.com") ||
+            LOGIN_SUBDOMAIN_SUFFIXES.any { host.length > it.length && host.endsWith(it, ignoreCase = true) }
+        )
+
+internal fun isKickLoginEndpoint(scheme: String?, host: String?, path: String?, port: Int): Boolean =
+    scheme == "https" && host.equals("kick.com", ignoreCase = true) && path == "/mobile/login" &&
+        (port == -1 || port == 443)

@@ -1249,7 +1249,7 @@ class ChatSettingsSheetManager(
                 val iv = holder.itemView.findViewById<ImageView>(R.id.ivBadgeIcon)
                 val check = holder.itemView.findViewById<View>(R.id.badgeSelectionOverlay)
                 val curPalette = ThemeEngine.resolve(activity, prefs)
-                check.background = ThemeEngine.makeRoundedBg(Color.TRANSPARENT, 6f, density, curPalette.accent, 2f)
+                check.background = ThemeEngine.makeRoundedBg(Color.TRANSPARENT, 4f, density, curPalette.accent, 2f)
 
                 val badgeIcon = getBadgeUrl(badge.type, badge.count)
                 if (badgeIcon != null) Glide.with(iv).load(badgeIcon).into(iv)
@@ -1336,7 +1336,7 @@ class ChatSettingsSheetManager(
                                     val iv = item.findViewById<ImageView>(R.id.ivBadgeIcon)
                                     val overlay = item.findViewById<View>(R.id.badgeSelectionOverlay)
                                     val curPalette = ThemeEngine.resolve(activity, prefs)
-                                    overlay.background = ThemeEngine.makeRoundedBg(Color.TRANSPARENT, 6f, density, curPalette.accent, 2f)
+                                    overlay.background = ThemeEngine.makeRoundedBg(Color.TRANSPARENT, 4f, density, curPalette.accent, 2f)
                                     overlay.visibility = if (profileSelectedBadgesV2.contains(name)) View.VISIBLE else View.GONE
 
                                     when (name) {
@@ -1826,11 +1826,7 @@ class ChatSettingsSheetManager(
             view.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 setColor(MaterialYouPalette.withAlpha(palette.surface, 0.96f))
-                cornerRadii = if (isMountedOnPlayerScreen) {
-                    floatArrayOf(radius, radius, radius, radius, radius, radius, radius, radius)
-                } else {
-                    floatArrayOf(0f, 0f, 0f, 0f, radius, radius, radius, radius)
-                }
+                cornerRadii = floatArrayOf(0f, 0f, 0f, 0f, radius, radius, radius, radius)
             }
         } else {
             view.setBackgroundResource(R.drawable.bg_chat_settings_panel)
@@ -1873,7 +1869,7 @@ class ChatSettingsSheetManager(
             view.findViewById<LinearLayout>(R.id.globalBadgesContainer)?.let { container ->
                 for (i in 0 until container.childCount) {
                     container.getChildAt(i)?.findViewById<View>(R.id.badgeSelectionOverlay)?.background =
-                        ThemeEngine.makeRoundedBg(Color.TRANSPARENT, 6f, density, palette.accent, 2f)
+                        ThemeEngine.makeRoundedBg(Color.TRANSPARENT, 4f, density, palette.accent, 2f)
                 }
             }
         }

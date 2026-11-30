@@ -2374,10 +2374,10 @@ class PlayerActivity : FragmentActivity() {
             val panelSurface = MaterialYouPalette.withAlpha(palette.surface, 0.94f)
             binding.sidebarMenu.setBackgroundColor(panelSurface)
             binding.drawerPanel.setBackgroundColor(panelSurface)
-            binding.qualityPopup.background = ThemeEngine.makeRoundedBg(panelSurface, 12f, density, palette.divider, 1f)
-            binding.channelInputOverlay.background = ThemeEngine.makeRoundedBg(panelSurface, 12f, density, palette.divider, 1f)
-            binding.statsOverlay.background = ThemeEngine.makeRoundedBg(panelSurface, 12f, density, palette.divider, 1f)
-            binding.errorPanel.background = ThemeEngine.makeRoundedBg(panelSurface, 12f, density, palette.divider, 1f)
+            binding.qualityPopup.background = ThemeEngine.makeRoundedBg(panelSurface, 0f, density, palette.divider, 1f)
+            binding.channelInputOverlay.background = ThemeEngine.makeRoundedBg(panelSurface, 0f, density, palette.divider, 1f)
+            binding.statsOverlay.background = ThemeEngine.makeRoundedBg(panelSurface, 0f, density, palette.divider, 1f)
+            binding.errorPanel.background = ThemeEngine.makeRoundedBg(panelSurface, 0f, density, palette.divider, 1f)
             binding.chatPanel.setBackgroundColor(panelSurface)
         } else {
             binding.sidebarMenu.setBackgroundResource(R.drawable.sidebar_background)
@@ -2394,7 +2394,7 @@ class PlayerActivity : FragmentActivity() {
         binding.loginPanel.setBackgroundColor(if (palette.isMaterialYou) palette.background else Color.BLACK)
         binding.qrLoadingSpinner.indeterminateTintList = ColorStateList.valueOf(themeColor)
         binding.tvLoginCode.setTextColor(themeColor)
-        binding.loginSubmitBtn.background = makeTvButtonStateDrawable(themeColor, 10f, density)
+        binding.loginSubmitBtn.background = makeTvButtonStateDrawable(themeColor, 0f, density)
         binding.loginSubmitText.setTextColor(palette.onAccent)
         binding.loginLoadingSpinner.indeterminateTintList = ColorStateList.valueOf(palette.onAccent)
 
@@ -2453,7 +2453,7 @@ class PlayerActivity : FragmentActivity() {
             if (palette.isMaterialYou) {
                 tagView.background = ThemeEngine.makeRoundedBg(
                     MaterialYouPalette.withAlpha(palette.surfaceElevated, 0.85f),
-                    8f,
+                    4f,
                     density
                 )
                 tagView.setTextColor(palette.textSecondary)

@@ -472,7 +472,10 @@ class AppPreferences(private val context: Context) {
         putStringSafe("xsrf_token", acc.xsrfToken)
         putStringSafe("user_json", acc.userJson)
         putStringSafe("saved_blerp_cookies", acc.blerpCookies)
-        prefs.edit().putLong("active_account_id", acc.userId).apply()
+        prefs.edit()
+            .putLong("active_account_id", acc.userId)
+            .remove("notified_live_sessions")
+            .apply()
     }
 
     fun removeAccount(userId: Long) {
@@ -511,10 +514,14 @@ class AppPreferences(private val context: Context) {
         set(value) = putStringSafe("logged_in_chat_color", value)
 
     fun saveAuth(token: String, user: String, pic: String?, id: Long? = null, slug: String? = null, color: String? = null) {
+        val authChanged = authToken != token || userId != (id ?: 0L)
         putStringSafe("auth_token", token)
         putStringSafe("logged_in_username", user)
         putStringSafe("logged_in_profile_pic", pic)
-        prefs.edit().putLong("logged_in_user_id", id ?: 0L).apply()
+        prefs.edit().apply {
+            putLong("logged_in_user_id", id ?: 0L)
+            if (authChanged) remove("notified_live_sessions")
+        }.apply()
         putStringSafe("logged_in_slug", slug)
         putStringSafe("logged_in_chat_color", color)
     }
@@ -522,6 +529,7 @@ class AppPreferences(private val context: Context) {
     fun clearAuth() {
         prefs.edit()
             .remove("auth_token")
+            .remove("notified_live_sessions")
             .remove("logged_in_username")
             .remove("logged_in_profile_pic")
             .remove("logged_in_user_id")

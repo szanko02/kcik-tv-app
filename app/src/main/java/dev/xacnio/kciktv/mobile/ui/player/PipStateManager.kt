@@ -207,7 +207,20 @@ class PipStateManager(private val activity: MobilePlayerActivity) {
         activity.chatUiManager.pauseChatUi()
     }
 
-    private fun exitPipMode() {
+    fun rollbackPipEntry() {
+        if (!isCurrentlyInPipMode) {
+            if (wasMiniPlayerModeBeforePip && !activity.miniPlayerManager.isMiniPlayerMode) {
+                activity.enterMiniPlayerMode()
+            }
+            wasMiniPlayerModeBeforePip = false
+            return
+        }
+        restorePipUiUpdates()
+        restoreUiFromPip()
+        activity.setForcedQualityLimit(null)
+    }
+
+    private fun restorePipUiUpdates() {
         isCurrentlyInPipMode = false
         activity.fullscreenToggleManager.onExitPipMode()
         
@@ -218,7 +231,10 @@ class PipStateManager(private val activity: MobilePlayerActivity) {
         // we call startFlushing() unconditionally to restart it.
         activity.chatUiManager.resumeChatUi()
         activity.chatUiManager.startFlushing()
+    }
 
+    private fun exitPipMode() {
+        restorePipUiUpdates()
         if (isExplicitAudioSwitch) {
             exitedPipMode = false
             isExplicitAudioSwitch = false

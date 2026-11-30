@@ -115,7 +115,7 @@ class LoyaltyPointsBottomSheet : BottomSheetDialogFragment() {
         if (palette.isMaterialYou) {
             binding.root.background = ThemeEngine.makeTopRoundedSheetBg(
                 palette.surface,
-                20f,
+                24f,
                 density
             )
             binding.footerLayout.setBackgroundColor(palette.surfaceCard)
@@ -131,7 +131,7 @@ class LoyaltyPointsBottomSheet : BottomSheetDialogFragment() {
         )
         binding.activePredictionStatus.background = ThemeEngine.makeRoundedBg(
             accentPillFill,
-            12f,
+            18f,
             density,
             accentPillStroke,
             1f

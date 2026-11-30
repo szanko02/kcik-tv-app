@@ -222,10 +222,10 @@ class GiftShopBottomSheet : BottomSheetDialogFragment() {
             val density = view.resources.displayMetrics.density
             qtyButtons.forEachIndexed { index, btn ->
                 if (index == selectedIndex) {
-                    btn.background = ThemeEngine.makeRoundedBg(palette.accent, 8f, density)
+                    btn.background = ThemeEngine.makeRoundedBg(palette.accent, 20f, density)
                     btn.setTextColor(palette.onAccent)
                 } else {
-                    btn.background = ThemeEngine.makeRoundedBg(palette.surfaceElevated, 8f, density)
+                    btn.background = ThemeEngine.makeRoundedBg(palette.surfaceElevated, 20f, density)
                     btn.setTextColor(palette.textPrimary)
                 }
             }

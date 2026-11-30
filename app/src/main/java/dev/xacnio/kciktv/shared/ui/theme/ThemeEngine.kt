@@ -12,6 +12,7 @@ import android.app.Activity
 import android.app.Dialog
 import android.content.Context
 import android.content.DialogInterface
+import android.graphics.Color
 import android.content.res.ColorStateList
 import android.content.res.Resources
 import android.graphics.Rect
@@ -56,6 +57,7 @@ import androidx.core.graphics.drawable.DrawableCompat
 import androidx.core.view.LayoutInflaterCompat
 import androidx.core.widget.CompoundButtonCompat
 import androidx.core.widget.ImageViewCompat
+import androidx.core.graphics.ColorUtils
 import androidx.core.widget.TextViewCompat
 import androidx.recyclerview.widget.RecyclerView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
@@ -896,12 +898,16 @@ object ThemeEngine {
     ): T {
         fun applyNow() {
             val density = dialog.context.resources.displayMetrics.density
-            if (palette.isMaterialYou) {
+            val decorView = dialog.window?.decorView
+            if (palette.isMaterialYou && (decorView?.background as? ColorDrawable)?.alpha != 0) {
                 dialog.window?.setBackgroundDrawable(
-                    makeRoundedBg(palette.surfaceElevated, 20f, density, palette.divider, 1f)
+                    makeRoundedBg(palette.surfaceElevated, 4f, density, palette.divider, 1f)
                 )
             }
-            applyToViewTree(dialog.window?.decorView, palette)
+            applyToViewTree(decorView, palette)
+            if (palette.isMaterialYou && ColorUtils.calculateLuminance(palette.surfaceElevated) < 0.18) {
+                applyDarkDialogTextColors(decorView, palette)
+            }
 
             val buttons: List<Button> = when (dialog) {
                 is androidx.appcompat.app.AlertDialog -> listOfNotNull(
@@ -952,6 +958,31 @@ object ThemeEngine {
     ): T = styleAlertDialog(dialog, palette)
 
     // --- Internal Helpers ---
+
+    private fun applyDarkDialogTextColors(view: View?, palette: AppThemePalette) {
+        if (view == null || shouldSkipView(view)) return
+        if (view is TextView && view !is Button) {
+            if (isDarkNeutralText(view.currentTextColor)) {
+                view.setTextColor(if (view.isEnabled) palette.textPrimary else palette.textSecondary)
+            }
+            if (view is EditText && isDarkNeutralText(view.currentHintTextColor)) {
+                view.setHintTextColor(palette.textSecondary)
+            }
+        }
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) {
+                applyDarkDialogTextColors(view.getChildAt(index), palette)
+            }
+        }
+    }
+
+    private fun isDarkNeutralText(color: Int): Boolean {
+        val red = Color.red(color)
+        val green = Color.green(color)
+        val blue = Color.blue(color)
+        return Color.alpha(color) > 0 && maxOf(red, green, blue) < 128 &&
+            maxOf(red, green, blue) - minOf(red, green, blue) <= 12
+    }
 
     private fun shouldSkipView(view: View): Boolean {
         if (view.tag == "theme_ignore") return true

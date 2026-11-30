@@ -499,7 +499,7 @@ class ChatUiManager(
             setTextColor(palette.textPrimary)
             setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f)
             if (palette.isMaterialYou) {
-                background = ThemeEngine.makeRoundedBg(palette.surfaceElevated, 8f, density, palette.divider, 1f)
+                background = ThemeEngine.makeRoundedBg(palette.surfaceElevated, 6f, density, palette.divider, 1f)
             } else {
                 setBackgroundResource(R.drawable.bg_tooltip)
             }

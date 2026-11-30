@@ -48,7 +48,7 @@ class AccountPopupManager(private val activity: MobilePlayerActivity) {
         val density = activity.resources.displayMetrics.density
         ThemeEngine.applyToViewTree(view, palette)
         if (palette.isMaterialYou) {
-            view.background = ThemeEngine.makeRoundedBg(palette.surfaceElevated, 16f, density, palette.divider, 1f)
+            view.background = ThemeEngine.makeRoundedBg(palette.surfaceElevated, 12f, density, palette.divider, 1f)
         } else {
             view.setBackgroundResource(R.drawable.bg_popup_menu)
         }

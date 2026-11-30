@@ -200,7 +200,12 @@ class WhatsNewSheetManager(
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     private fun setupWebView(webView: WebView, isAutoPopup: Boolean, palette: AppThemePalette) {
         webView.settings.javaScriptEnabled = true
-        webView.settings.domStorageEnabled = true
+        webView.settings.domStorageEnabled = false
+        webView.settings.allowFileAccess = false
+        webView.settings.allowContentAccess = false
+        webView.settings.allowFileAccessFromFileURLs = false
+        webView.settings.allowUniversalAccessFromFileURLs = false
+        webView.settings.blockNetworkLoads = true
         webView.setBackgroundColor(palette.surface)
 
         if (!isAutoPopup) {
@@ -215,7 +220,13 @@ class WhatsNewSheetManager(
 
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest): Boolean {
-                request.url?.let { uri ->
+                return shouldOverrideUrlLoading(view, request.url.toString())
+            }
+
+            @Suppress("DEPRECATION")
+            override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
+                val uri = url?.let(android.net.Uri::parse) ?: return true
+                if (uri.scheme == "http" || uri.scheme == "https") {
                     dev.xacnio.kciktv.mobile.util.DialogUtils.showLinkConfirmationDialog(activity, uri.toString())
                 }
                 return true
@@ -274,7 +285,10 @@ class WhatsNewSheetManager(
         palette: AppThemePalette = ThemeEngine.resolve(activity, activity.prefs)
     ): String {
         // Escape `</` so `</script>` inside release notes can never break out of the script tag.
-        val jsonData = com.google.gson.Gson().toJson(releases).replace("</", "<\\/")
+        val jsonData = com.google.gson.Gson().toJson(releases)
+            .replace("</", "<\\/")
+            .replace("\u2028", "\\u2028")
+            .replace("\u2029", "\\u2029")
         val accentHex = ThemeEngine.toCssHex(palette.accent)
         val onAccentHex = ThemeEngine.toCssHex(palette.onAccent)
         val surfaceHex = ThemeEngine.toCssHex(palette.surface)

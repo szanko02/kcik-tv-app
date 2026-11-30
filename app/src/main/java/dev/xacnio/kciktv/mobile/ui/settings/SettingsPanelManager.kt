@@ -50,7 +50,10 @@ import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
+import dev.xacnio.kciktv.mobile.isHostOrSubdomain
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -2138,8 +2141,14 @@ class SettingsPanelManager(
                     partFile.delete()
                 }
 
-                val request = Request.Builder().url(url).build()
+                val downloadUrl = url.toHttpUrlOrNull()?.takeIf(::isTrustedOtaDownloadUrl)
+                    ?: throw IOException("Untrusted APK download URL")
+                val request = Request.Builder().url(downloadUrl).build()
                 RetrofitClient.githubHttpClient.newCall(request).execute().use { response ->
+                    val redirects = generateSequence(response) { it.priorResponse }
+                    if (redirects.any { !isTrustedOtaDownloadUrl(it.request.url) }) {
+                        throw IOException("Untrusted APK download redirect")
+                    }
                     val body = response.body
                     if (!response.isSuccessful || body == null) {
                         throw IOException("HTTP ${response.code}")
@@ -2337,3 +2346,8 @@ class SettingsPanelManager(
         }
     }
 }
+
+internal fun isTrustedOtaDownloadUrl(url: HttpUrl): Boolean =
+    url.isHttps && (
+        isHostOrSubdomain(url.host, "github.com") || isHostOrSubdomain(url.host, "githubusercontent.com")
+    )

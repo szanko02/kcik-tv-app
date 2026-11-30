@@ -1640,6 +1640,7 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
 
         // After layout settles, restore USER so the user can freely rotate again.
         binding.root.postDelayed({
+            if (isTheatreMode) return@postDelayed
             if (activity.isRotationAllowed()) {
                 activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER
             } else {
@@ -2066,6 +2067,7 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
 
         // Force layout update to fix positioning issues using post to run after current frame
         binding.root.post {
+            if (isTheatreMode) return@post
              binding.playerScreenContainer.requestLayout()
              binding.root.requestLayout()
              binding.infoPanel.requestLayout()

@@ -117,7 +117,8 @@ class MiniPlayerManager(private val activity: MobilePlayerActivity) {
         
         // Reset player state
         activity.currentChannel = null
-        
+        activity.updatePiPUi()
+
         // Hide notification
         activity.hideNotification()
         
