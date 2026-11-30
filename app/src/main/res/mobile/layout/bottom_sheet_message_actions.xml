@@ -254,11 +254,12 @@
             android:id="@+id/unbanButton"
             style="@style/Widget.MaterialComponents.Button.TextButton"
             android:layout_width="wrap_content"
-            android:layout_height="32dp"
-            android:minHeight="0dp"
+            android:layout_height="wrap_content"
+            android:minHeight="32dp"
             android:insetTop="0dp"
             android:insetBottom="0dp"
             android:paddingHorizontal="12dp"
+            android:paddingVertical="6dp"
             android:text="@string/action_unban"
             android:textColor="#53FC18"
             android:textSize="12sp" />
@@ -444,11 +445,13 @@
                     <TextView
                         android:id="@+id/timeout1min"
                         android:layout_width="wrap_content"
-                        android:layout_height="32dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="32dp"
                         android:layout_marginEnd="8dp"
                         android:background="@drawable/bg_timeout_button"
                         android:gravity="center"
                         android:paddingHorizontal="12dp"
+                        android:paddingVertical="6dp"
                         android:text="@string/timeout_1m"
                         android:textColor="#FFA500"
                         android:textSize="12sp" />
@@ -456,11 +459,13 @@
                     <TextView
                         android:id="@+id/timeout5min"
                         android:layout_width="wrap_content"
-                        android:layout_height="32dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="32dp"
                         android:layout_marginEnd="8dp"
                         android:background="@drawable/bg_timeout_button"
                         android:gravity="center"
                         android:paddingHorizontal="12dp"
+                        android:paddingVertical="6dp"
                         android:text="@string/timeout_5m"
                         android:textColor="#FFA500"
                         android:textSize="12sp" />
@@ -468,11 +473,13 @@
                     <TextView
                         android:id="@+id/timeout1hour"
                         android:layout_width="wrap_content"
-                        android:layout_height="32dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="32dp"
                         android:layout_marginEnd="8dp"
                         android:background="@drawable/bg_timeout_button"
                         android:gravity="center"
                         android:paddingHorizontal="12dp"
+                        android:paddingVertical="6dp"
                         android:text="@string/timeout_1h"
                         android:textColor="#FFA500"
                         android:textSize="12sp" />
@@ -480,11 +487,13 @@
                     <TextView
                         android:id="@+id/timeout1day"
                         android:layout_width="wrap_content"
-                        android:layout_height="32dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="32dp"
                         android:layout_marginEnd="8dp"
                         android:background="@drawable/bg_timeout_button"
                         android:gravity="center"
                         android:paddingHorizontal="12dp"
+                        android:paddingVertical="6dp"
                         android:text="@string/timeout_1d"
                         android:textColor="#FFA500"
                         android:textSize="12sp" />
@@ -492,10 +501,12 @@
                     <TextView
                         android:id="@+id/timeout1week"
                         android:layout_width="wrap_content"
-                        android:layout_height="32dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="32dp"
                         android:background="@drawable/bg_timeout_button"
                         android:gravity="center"
                         android:paddingHorizontal="12dp"
+                        android:paddingVertical="6dp"
                         android:text="@string/timeout_1w"
                         android:textColor="#FFA500"
                         android:textSize="12sp" />

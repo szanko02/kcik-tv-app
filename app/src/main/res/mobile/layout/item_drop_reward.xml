@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="88dp"
     android:layout_height="wrap_content"
     android:layout_marginEnd="8dp"
@@ -52,13 +53,17 @@
         android:textSize="10sp" />
 
     <!-- Fully watched, not yet claimed (signed-in users only) -->
-    <TextView
+    <androidx.appcompat.widget.AppCompatTextView
         android:id="@+id/dropRewardClaimButton"
         android:layout_width="match_parent"
-        android:layout_height="28dp"
+        android:layout_height="wrap_content"
+        android:minHeight="28dp"
         android:layout_marginTop="4dp"
         android:background="@drawable/bg_drop_connect"
         android:gravity="center"
+        android:paddingHorizontal="6dp"
+        android:maxLines="1"
+        android:ellipsize="end"
         android:text="@string/drops_claim"
         android:textColor="#000000"
         android:textSize="12sp"

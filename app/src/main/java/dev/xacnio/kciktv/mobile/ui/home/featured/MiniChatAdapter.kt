@@ -18,15 +18,25 @@ import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.model.ChatMessage
+import dev.xacnio.kciktv.shared.ui.theme.AppThemePalette
 import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.ui.utils.EmoteManager
 import java.util.regex.Pattern
 
-class MiniChatAdapter(private val isCompact: Boolean = true) : RecyclerView.Adapter<MiniChatAdapter.MsgVH>() {
+class MiniChatAdapter(
+    private val isCompact: Boolean = true,
+    initialPalette: AppThemePalette? = null
+) : RecyclerView.Adapter<MiniChatAdapter.MsgVH>() {
 
     private val items = mutableListOf<ChatMessage>()
+    private var cachedPalette: AppThemePalette? = initialPalette
 
     private val emotePattern = Pattern.compile("\\[emote:(\\d+):([^\\]]+)\\]")
+
+    fun updateTheme(palette: AppThemePalette) {
+        cachedPalette = palette
+        notifyDataSetChanged()
+    }
 
     inner class MsgVH(val text: TextView) : RecyclerView.ViewHolder(text)
 
@@ -56,7 +66,7 @@ class MiniChatAdapter(private val isCompact: Boolean = true) : RecyclerView.Adap
 
     private fun bindMessage(tv: TextView, msg: ChatMessage) {
         val sender = msg.sender
-        val palette = ThemeEngine.resolve(tv.context)
+        val palette = cachedPalette ?: ThemeEngine.resolve(tv.context).also { cachedPalette = it }
         tv.setTextColor(palette.textPrimary)
         tv.tag = msg.id  // guard against stale async callbacks
 
@@ -159,13 +169,30 @@ class MiniChatAdapter(private val isCompact: Boolean = true) : RecyclerView.Adap
     private val animatedItems = mutableSetOf<String>()
 
     fun append(msg: ChatMessage, maxSize: Int = 20) {
-        items.add(msg)
-        if (items.size > maxSize) {
-            items.removeAt(0)
-            notifyDataSetChanged()
-        } else {
-            notifyItemInserted(items.size - 1)
+        if (items.size >= maxSize && items.isNotEmpty()) {
+            val removed = items.removeAt(0)
+            animatedItems.remove(removed.id)
+            notifyItemRemoved(0)
         }
+        items.add(msg)
+        notifyItemInserted(items.size - 1)
+    }
+
+    fun appendBatch(batch: List<ChatMessage>, maxSize: Int = 20) {
+        if (batch.isEmpty()) return
+        val toAdd = if (batch.size > maxSize) batch.takeLast(maxSize) else batch
+        val overflow = (items.size + toAdd.size) - maxSize
+        if (overflow > 0) {
+            val removeCount = overflow.coerceAtMost(items.size)
+            for (i in 0 until removeCount) {
+                animatedItems.remove(items[i].id)
+            }
+            items.subList(0, removeCount).clear()
+            notifyItemRangeRemoved(0, removeCount)
+        }
+        val insertStart = items.size
+        items.addAll(toAdd)
+        notifyItemRangeInserted(insertStart, toAdd.size)
     }
 
     fun clear() {

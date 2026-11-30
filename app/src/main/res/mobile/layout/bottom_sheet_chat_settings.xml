@@ -1073,7 +1073,9 @@
                         <!-- Timestamps -->
                         <LinearLayout
                             android:layout_width="match_parent"
-                            android:layout_height="52dp"
+                            android:layout_height="wrap_content"
+                            android:minHeight="52dp"
+                            android:paddingVertical="8dp"
                             android:orientation="horizontal"
                             android:gravity="center_vertical">
                             <LinearLayout
@@ -1135,7 +1137,9 @@
                         <!-- Pinned Gifts -->
                         <LinearLayout
                             android:layout_width="match_parent"
-                            android:layout_height="52dp"
+                            android:layout_height="wrap_content"
+                            android:minHeight="52dp"
+                            android:paddingVertical="8dp"
                             android:orientation="horizontal"
                             android:gravity="center_vertical">
                             <LinearLayout
@@ -1169,7 +1173,9 @@
                         <!-- Emote Combo -->
                         <LinearLayout
                             android:layout_width="match_parent"
-                            android:layout_height="52dp"
+                            android:layout_height="wrap_content"
+                            android:minHeight="52dp"
+                            android:paddingVertical="8dp"
                             android:orientation="horizontal"
                             android:gravity="center_vertical">
                             <LinearLayout
@@ -1203,7 +1209,9 @@
                         <!-- Floating Emotes -->
                         <LinearLayout
                             android:layout_width="match_parent"
-                            android:layout_height="52dp"
+                            android:layout_height="wrap_content"
+                            android:minHeight="52dp"
+                            android:paddingVertical="8dp"
                             android:orientation="horizontal"
                             android:gravity="center_vertical">
                             <LinearLayout
@@ -1378,7 +1386,9 @@
                         <LinearLayout
                             android:id="@+id/btnChatAnimation"
                             android:layout_width="match_parent"
-                            android:layout_height="52dp"
+                            android:layout_height="wrap_content"
+                            android:minHeight="52dp"
+                            android:paddingVertical="8dp"
                             android:orientation="horizontal"
                             android:gravity="center_vertical"
                             android:background="?attr/selectableItemBackground">
@@ -1424,7 +1434,9 @@
                         <LinearLayout
                             android:id="@+id/btnHighlightedMessages"
                             android:layout_width="match_parent"
-                            android:layout_height="52dp"
+                            android:layout_height="wrap_content"
+                            android:minHeight="52dp"
+                            android:paddingVertical="8dp"
                             android:orientation="horizontal"
                             android:gravity="center_vertical"
                             android:background="?attr/selectableItemBackground">
@@ -1820,7 +1832,9 @@
 
                             <LinearLayout
                                 android:layout_width="match_parent"
-                                android:layout_height="62dp"
+                                android:layout_height="wrap_content"
+                                android:minHeight="62dp"
+                                android:paddingVertical="10dp"
                                 android:orientation="horizontal"
                                 android:gravity="center_vertical">
                                 <LinearLayout
@@ -1873,7 +1887,9 @@
                             <!-- Limit quality to 720p -->
                             <LinearLayout
                                 android:layout_width="match_parent"
-                                android:layout_height="56dp"
+                                android:layout_height="wrap_content"
+                                android:minHeight="56dp"
+                                android:paddingVertical="8dp"
                                 android:orientation="horizontal"
                                 android:gravity="center_vertical">
                                 <TextView
@@ -1895,7 +1911,9 @@
                             <!-- Slow down timers -->
                             <LinearLayout
                                 android:layout_width="match_parent"
-                                android:layout_height="56dp"
+                                android:layout_height="wrap_content"
+                                android:minHeight="56dp"
+                                android:paddingVertical="8dp"
                                 android:orientation="horizontal"
                                 android:gravity="center_vertical">
                                 <TextView
@@ -1917,7 +1935,9 @@
                             <!-- Disable shimmer -->
                             <LinearLayout
                                 android:layout_width="match_parent"
-                                android:layout_height="56dp"
+                                android:layout_height="wrap_content"
+                                android:minHeight="56dp"
+                                android:paddingVertical="8dp"
                                 android:orientation="horizontal"
                                 android:gravity="center_vertical">
                                 <TextView
@@ -1939,7 +1959,9 @@
                             <!-- Pause chat in mini-player / PIP -->
                             <LinearLayout
                                 android:layout_width="match_parent"
-                                android:layout_height="56dp"
+                                android:layout_height="wrap_content"
+                                android:minHeight="56dp"
+                                android:paddingVertical="8dp"
                                 android:orientation="horizontal"
                                 android:gravity="center_vertical">
                                 <TextView
@@ -1978,7 +2000,9 @@
                             <!-- Animated subscriber badges -->
                             <LinearLayout
                                 android:layout_width="match_parent"
-                                android:layout_height="56dp"
+                                android:layout_height="wrap_content"
+                                android:minHeight="56dp"
+                                android:paddingVertical="8dp"
                                 android:orientation="horizontal"
                                 android:gravity="center_vertical">
                                 <TextView
@@ -2000,7 +2024,9 @@
                             <!-- Animated chat emotes -->
                             <LinearLayout
                                 android:layout_width="match_parent"
-                                android:layout_height="56dp"
+                                android:layout_height="wrap_content"
+                                android:minHeight="56dp"
+                                android:paddingVertical="8dp"
                                 android:orientation="horizontal"
                                 android:gravity="center_vertical">
                                 <TextView
@@ -2022,7 +2048,9 @@
                             <!-- Animated quick emoji panel -->
                             <LinearLayout
                                 android:layout_width="match_parent"
-                                android:layout_height="56dp"
+                                android:layout_height="wrap_content"
+                                android:minHeight="56dp"
+                                android:paddingVertical="8dp"
                                 android:orientation="horizontal"
                                 android:gravity="center_vertical">
                                 <TextView

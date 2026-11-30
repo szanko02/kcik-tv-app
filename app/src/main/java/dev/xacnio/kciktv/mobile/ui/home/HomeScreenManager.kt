@@ -196,7 +196,7 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
                 }
 
 
-                if (topFeatured.isNotEmpty()) {
+                if (topFeatured.isNotEmpty() && !MobilePlayerActivity.isTvOrLowRamDevice(activity)) {
                     val enriched = topFeatured.map { ch ->
                         async(Dispatchers.IO) {
                             val detail = try { repository.getChannelDetails(ch.slug).getOrNull() } catch (_: Exception) { null }
@@ -243,6 +243,7 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
             } finally {
                 withContext(Dispatchers.Main) {
                     binding.homeScreenContainer.homeSwipeRefresh.isRefreshing = false
+                    binding.homeScreenContainer.homeSwipeRefresh.isEnabled = !activity.isTvDevice()
                     binding.homeScreenContainer.homeShimmerLayout.root.visibility = View.GONE
                     binding.homeScreenContainer.homeSwipeRefresh.visibility = View.VISIBLE
                     activity.homeDataLoaded = true
@@ -252,7 +253,6 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
                     // otherwise. The old isMiniPlayerMode-only check wrongly restored the full
                     // hero (and its preview/chat) while watching full screen.
                     if (heroThumbnailDesired) enterThumbnailMode() else exitThumbnailMode()
-                    applyTheme(ThemeEngine.resolve(activity, prefs))
 
                     // Clear preload cache after first successful load
                     PreloadCache.clear()
@@ -384,10 +384,9 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
         // Cache views for better scroll performance
         recyclerView.setItemViewCacheSize(10)
         
-        // Add SnapHelper for slider behavior
-        // Add SnapHelper for slider behavior (Phone only)
-        val isTablet = activity.resources.getBoolean(R.bool.is_tablet)
-        if (!isTablet && recyclerView.onFlingListener == null) {
+        // Add SnapHelper for slider behavior (Phone only; skip on tablet & TV for mouse/D-pad)
+        val isTabletOrTv = activity.resources.getBoolean(R.bool.is_tablet) || activity.isTvDevice()
+        if (!isTabletOrTv && recyclerView.onFlingListener == null) {
             LinearSnapHelper().attachToRecyclerView(recyclerView)
         }
         
@@ -530,8 +529,9 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
         // Cache views for better scroll performance
         recyclerView.setItemViewCacheSize(10)
         
-        // Add SnapHelper for slider behavior
-        if (recyclerView.onFlingListener == null) {
+        // Add SnapHelper for slider behavior (skip on TV for mouse/D-pad usability)
+        val isTabletOrTv = activity.resources.getBoolean(R.bool.is_tablet) || activity.isTvDevice()
+        if (!isTabletOrTv && recyclerView.onFlingListener == null) {
             LinearSnapHelper().attachToRecyclerView(recyclerView)
         }
         
@@ -653,8 +653,8 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
             setPadding(px16, 0, px16, 0)
             layoutManager = LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
             if (onFlingListener == null) {
-                val isTablet = activity.resources.getBoolean(R.bool.is_tablet)
-                if (!isTablet) {
+                val isTabletOrTv = activity.resources.getBoolean(R.bool.is_tablet) || activity.isTvDevice()
+                if (!isTabletOrTv) {
                     LinearSnapHelper().attachToRecyclerView(this)
                 }
             }
@@ -699,7 +699,8 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
         
         recyclerView.setItemViewCacheSize(10)
         
-        if (recyclerView.onFlingListener == null) {
+        val isTabletOrTv = activity.resources.getBoolean(R.bool.is_tablet) || activity.isTvDevice()
+        if (!isTabletOrTv && recyclerView.onFlingListener == null) {
             LinearSnapHelper().attachToRecyclerView(recyclerView)
         }
         

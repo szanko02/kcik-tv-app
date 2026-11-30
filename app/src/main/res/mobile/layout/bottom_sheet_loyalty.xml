@@ -97,11 +97,9 @@
                 android:textStyle="bold" 
                 android:layout_marginBottom="4dp"/>
                 
-            <LinearLayout
+            <androidx.constraintlayout.widget.ConstraintLayout
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:gravity="center_vertical">
+                android:layout_height="wrap_content">
                 
                 <ImageView
                     android:id="@+id/resolvedStatusIcon"
@@ -109,7 +107,13 @@
                     android:layout_height="16dp"
                     android:src="@drawable/ic_loyalty"
                     app:tint="#FFFFFF"
-                    android:layout_marginEnd="6dp"/>
+                    android:layout_marginEnd="6dp"
+                    app:layout_constraintStart_toStartOf="parent"
+                    app:layout_constraintEnd_toStartOf="@id/resolvedStatusText"
+                    app:layout_constraintTop_toTopOf="parent"
+                    app:layout_constraintBottom_toBottomOf="parent"
+                    app:layout_constraintHorizontal_chainStyle="packed"
+                    app:layout_constraintHorizontal_bias="0.0"/>
                     
                 <TextView
                     android:id="@+id/resolvedStatusText"
@@ -117,15 +121,27 @@
                     android:layout_height="wrap_content"
                     android:text="@string/prediction_ended_desc"
                     android:textColor="#AAAAAA"
-                    android:textSize="12sp" />
+                    android:textSize="12sp"
+                    android:maxLines="2"
+                    android:ellipsize="end"
+                    app:layout_constrainedWidth="true"
+                    app:layout_constraintStart_toEndOf="@id/resolvedStatusIcon"
+                    app:layout_constraintEnd_toStartOf="@id/resolvedPointsIcon"
+                    app:layout_constraintTop_toTopOf="parent"
+                    app:layout_constraintBottom_toBottomOf="parent" />
                     
                 <ImageView
+                    android:id="@+id/resolvedPointsIcon"
                     android:layout_width="12dp"
                     android:layout_height="12dp"
                     android:src="@drawable/ic_loyalty"
                     app:tint="#53FC18"
                     android:layout_marginStart="4dp"
-                    android:layout_marginEnd="2dp"/>
+                    android:layout_marginEnd="2dp"
+                    app:layout_constraintStart_toEndOf="@id/resolvedStatusText"
+                    app:layout_constraintEnd_toStartOf="@id/resolvedPointsText"
+                    app:layout_constraintTop_toTopOf="parent"
+                    app:layout_constraintBottom_toBottomOf="parent"/>
                     
                 <TextView
                     android:id="@+id/resolvedPointsText"
@@ -134,8 +150,12 @@
                     tools:text="0"
                     android:textColor="#53FC18"
                     android:textSize="12sp" 
-                    android:textStyle="bold"/>
-            </LinearLayout>
+                    android:textStyle="bold"
+                    app:layout_constraintStart_toEndOf="@id/resolvedPointsIcon"
+                    app:layout_constraintEnd_toEndOf="parent"
+                    app:layout_constraintTop_toTopOf="parent"
+                    app:layout_constraintBottom_toBottomOf="parent"/>
+            </androidx.constraintlayout.widget.ConstraintLayout>
         </LinearLayout>
         
         <!-- Active/Locked Prediction Mini View -->

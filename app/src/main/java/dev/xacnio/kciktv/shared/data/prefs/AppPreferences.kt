@@ -1193,6 +1193,325 @@ class AppPreferences(private val context: Context) {
     var notifiedLiveSessions: Set<String>
         get() = prefs.getStringSet("notified_live_sessions", emptySet())?.toSet() ?: emptySet()
         set(value) = prefs.edit().putStringSet("notified_live_sessions", LinkedHashSet(value)).apply()
+
+    // ==================== Diagnostics & Safe Config Export/Import ====================
+
+    var diagFileLoggingEnabled: Boolean
+        get() = prefs.getBoolean("diag_file_logging_enabled", false)
+        set(value) = prefs.edit().putBoolean("diag_file_logging_enabled", value).apply()
+
+    var diagStallDetectorEnabled: Boolean
+        get() = prefs.getBoolean("diag_stall_detector_enabled", true)
+        set(value) = prefs.edit().putBoolean("diag_stall_detector_enabled", value).apply()
+
+    /**
+     * Exports ONLY strictly allowlisted, non-secret user preferences.
+     * NEVER includes auth tokens, cookies, xsrf tokens, account profiles/secrets,
+     * proxy credentials, or ephemeral watch/search history.
+     */
+    fun exportSafeSettingsMap(): Map<String, Any> {
+        val out = LinkedHashMap<String, Any>(104)
+
+        // Player
+        out["player_engine"] = playerEngine
+        out["mobile_quality_limit"] = mobileQualityLimit
+        out["quality_limit"] = qualityLimit
+        out["dynamic_quality_enabled"] = dynamicQualityEnabled
+        out["catch_up_mode"] = catchUpMode
+        out["background_audio_enabled"] = backgroundAudioEnabled
+        out["auto_pip_enabled"] = autoPipEnabled
+        out["fullscreen_sensor_rotation"] = fullscreenSensorRotation
+        out["draw_under_cutout"] = drawUnderCutout
+        out["fullscreen_resize_mode"] = fullscreenResizeMode
+        out["zap_delay"] = zapDelay
+        out["noise_reduction_level"] = noiseReductionLevel
+        out["eq_bass_gain"] = eqBassGain
+        out["eq_low_mid_gain"] = eqLowMidGain
+        out["eq_mid_gain"] = eqMidGain
+        out["eq_high_mid_gain"] = eqHighMidGain
+        out["eq_treble_gain"] = eqTrebleGain
+        out["eq_pre_amp_gain"] = eqPreAmpGain
+        out["is_virtualizer_enabled"] = isVirtualizerEnabled
+        out["virtualizer_strength"] = virtualizerStrength
+        out["reverb_preset"] = reverbPreset
+
+        // Chat
+        out["chat_text_size"] = chatTextSize
+        out["chat_emote_size"] = chatEmoteSize
+        out["chat_message_scale"] = chatMessageScale
+        out["chat_message_spacing_dp"] = chatMessageSpacingDp
+        out["chat_horizontal_padding_dp"] = chatHorizontalPaddingDp
+        out["side_chat_width_percent"] = sideChatWidthPercent
+        out["transparent_chat_overlay_enabled"] = transparentChatOverlayEnabled
+        out["chat_overlay_opacity_percent"] = chatOverlayOpacityPercent
+        out["chat_overlay_edge_margin_percent"] = chatOverlayEdgeMarginPercent
+        out["chat_show_timestamps"] = chatShowTimestamps
+        out["chat_show_seconds"] = chatShowSeconds
+        out["show_pinned_gifts"] = showPinnedGifts
+        out["emote_combo_enabled"] = emoteComboEnabled
+        out["floating_emotes_enabled"] = floatingEmotesEnabled
+        out["quick_emote_bar_enabled"] = quickEmoteBarEnabled
+        out["quick_emote_bar_scale"] = quickEmoteBarScale
+        out["chat_pinch_to_resize_enabled"] = chatPinchToResizeEnabled
+        out["side_chat_resize_handle_enabled"] = sideChatResizeHandleEnabled
+        out["chat_message_animation"] = chatMessageAnimation
+        out["highlight_own_messages"] = highlightOwnMessages
+        out["highlight_mentions"] = highlightMentions
+        out["highlight_mods"] = highlightMods
+        out["highlight_vips"] = highlightVips
+        out["highlight_og"] = highlightOg
+        out["chat_use_name_color_for_highlight"] = chatUseNameColorForHighlight
+        out["highlight_fill_background"] = highlightFillBackground
+        out["vibrate_on_mentions"] = vibrateOnMentions
+        out["sound_on_mentions"] = soundOnMentions
+        out["notify_on_mentions"] = notifyOnMentions
+        out["nick_detection_enabled"] = nickDetectionEnabled
+        out["chat_randomize_name_color_on_send"] = chatRandomizeNameColorOnSend
+        out["chat_refresh_rate"] = chatRefreshRate
+        out["chat_emotes_animated"] = chatEmotesAnimated
+        out["chat_emote_fps"] = chatEmoteFps
+        out["subscriber_badges_animated"] = subscriberBadgesAnimated
+        out["quick_panel_emotes_animated"] = quickPanelEmotesAnimated
+        out["active_chatters_grouping"] = activeChattersGrouping
+        out["active_chatters_sort"] = activeChattersSort
+        out["active_chatters_sort_desc"] = activeChattersSortDescending
+
+        // Appearance / UI
+        out["language"] = language
+        out["app_font"] = appFont
+        out["animations_enabled"] = animationsEnabled
+        out["settings_system_palette"] = systemPaletteEnabled
+        out["settings_palette_seed"] = systemPaletteSeed
+        out["settings_app_icon_mode"] = appIconMode
+        out["ui_mode"] = uiMode
+        out["mobile_layout_mode"] = mobileLayoutMode
+        out["feed_content_fullscreen"] = isFeedContentFullscreen
+        out["stream_feed_enabled"] = streamFeedEnabled
+        out["clip_content_fullscreen"] = isClipContentFullscreen
+        out["info_delay"] = infoDelay
+        out["info_transparency"] = infoTransparency
+
+        // Battery / General
+        out["low_battery_mode_enabled"] = lowBatteryModeEnabled
+        out["battery_saver_limit_quality"] = batterySaverLimitQuality
+        out["battery_saver_slow_timers"] = batterySaverSlowTimers
+        out["battery_saver_disable_shimmer"] = batterySaverDisableShimmer
+        out["battery_saver_pause_chat_pip"] = batterySaverPauseChatInPip
+        out["auto_refresh_interval"] = autoRefreshInterval
+        out["last_list_mode"] = lastListMode
+        out["blerp_enabled"] = blerpEnabled
+        out["global_sort_mode"] = globalSortMode
+        out["analytics_enabled"] = analyticsEnabled
+        out["blocked_categories"] = blockedCategories.sorted()
+        out["stream_languages"] = streamLanguages.sorted()
+        out["trusted_domains"] = trustedDomains.sorted()
+
+        // Updates / Notifications
+        out["auto_update_enabled"] = autoUpdateEnabled
+        out["update_channel"] = updateChannel
+        out["update_notify_enabled"] = updateNotifyEnabled
+        out["update_check_interval_hours"] = updateCheckIntervalHours
+        out["live_notifications_enabled"] = liveNotificationsEnabled
+        out["live_notifications_interval_minutes"] = liveNotificationsIntervalMinutes
+        out["live_notifications_muted_slugs"] = liveNotificationsMutedSlugs.sorted()
+
+        // Non-secret Proxy (NEVER proxy_username / proxy_password)
+        out["proxy_enabled"] = proxyEnabled
+        out["proxy_type"] = proxyType
+        out["proxy_scope"] = proxyScope
+        out["proxy_host"] = proxyHost
+        out["proxy_port"] = proxyPort
+
+        // Diagnostics
+        out["diag_file_logging_enabled"] = diagFileLoggingEnabled
+        out["diag_stall_detector_enabled"] = diagStallDetectorEnabled
+
+        return out
+    }
+
+    /**
+     * Imports ONLY strictly allowlisted, non-secret preferences with type & range validation.
+     * Unknown keys, secret keys (auth/cookies/xsrf/accounts/proxy credentials), and mistyped values
+     * are ignored. Returns the number of applied preference entries.
+     */
+    fun importSafeSettingsMap(map: Map<String, Any?>): Int {
+        var applied = 0
+
+        fun asBool(v: Any?): Boolean? = v as? Boolean
+        fun asStr(v: Any?): String? = v as? String
+        fun asInt(v: Any?): Int? = when (v) {
+            is Int -> v
+            is Long -> if (v in Int.MIN_VALUE..Int.MAX_VALUE) v.toInt() else null
+            is Short -> v.toInt()
+            is Byte -> v.toInt()
+            is Number -> {
+                val d = v.toDouble()
+                if (d.isFinite() && d == kotlin.math.floor(d) && d >= Int.MIN_VALUE && d <= Int.MAX_VALUE) {
+                    d.toInt()
+                } else {
+                    null
+                }
+            }
+            else -> null
+        }
+        fun asLong(v: Any?): Long? = when (v) {
+            is Long -> v
+            is Int -> v.toLong()
+            is Short -> v.toLong()
+            is Byte -> v.toLong()
+            is Number -> {
+                val d = v.toDouble()
+                if (d.isFinite() && d == kotlin.math.floor(d) &&
+                    d >= Long.MIN_VALUE.toDouble() && d <= Long.MAX_VALUE.toDouble()
+                ) {
+                    d.toLong()
+                } else {
+                    null
+                }
+            }
+            else -> null
+        }
+        fun asFloat(v: Any?): Float? = when (v) {
+            is Float -> if (v.isFinite()) v else null
+            is Number -> {
+                val f = v.toFloat()
+                if (f.isFinite()) f else null
+            }
+            else -> null
+        }
+        fun asStringSet(v: Any?): Set<String>? {
+            val collection = v as? Collection<*> ?: return null
+            val outSet = LinkedHashSet<String>(collection.size)
+            for (item in collection) {
+                val s = item as? String ?: return null
+                outSet.add(s)
+            }
+            return outSet
+        }
+
+        for ((key, rawValue) in map) {
+            when (key) {
+                // Player
+                "player_engine" -> asStr(rawValue)?.takeIf { it.isNotBlank() }?.let { playerEngine = it; applied++ }
+                "mobile_quality_limit" -> asStr(rawValue)?.takeIf { it.isNotBlank() }?.let { mobileQualityLimit = it; applied++ }
+                "quality_limit" -> asInt(rawValue)?.takeIf { it >= -1 }?.let { qualityLimit = it; applied++ }
+                "dynamic_quality_enabled" -> asBool(rawValue)?.let { dynamicQualityEnabled = it; applied++ }
+                "catch_up_mode" -> asStr(rawValue)?.takeIf { it.isNotBlank() }?.let { catchUpMode = it; applied++ }
+                "background_audio_enabled" -> asBool(rawValue)?.let { backgroundAudioEnabled = it; applied++ }
+                "auto_pip_enabled" -> asBool(rawValue)?.let { autoPipEnabled = it; applied++ }
+                "fullscreen_sensor_rotation" -> asBool(rawValue)?.let { fullscreenSensorRotation = it; applied++ }
+                "draw_under_cutout" -> asBool(rawValue)?.let { drawUnderCutout = it; applied++ }
+                "fullscreen_resize_mode" -> asStr(rawValue)?.let { fullscreenResizeMode = it; applied++ }
+                "zap_delay" -> asInt(rawValue)?.takeIf { it in 0..5000 }?.let { zapDelay = it; applied++ }
+                "noise_reduction_level" -> asInt(rawValue)?.let { noiseReductionLevel = it; applied++ }
+                "eq_bass_gain" -> asFloat(rawValue)?.takeIf { it in -24f..24f }?.let { eqBassGain = it; applied++ }
+                "eq_low_mid_gain" -> asFloat(rawValue)?.takeIf { it in -24f..24f }?.let { eqLowMidGain = it; applied++ }
+                "eq_mid_gain" -> asFloat(rawValue)?.takeIf { it in -24f..24f }?.let { eqMidGain = it; applied++ }
+                "eq_high_mid_gain" -> asFloat(rawValue)?.takeIf { it in -24f..24f }?.let { eqHighMidGain = it; applied++ }
+                "eq_treble_gain" -> asFloat(rawValue)?.takeIf { it in -24f..24f }?.let { eqTrebleGain = it; applied++ }
+                "eq_pre_amp_gain" -> asFloat(rawValue)?.takeIf { it in -24f..24f }?.let { eqPreAmpGain = it; applied++ }
+                "is_virtualizer_enabled" -> asBool(rawValue)?.let { isVirtualizerEnabled = it; applied++ }
+                "virtualizer_strength" -> asInt(rawValue)?.takeIf { it in 0..1000 }?.let { virtualizerStrength = it; applied++ }
+                "reverb_preset" -> asInt(rawValue)?.takeIf { it in 0..6 }?.let { reverbPreset = it; applied++ }
+
+                // Chat
+                "chat_text_size" -> asFloat(rawValue)?.takeIf { it in 8f..32f }?.let { chatTextSize = it; applied++ }
+                "chat_emote_size" -> asFloat(rawValue)?.takeIf { it in 0.5f..5.0f }?.let { chatEmoteSize = it; applied++ }
+                "chat_message_scale" -> asInt(rawValue)?.let { chatMessageScale = it; applied++ }
+                "chat_message_spacing_dp" -> asInt(rawValue)?.let { chatMessageSpacingDp = it; applied++ }
+                "chat_horizontal_padding_dp" -> asInt(rawValue)?.let { chatHorizontalPaddingDp = it; applied++ }
+                "side_chat_width_percent" -> asInt(rawValue)?.let { sideChatWidthPercent = it; applied++ }
+                "transparent_chat_overlay_enabled" -> asBool(rawValue)?.let { transparentChatOverlayEnabled = it; applied++ }
+                "chat_overlay_opacity_percent" -> asInt(rawValue)?.let { chatOverlayOpacityPercent = it; applied++ }
+                "chat_overlay_edge_margin_percent" -> asInt(rawValue)?.let { chatOverlayEdgeMarginPercent = it; applied++ }
+                "chat_show_timestamps" -> asBool(rawValue)?.let { chatShowTimestamps = it; applied++ }
+                "chat_show_seconds" -> asBool(rawValue)?.let { chatShowSeconds = it; applied++ }
+                "show_pinned_gifts" -> asBool(rawValue)?.let { showPinnedGifts = it; applied++ }
+                "emote_combo_enabled" -> asBool(rawValue)?.let { emoteComboEnabled = it; applied++ }
+                "floating_emotes_enabled" -> asBool(rawValue)?.let { floatingEmotesEnabled = it; applied++ }
+                "quick_emote_bar_enabled" -> asBool(rawValue)?.let { quickEmoteBarEnabled = it; applied++ }
+                "quick_emote_bar_scale" -> asInt(rawValue)?.let { quickEmoteBarScale = it; applied++ }
+                "chat_pinch_to_resize_enabled" -> asBool(rawValue)?.let { chatPinchToResizeEnabled = it; applied++ }
+                "side_chat_resize_handle_enabled" -> asBool(rawValue)?.let { sideChatResizeHandleEnabled = it; applied++ }
+                "chat_message_animation" -> asStr(rawValue)?.takeIf { it.isNotBlank() }?.let { chatMessageAnimation = it; applied++ }
+                "highlight_own_messages" -> asBool(rawValue)?.let { highlightOwnMessages = it; applied++ }
+                "highlight_mentions" -> asBool(rawValue)?.let { highlightMentions = it; applied++ }
+                "highlight_mods" -> asBool(rawValue)?.let { highlightMods = it; applied++ }
+                "highlight_vips" -> asBool(rawValue)?.let { highlightVips = it; applied++ }
+                "highlight_og" -> asBool(rawValue)?.let { highlightOg = it; applied++ }
+                "chat_use_name_color_for_highlight" -> asBool(rawValue)?.let { chatUseNameColorForHighlight = it; applied++ }
+                "highlight_fill_background" -> asBool(rawValue)?.let { highlightFillBackground = it; applied++ }
+                "vibrate_on_mentions" -> asBool(rawValue)?.let { vibrateOnMentions = it; applied++ }
+                "sound_on_mentions" -> asBool(rawValue)?.let { soundOnMentions = it; applied++ }
+                "notify_on_mentions" -> asBool(rawValue)?.let { notifyOnMentions = it; applied++ }
+                "nick_detection_enabled" -> asBool(rawValue)?.let { nickDetectionEnabled = it; applied++ }
+                "chat_randomize_name_color_on_send" -> asBool(rawValue)?.let { chatRandomizeNameColorOnSend = it; applied++ }
+                "chat_refresh_rate" -> asLong(rawValue)?.let { chatRefreshRate = it; applied++ }
+                "chat_emotes_animated" -> asBool(rawValue)?.let { chatEmotesAnimated = it; applied++ }
+                "chat_emote_fps" -> asInt(rawValue)?.takeIf { it in setOf(15, 30, 60) }?.let { chatEmoteFps = it; applied++ }
+                "subscriber_badges_animated" -> asBool(rawValue)?.let { subscriberBadgesAnimated = it; applied++ }
+                "quick_panel_emotes_animated" -> asBool(rawValue)?.let { quickPanelEmotesAnimated = it; applied++ }
+                "active_chatters_grouping" -> asStr(rawValue)?.takeIf { it.isNotBlank() }?.let { activeChattersGrouping = it; applied++ }
+                "active_chatters_sort" -> asStr(rawValue)?.takeIf { it.isNotBlank() }?.let { activeChattersSort = it; applied++ }
+                "active_chatters_sort_desc" -> asBool(rawValue)?.let { activeChattersSortDescending = it; applied++ }
+
+                // Appearance / UI
+                "language" -> asStr(rawValue)?.let { language = it; applied++ }
+                "app_font" -> asStr(rawValue)?.takeIf { it.isNotBlank() }?.let { appFont = it; applied++ }
+                "animations_enabled" -> asBool(rawValue)?.let { animationsEnabled = it; applied++ }
+                "settings_system_palette" -> asBool(rawValue)?.let { systemPaletteEnabled = it; applied++ }
+                "settings_palette_seed" -> asStr(rawValue)?.let { systemPaletteSeed = it; applied++ }
+                "settings_app_icon_mode" -> asStr(rawValue)?.let { appIconMode = it; applied++ }
+                "ui_mode" -> asStr(rawValue)?.let { uiMode = it; applied++ }
+                "mobile_layout_mode" -> asStr(rawValue)?.takeIf { it.isNotBlank() }?.let { mobileLayoutMode = it; applied++ }
+                "feed_content_fullscreen" -> asBool(rawValue)?.let { isFeedContentFullscreen = it; applied++ }
+                "stream_feed_enabled" -> asBool(rawValue)?.let { streamFeedEnabled = it; applied++ }
+                "clip_content_fullscreen" -> asBool(rawValue)?.let { isClipContentFullscreen = it; applied++ }
+                "info_delay" -> asInt(rawValue)?.takeIf { it in 1..60 }?.let { infoDelay = it; applied++ }
+                "info_transparency" -> asInt(rawValue)?.takeIf { it in 0..100 }?.let { infoTransparency = it; applied++ }
+
+                // Battery / General
+                "low_battery_mode_enabled" -> asBool(rawValue)?.let { lowBatteryModeEnabled = it; applied++ }
+                "battery_saver_limit_quality" -> asBool(rawValue)?.let { batterySaverLimitQuality = it; applied++ }
+                "battery_saver_slow_timers" -> asBool(rawValue)?.let { batterySaverSlowTimers = it; applied++ }
+                "battery_saver_disable_shimmer" -> asBool(rawValue)?.let { batterySaverDisableShimmer = it; applied++ }
+                "battery_saver_pause_chat_pip" -> asBool(rawValue)?.let { batterySaverPauseChatInPip = it; applied++ }
+                "auto_refresh_interval" -> asInt(rawValue)?.takeIf { it in 0..120 }?.let { autoRefreshInterval = it; applied++ }
+                "last_list_mode" -> asStr(rawValue)?.takeIf { it.isNotBlank() }?.let { lastListMode = it; applied++ }
+                "blerp_enabled" -> asBool(rawValue)?.let { blerpEnabled = it; applied++ }
+                "global_sort_mode" -> asStr(rawValue)?.takeIf { it.isNotBlank() }?.let { globalSortMode = it; applied++ }
+                "analytics_enabled" -> asBool(rawValue)?.let { analyticsEnabled = it; applied++ }
+                "blocked_categories" -> asStringSet(rawValue)?.let { blockedCategories = it; applied++ }
+                "stream_languages" -> asStringSet(rawValue)?.let { streamLanguages = it; applied++ }
+                "trusted_domains" -> asStringSet(rawValue)?.let { trustedDomains = it; applied++ }
+
+                // Updates / Notifications
+                "auto_update_enabled" -> asBool(rawValue)?.let { autoUpdateEnabled = it; applied++ }
+                "update_channel" -> asStr(rawValue)?.takeIf { it in setOf("stable", "beta") }?.let { updateChannel = it; applied++ }
+                "update_notify_enabled" -> asBool(rawValue)?.let { updateNotifyEnabled = it; applied++ }
+                "update_check_interval_hours" -> asInt(rawValue)?.let { updateCheckIntervalHours = it; applied++ }
+                "live_notifications_enabled" -> asBool(rawValue)?.let { liveNotificationsEnabled = it; applied++ }
+                "live_notifications_interval_minutes" -> asInt(rawValue)?.let { liveNotificationsIntervalMinutes = it; applied++ }
+                "live_notifications_muted_slugs" -> asStringSet(rawValue)?.let { liveNotificationsMutedSlugs = it; applied++ }
+
+                // Non-secret Proxy (NEVER proxy_username / proxy_password)
+                "proxy_enabled" -> asBool(rawValue)?.let { proxyEnabled = it; applied++ }
+                "proxy_type" -> asStr(rawValue)?.takeIf { it in setOf("http", "socks5") }?.let { proxyType = it; applied++ }
+                "proxy_scope" -> asStr(rawValue)?.takeIf { it in setOf("critical", "all") }?.let { proxyScope = it; applied++ }
+                "proxy_host" -> asStr(rawValue)?.let { proxyHost = it.trim(); applied++ }
+                "proxy_port" -> asInt(rawValue)?.takeIf { it in 0..65535 }?.let { proxyPort = it; applied++ }
+
+                // Diagnostics
+                "diag_file_logging_enabled" -> asBool(rawValue)?.let { diagFileLoggingEnabled = it; applied++ }
+                "diag_stall_detector_enabled" -> asBool(rawValue)?.let { diagStallDetectorEnabled = it; applied++ }
+
+                // All other keys (including auth/cookies/xsrf/accounts/proxy credentials) are strictly ignored.
+                else -> Unit
+            }
+        }
+
+        return applied
+    }
 }
 
 /**

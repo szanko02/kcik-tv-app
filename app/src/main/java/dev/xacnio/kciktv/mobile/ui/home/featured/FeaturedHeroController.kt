@@ -14,6 +14,7 @@ import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.shared.data.model.ChannelItem
 import dev.xacnio.kciktv.shared.ui.theme.AppThemePalette
 import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
+import dev.xacnio.kciktv.shared.util.DiagnosticLogger
 
 class FeaturedHeroController(private val activity: MobilePlayerActivity) {
 
@@ -30,10 +31,12 @@ class FeaturedHeroController(private val activity: MobilePlayerActivity) {
     val previewPlayer = HeroPreviewPlayer(activity)
     var chatPreview: HeroChatPreview? = null
 
+    private val forceThumbnailOnlyMode: Boolean = MobilePlayerActivity.isTvOrLowRamDevice(activity)
+
     private var currentPosition = 0
     private var isBound = false
     private var isMuted = true
-    private var thumbnailOnlyMode = false
+    private var thumbnailOnlyMode = forceThumbnailOnlyMode
     private var isUserDragging = false
 
     private val autoAdvanceRunnable = Runnable {
@@ -58,7 +61,9 @@ class FeaturedHeroController(private val activity: MobilePlayerActivity) {
                 // Programmatic/auto-advance: start the stream immediately as animation begins
                 attachPlayerToPage(position)
             }
-            scheduleChatSwitch(position)
+            if (!thumbnailOnlyMode) {
+                scheduleChatSwitch(position)
+            }
         }
 
         override fun onPageScrollStateChanged(state: Int) {
@@ -122,6 +127,7 @@ class FeaturedHeroController(private val activity: MobilePlayerActivity) {
         )
 
         val isTablet = activity.resources.getBoolean(dev.xacnio.kciktv.R.bool.is_tablet)
+        val isTv = MobilePlayerActivity.isTvDevice(activity)
 
         pager?.apply {
             adapter = this@FeaturedHeroController.adapter
@@ -129,8 +135,8 @@ class FeaturedHeroController(private val activity: MobilePlayerActivity) {
             registerOnPageChangeCallback(pageChangeCallback)
         }
 
-        // Show arrow buttons on tablet
-        if (isTablet) {
+        // Show arrow buttons on tablet and TV devices for easy mouse/D-pad navigation
+        if (isTablet || isTv) {
             prevBtn?.visibility = View.VISIBLE
             nextBtn?.visibility = View.VISIBLE
         }
@@ -148,19 +154,25 @@ class FeaturedHeroController(private val activity: MobilePlayerActivity) {
         // Init dot indicators
         buildIndicators(channels.size)
 
-        // Init chat
-        chatContainer?.let { container ->
-            chatPreview = HeroChatPreview(
-                context = activity,
-                container = container,
-                isCompact = !isTablet,
-                fetchHistory = { channelId ->
-                    // getChatHistory takes channelId (numeric channel ID), not chatroomId
-                    activity.repository.getChatHistory(channelId).getOrNull()?.messages ?: emptyList()
-                }
-            )
+        // Init chat (skipped on TV / low-RAM boxes where thumbnail-only mode is forced)
+        if (forceThumbnailOnlyMode) {
+            thumbnailOnlyMode = true
+            chatContainer?.visibility = View.GONE
+            DiagnosticLogger.i("FeaturedHero", "Thumbnail-only mode enabled (TV/low-RAM device)")
+        } else {
+            chatContainer?.let { container ->
+                chatPreview = HeroChatPreview(
+                    context = activity,
+                    container = container,
+                    isCompact = !isTablet,
+                    fetchHistory = { channelId ->
+                        // getChatHistory takes channelId (numeric channel ID), not chatroomId
+                        activity.repository.getChatHistory(channelId).getOrNull()?.messages ?: emptyList()
+                    }
+                )
+            }
+            chatContainer?.visibility = View.VISIBLE
         }
-        chatContainer?.visibility = View.VISIBLE
 
         isBound = true
         applyTheme(ThemeEngine.resolve(activity, activity.prefs))
@@ -202,6 +214,7 @@ class FeaturedHeroController(private val activity: MobilePlayerActivity) {
             // cover the thumbnail.
             if (thumbnailOnlyMode) {
                 previewPlayer.detach()
+                vh.muteBtn.visibility = View.GONE
                 return@post
             }
             previewPlayer.detach()
@@ -224,6 +237,7 @@ class FeaturedHeroController(private val activity: MobilePlayerActivity) {
     }
 
     fun exitThumbnailMode() {
+        if (forceThumbnailOnlyMode) return
         if (!thumbnailOnlyMode) return
         thumbnailOnlyMode = false
         chatContainer?.visibility = View.VISIBLE

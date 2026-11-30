@@ -471,10 +471,11 @@ object PalettePickerSheetHelper {
         val cancelButton = TextView(activity).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-                dp(44)
+                LinearLayout.LayoutParams.WRAP_CONTENT
             )
+            minimumHeight = dp(44)
             gravity = Gravity.CENTER
-            setPadding(dp(16), 0, dp(16), 0)
+            setPadding(dp(16), dp(10), dp(16), dp(10))
             text = activity.getString(R.string.cancel)
             textSize = 14f
             setTypeface(null, Typeface.BOLD)
@@ -488,12 +489,13 @@ object PalettePickerSheetHelper {
         val saveButton = TextView(activity).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-                dp(44)
+                LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
                 marginStart = dp(8)
             }
+            minimumHeight = dp(44)
             gravity = Gravity.CENTER
-            setPadding(dp(20), 0, dp(20), 0)
+            setPadding(dp(20), dp(10), dp(20), dp(10))
             text = activity.getString(R.string.save)
             textSize = 14f
             setTypeface(null, Typeface.BOLD)

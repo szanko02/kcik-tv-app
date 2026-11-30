@@ -1553,4 +1553,42 @@
     <string name="app_icon_green">Kick Green (Default)</string>
     <string name="app_icon_dynamic">Dynamic (Wallpaper)</string>
     <string name="app_icon_updated_toast">App icon updated</string>
+
+    <!-- Android TV Channel Profile & VOD Playback -->
+    <string name="tv_channel_profile">Channel</string>
+    <string name="tv_past_broadcasts">Past Broadcasts</string>
+    <string name="tv_watch_live">Watch Live</string>
+    <string name="tv_vod_back_to_channel">Channel</string>
+    <string name="tv_vod_rewind_15s">-15s</string>
+    <string name="tv_vod_forward_15s">+15s</string>
+    <string name="tv_vod_ended">Broadcast ended</string>
+    <string name="tv_open_channel_hint">Open channel for past broadcasts</string>
+    <string name="tv_speed">Speed</string>
+    <string name="tv_retry">Retry</string>
+    <string name="tv_vod_count">%d videos</string>
+    <string name="tv_play">Play</string>
+    <string name="tv_pause">Pause</string>
+
+    <!-- Diagnostics & Logs -->
+    <string name="settings_diagnostics">Diagnostics &amp; Logs</string>
+    <string name="settings_diagnostics_desc">Crash reports, debug logs and config backup</string>
+    <string name="diag_file_logging">Save logs to file</string>
+    <string name="diag_file_logging_desc">Write rolling debug logs to app storage</string>
+    <string name="diag_stall_detector">UI freeze detector</string>
+    <string name="diag_stall_detector_desc">Log main-thread freezes over 2 seconds</string>
+    <string name="diag_view_logs">View recent logs</string>
+    <string name="diag_view_last_crash">View last crash report</string>
+    <string name="diag_no_logs">No logs recorded yet</string>
+    <string name="diag_no_crash">No crash reports recorded</string>
+    <string name="diag_save_bundle">Save debug bundle to Downloads</string>
+    <string name="diag_share_bundle">Share debug bundle</string>
+    <string name="diag_export_config">Export settings config (JSON)</string>
+    <string name="diag_import_config">Import settings config (JSON)</string>
+    <string name="diag_clear_logs">Clear logs and crash data</string>
+    <string name="diag_logs_cleared">Logs cleared</string>
+    <string name="diag_saved_to">Saved to: %s</string>
+    <string name="diag_save_failed">Failed to save file: %s</string>
+    <string name="diag_import_success">Imported %d settings. Restart app to apply all changes.</string>
+    <string name="diag_import_failed">Failed to import config: %s</string>
+    <string name="diag_copied">Copied to clipboard</string>
 </resources>

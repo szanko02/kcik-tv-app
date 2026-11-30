@@ -1553,4 +1553,42 @@
     <string name="app_icon_green">Kick Зелёный (по умолчанию)</string>
     <string name="app_icon_dynamic">Динамический (обои)</string>
     <string name="app_icon_updated_toast">Значок приложения обновлён</string>
+
+    <!-- Android TV Channel Profile & VOD Playback -->
+    <string name="tv_channel_profile">Канал</string>
+    <string name="tv_past_broadcasts">Прошлые трансляции</string>
+    <string name="tv_watch_live">Смотреть эфир</string>
+    <string name="tv_vod_back_to_channel">К каналу</string>
+    <string name="tv_vod_rewind_15s">-15с</string>
+    <string name="tv_vod_forward_15s">+15с</string>
+    <string name="tv_vod_ended">Трансляция завершена</string>
+    <string name="tv_open_channel_hint">Откройте канал для прошлых трансляций</string>
+    <string name="tv_speed">Скорость</string>
+    <string name="tv_retry">Повторить</string>
+    <string name="tv_vod_count">Видео: %d</string>
+    <string name="tv_play">Воспроизвести</string>
+    <string name="tv_pause">Пауза</string>
+
+    <!-- Diagnostics & Logs -->
+    <string name="settings_diagnostics">Отладка и логи</string>
+    <string name="settings_diagnostics_desc">Краш-отчёты, логи и бэкап настроек</string>
+    <string name="diag_file_logging">Запись логов в файл</string>
+    <string name="diag_file_logging_desc">Сохранять логи работы в память приложения</string>
+    <string name="diag_stall_detector">Детектор зависаний UI</string>
+    <string name="diag_stall_detector_desc">Фиксировать зависания интерфейса дольше 2 сек</string>
+    <string name="diag_view_logs">Просмотр логов</string>
+    <string name="diag_view_last_crash">Последний краш-отчёт</string>
+    <string name="diag_no_logs">Логов пока нет</string>
+    <string name="diag_no_crash">Краш-отчётов нет</string>
+    <string name="diag_save_bundle">Сохранить логи и конфиг в Загрузки</string>
+    <string name="diag_share_bundle">Поделиться логами</string>
+    <string name="diag_export_config">Экспорт настроек (JSON)</string>
+    <string name="diag_import_config">Импорт настроек (JSON)</string>
+    <string name="diag_clear_logs">Очистить логи и краши</string>
+    <string name="diag_logs_cleared">Логи очищены</string>
+    <string name="diag_saved_to">Сохранено: %s</string>
+    <string name="diag_save_failed">Ошибка сохранения: %s</string>
+    <string name="diag_import_success">Импортировано настроек: %d. Перезапустите приложение для полного применения.</string>
+    <string name="diag_import_failed">Ошибка импорта конфига: %s</string>
+    <string name="diag_copied">Скопировано в буфер обмена</string>
 </resources>

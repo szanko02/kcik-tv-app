@@ -10,6 +10,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import dev.xacnio.kciktv.shared.data.chat.KcikChatWebSocket
 import dev.xacnio.kciktv.shared.data.model.ChatMessage
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,7 +29,12 @@ class HeroChatPreview(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val maxMessages = if (isCompact) 20 else 50
 
-    private val adapter = MiniChatAdapter(isCompact)
+    private val adapter = MiniChatAdapter(isCompact, ThemeEngine.resolve(context))
+
+    private val pendingLock = Any()
+    private val pendingMessages = ArrayDeque<ChatMessage>()
+    private var flushScheduled = false
+    private val flushRunnable = Runnable { flushPendingMessages() }
 
     private val recyclerView: RecyclerView = RecyclerView(context).apply {
         layoutParams = FrameLayout.LayoutParams(
@@ -92,7 +98,7 @@ class HeroChatPreview(
     }
 
     fun refreshTheme() {
-        adapter.notifyDataSetChanged()
+        adapter.updateTheme(ThemeEngine.resolve(context))
     }
 
     fun release() {
@@ -109,8 +115,10 @@ class HeroChatPreview(
                 val msgs = try { fetchHistory.invoke(channelId) } catch (_: Exception) { emptyList() }
                 if (msgs.isNotEmpty()) {
                     mainHandler.post {
-                        msgs.forEach { adapter.append(it, maxMessages) }
-                        recyclerView.scrollToPosition(adapter.itemCount - 1)
+                        adapter.appendBatch(msgs, maxMessages)
+                        if (adapter.itemCount > 0) {
+                            recyclerView.scrollToPosition(adapter.itemCount - 1)
+                        }
                         recyclerView.animate().alpha(1f).setDuration(400).start()
                     }
                 } else {
@@ -128,7 +136,7 @@ class HeroChatPreview(
         webSocket = KcikChatWebSocket(
             context = context,
             onMessageReceived = { msg ->
-                mainHandler.post { appendMessage(msg) }
+                enqueueMessage(msg)
             },
             onConnectionStateChanged = { connected ->
                 if (connected) {
@@ -143,12 +151,48 @@ class HeroChatPreview(
     private fun disconnect() {
         historyJob?.cancel()
         historyJob = null
+        mainHandler.removeCallbacks(flushRunnable)
+        synchronized(pendingLock) {
+            pendingMessages.clear()
+            flushScheduled = false
+        }
         try { webSocket?.disconnect() } catch (_: Exception) {}
         webSocket = null
     }
 
-    private fun appendMessage(msg: ChatMessage) {
-        adapter.append(msg, maxMessages)
-        recyclerView.scrollToPosition(adapter.itemCount - 1)
+    private fun enqueueMessage(msg: ChatMessage) {
+        var shouldSchedule = false
+        synchronized(pendingLock) {
+            pendingMessages.addLast(msg)
+            while (pendingMessages.size > maxMessages) {
+                pendingMessages.removeFirst()
+            }
+            if (!flushScheduled) {
+                flushScheduled = true
+                shouldSchedule = true
+            }
+        }
+        if (shouldSchedule) {
+            mainHandler.postDelayed(flushRunnable, FLUSH_INTERVAL_MS)
+        }
+    }
+
+    private fun flushPendingMessages() {
+        val batch: List<ChatMessage>
+        synchronized(pendingLock) {
+            flushScheduled = false
+            if (pendingMessages.isEmpty()) return
+            batch = ArrayList(pendingMessages)
+            pendingMessages.clear()
+        }
+        if (isPaused) return
+        adapter.appendBatch(batch, maxMessages)
+        if (adapter.itemCount > 0) {
+            recyclerView.scrollToPosition(adapter.itemCount - 1)
+        }
+    }
+
+    companion object {
+        private const val FLUSH_INTERVAL_MS = 300L
     }
 }

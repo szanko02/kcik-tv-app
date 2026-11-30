@@ -97,11 +97,13 @@
                 <LinearLayout
                     android:id="@+id/videoSettingQuality"
                     android:layout_width="match_parent"
-                    android:layout_height="56dp"
+                    android:layout_height="wrap_content"
+                    android:minHeight="56dp"
                     android:orientation="horizontal"
                     android:gravity="center_vertical"
                     android:background="@drawable/bg_ripple_rounded"
-                    android:paddingHorizontal="10dp">
+                    android:paddingHorizontal="10dp"
+                    android:paddingVertical="10dp">
 
                     <FrameLayout
                         android:layout_width="36dp"
@@ -147,11 +149,13 @@
                 <LinearLayout
                     android:id="@+id/videoSettingChatSettings"
                     android:layout_width="match_parent"
-                    android:layout_height="56dp"
+                    android:layout_height="wrap_content"
+                    android:minHeight="56dp"
                     android:orientation="horizontal"
                     android:gravity="center_vertical"
                     android:background="@drawable/bg_ripple_rounded"
-                    android:paddingHorizontal="10dp">
+                    android:paddingHorizontal="10dp"
+                    android:paddingVertical="10dp">
 
                     <FrameLayout
                         android:layout_width="36dp"
@@ -198,11 +202,13 @@
                 <LinearLayout
                     android:id="@+id/videoSettingRefresh"
                     android:layout_width="match_parent"
-                    android:layout_height="56dp"
+                    android:layout_height="wrap_content"
+                    android:minHeight="56dp"
                     android:orientation="horizontal"
                     android:gravity="center_vertical"
                     android:background="@drawable/bg_ripple_rounded"
-                    android:paddingHorizontal="10dp">
+                    android:paddingHorizontal="10dp"
+                    android:paddingVertical="10dp">
 
                     <FrameLayout
                         android:layout_width="36dp"
@@ -236,11 +242,13 @@
                 <LinearLayout
                     android:id="@+id/videoSettingStats"
                     android:layout_width="match_parent"
-                    android:layout_height="56dp"
+                    android:layout_height="wrap_content"
+                    android:minHeight="56dp"
                     android:orientation="horizontal"
                     android:gravity="center_vertical"
                     android:background="@drawable/bg_ripple_rounded"
-                    android:paddingHorizontal="10dp">
+                    android:paddingHorizontal="10dp"
+                    android:paddingVertical="10dp">
 
                     <FrameLayout
                         android:layout_width="36dp"
@@ -274,11 +282,13 @@
                 <LinearLayout
                     android:id="@+id/videoSettingSpeed"
                     android:layout_width="match_parent"
-                    android:layout_height="56dp"
+                    android:layout_height="wrap_content"
+                    android:minHeight="56dp"
                     android:orientation="horizontal"
                     android:gravity="center_vertical"
                     android:background="@drawable/bg_ripple_rounded"
                     android:paddingHorizontal="10dp"
+                    android:paddingVertical="10dp"
                     android:visibility="gone">
 
                     <FrameLayout
@@ -325,11 +335,13 @@
                 <LinearLayout
                     android:id="@+id/videoSettingAudio"
                     android:layout_width="match_parent"
-                    android:layout_height="56dp"
+                    android:layout_height="wrap_content"
+                    android:minHeight="56dp"
                     android:orientation="horizontal"
                     android:gravity="center_vertical"
                     android:background="@drawable/bg_ripple_rounded"
                     android:paddingHorizontal="10dp"
+                    android:paddingVertical="10dp"
                     android:visibility="gone">
 
                     <FrameLayout
@@ -364,11 +376,13 @@
                 <LinearLayout
                     android:id="@+id/videoSettingPip"
                     android:layout_width="match_parent"
-                    android:layout_height="56dp"
+                    android:layout_height="wrap_content"
+                    android:minHeight="56dp"
                     android:orientation="horizontal"
                     android:gravity="center_vertical"
                     android:background="@drawable/bg_ripple_rounded"
                     android:paddingHorizontal="10dp"
+                    android:paddingVertical="10dp"
                     android:visibility="gone">
 
                     <FrameLayout

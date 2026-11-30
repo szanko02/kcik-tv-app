@@ -6,30 +6,34 @@
     android:padding="24dp"
     android:background="@drawable/bg_bottom_sheet">
 
-    <RelativeLayout
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
         android:layout_marginBottom="16dp">
 
         <ImageButton
             android:id="@+id/btnBackEq"
             android:layout_width="32dp"
             android:layout_height="32dp"
-            android:layout_alignParentStart="true"
-            android:layout_centerVertical="true"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:src="@drawable/ic_back"
             app:tint="#FFFFFF" />
 
-        <TextView
-            android:layout_width="wrap_content"
+        <androidx.appcompat.widget.AppCompatTextView
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_centerInParent="true"
+            android:layout_weight="1"
+            android:layout_marginStart="12dp"
+            android:layout_marginEnd="32dp"
+            android:gravity="center"
             android:text="@string/custom_eq_title"
-            android:textSize="20sp"
+            android:textSize="18sp"
             android:textStyle="bold"
-            android:textColor="#FFFFFF" />
-    </RelativeLayout>
+            android:textColor="#FFFFFF"
+            android:maxLines="2" />
+    </LinearLayout>
 
     <!-- Noise Reduction / Speech Focus -->
     <TextView

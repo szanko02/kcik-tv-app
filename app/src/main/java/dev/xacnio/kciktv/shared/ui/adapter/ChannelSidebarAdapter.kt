@@ -37,7 +37,8 @@ class ChannelSidebarAdapter(
     private var languageCode: String = "en",
     private var hasMore: Boolean = false,
     private val onChannelSelected: (Int) -> Unit,
-    private val onLoadMore: () -> Unit
+    private val onLoadMore: () -> Unit,
+    private val onChannelLongClick: ((Int) -> Unit)? = null
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     companion object {
@@ -183,15 +184,34 @@ class ChannelSidebarAdapter(
             }
             applyFocusStyle(holder.itemView, holder.itemView.hasFocus())
 
-            holder.itemView.setOnClickListener { 
-                if (position == currentIndex) {
-                    // Close sidebar if same channel is selected
-                    (holder.itemView.context as? PlayerActivity)?.hideAllOverlays()
+            holder.itemView.setOnClickListener {
+                @Suppress("DEPRECATION")
+                val adapterPos = holder.adapterPosition
+                if (adapterPos == RecyclerView.NO_POSITION || adapterPos !in channels.indices) {
+                    return@setOnClickListener
+                }
+                val clickedChannel = channels[adapterPos]
+                val playerActivity = holder.itemView.context as? PlayerActivity
+                if (adapterPos == currentIndex && clickedChannel.isLive && playerActivity?.isVodPlaybackActive() != true) {
+                    // Close sidebar if same live channel is already playing
+                    playerActivity?.hideAllOverlays()
                 } else {
-                    // Update selection immediately for visual feedback
-                    setCurrentIndex(position)
-                    // Then change channel
-                    onChannelSelected(position)
+                    if (clickedChannel.isLive) {
+                        // Update selection immediately for visual feedback
+                        setCurrentIndex(adapterPos)
+                    }
+                    // Then change channel or open offline profile
+                    onChannelSelected(adapterPos)
+                }
+            }
+            holder.itemView.setOnLongClickListener {
+                @Suppress("DEPRECATION")
+                val adapterPos = holder.adapterPosition
+                if (adapterPos != RecyclerView.NO_POSITION && adapterPos in channels.indices && onChannelLongClick != null) {
+                    onChannelLongClick.invoke(adapterPos)
+                    true
+                } else {
+                    false
                 }
             }
         } else if (holder is LoadMoreViewHolder) {

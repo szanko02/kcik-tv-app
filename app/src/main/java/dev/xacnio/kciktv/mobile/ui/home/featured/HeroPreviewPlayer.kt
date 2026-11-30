@@ -38,10 +38,9 @@ class HeroPreviewPlayer(private val context: Context) {
     }
 
     private var player1: Player? = null
-    private var player2: Player? = null
+    private var qualityCapApplied = false
 
     private var currentUrl: String? = null
-    private var preloadUrl: String? = null
     private var currentContainer: FrameLayout? = null
     private var currentSurface: Surface? = null
 
@@ -60,7 +59,7 @@ class HeroPreviewPlayer(private val context: Context) {
             currentSurface?.release()
             currentSurface = Surface(st)
             player1?.setSurface(currentSurface)
-            // Player may have reached PLAYING before the surface was ready (e.g. after swap)
+            // Player may have reached PLAYING before the surface was ready
             if (player1?.state == Player.State.PLAYING) {
                 textureView.alpha = 1f
             }
@@ -78,6 +77,10 @@ class HeroPreviewPlayer(private val context: Context) {
     private val player1Listener = object : Player.Listener() {
         override fun onStateChanged(state: Player.State) {
             mainHandler.post {
+                val p = player1
+                if (p != null && !qualityCapApplied && (state == Player.State.READY || state == Player.State.PLAYING)) {
+                    applyPreviewQualityCap(p)
+                }
                 if (state == Player.State.PLAYING) {
                     textureView.alpha = 1f
                 }
@@ -90,7 +93,14 @@ class HeroPreviewPlayer(private val context: Context) {
         override fun onCue(cue: Cue) = Unit
         override fun onDurationChanged(duration: Long) = Unit
         override fun onMetadata(type: String, data: ByteBuffer) = Unit
-        override fun onQualityChanged(quality: Quality) = Unit
+        override fun onQualityChanged(quality: Quality) {
+            mainHandler.post {
+                val p = player1 ?: return@post
+                if (!qualityCapApplied || minOf(quality.width, quality.height) > MAX_PREVIEW_QUALITY_HEIGHT) {
+                    applyPreviewQualityCap(p)
+                }
+            }
+        }
         override fun onRebuffering() = Unit
         override fun onSeekCompleted(position: Long) = Unit
         override fun onVideoSizeChanged(width: Int, height: Int) = Unit
@@ -98,18 +108,32 @@ class HeroPreviewPlayer(private val context: Context) {
 
     init {
         textureView.surfaceTextureListener = surfaceListener
-        initPlayers()
     }
 
-    private fun initPlayers() {
-        player1 = Player.Factory.create(context).apply {
+    private fun ensurePlayer(): Player {
+        player1?.let { return it }
+        return Player.Factory.create(context).apply {
             isMuted = this@HeroPreviewPlayer.isMuted
             setRebufferToLive(true)
             addListener(player1Listener)
+            currentSurface?.let { setSurface(it) }
+            player1 = this
         }
-        player2 = Player.Factory.create(context).apply {
-            isMuted = true
-            setRebufferToLive(true)
+    }
+
+    private fun applyPreviewQualityCap(player: Player) {
+        val qualities = player.qualities ?: return
+        if (qualities.isEmpty()) return
+        val target = qualities
+            .filter { minOf(it.width, it.height) <= MAX_PREVIEW_QUALITY_HEIGHT }
+            .maxByOrNull { it.height }
+            ?: qualities.minByOrNull { it.height }
+            ?: return
+        try {
+            player.setAutoMaxQuality(target)
+            qualityCapApplied = true
+        } catch (e: Exception) {
+            Log.w(TAG, "setAutoMaxQuality failed: ${e.message}")
         }
     }
 
@@ -136,53 +160,14 @@ class HeroPreviewPlayer(private val context: Context) {
         currentContainer = null
     }
 
+    @Suppress("UNUSED_PARAMETER")
     fun preloadNext(url: String?) {
-        if (url.isNullOrEmpty() || !isWifi()) return
-        if (url == preloadUrl || url == currentUrl) return
-        preloadUrl = url
-        player2?.isMuted = true
-        try {
-            player2?.load(url.toUri())
-            player2?.play()
-        } catch (e: Exception) {
-            Log.w(TAG, "preloadNext error: ${e.message}")
-        }
+        // Intentionally a no-op: never run a second concurrent live hardware decoder
+        // alongside the active preview stream (causes OMX/RAM exhaustion on TV boxes & phones).
     }
 
     fun activateOrLoad(url: String?) {
-        if (url.isNullOrEmpty()) {
-            showThumbnailFallback()
-            return
-        }
-        if (!isWifi()) {
-            showThumbnailFallback()
-            registerWifiCallback()
-            return
-        }
-        if (url == preloadUrl && player2 != null) {
-            // Swap preloaded player2 into the display role
-            player1?.setSurface(null)
-            player1?.removeListener(player1Listener)
-
-            val old1 = player1
-            player1 = player2
-            player2 = old1
-
-            player1?.addListener(player1Listener)
-            player1?.isMuted = isMuted
-            player2?.isMuted = true  // old player1 must always be silent as background preloader
-            player2?.pause()
-            currentUrl = url
-            preloadUrl = null
-
-            if (currentSurface != null) {
-                player1?.setSurface(currentSurface)
-            }
-            try { player1?.play() } catch (e: Exception) {}
-            textureView.alpha = 1f
-        } else {
-            loadAndPlay(url)
-        }
+        loadAndPlay(url)
     }
 
     fun loadAndPlay(url: String?) {
@@ -195,15 +180,17 @@ class HeroPreviewPlayer(private val context: Context) {
             registerWifiCallback()
             return
         }
+        val player = ensurePlayer()
         if (url == currentUrl) {
-            try { player1?.play() } catch (e: Exception) {}
+            try { player.play() } catch (e: Exception) {}
             return
         }
         textureView.alpha = 0f  // Hide previous frame while new channel loads
         currentUrl = url
+        qualityCapApplied = false
         try {
-            player1?.load(url.toUri())
-            player1?.play()
+            player.load(url.toUri())
+            player.play()
         } catch (e: Exception) {
             Log.w(TAG, "loadAndPlay error: ${e.message}")
             showThumbnailFallback()
@@ -212,7 +199,6 @@ class HeroPreviewPlayer(private val context: Context) {
 
     fun pause() {
         try { player1?.pause() } catch (e: Exception) {}
-        try { player2?.pause() } catch (e: Exception) {}
     }
 
     fun resume() {
@@ -223,9 +209,8 @@ class HeroPreviewPlayer(private val context: Context) {
 
     fun reset() {
         currentUrl = null
-        preloadUrl = null
+        qualityCapApplied = false
         try { player1?.pause() } catch (e: Exception) {}
-        try { player2?.pause() } catch (e: Exception) {}
         showThumbnailFallback()
     }
 
@@ -236,18 +221,18 @@ class HeroPreviewPlayer(private val context: Context) {
             player1?.setSurface(null)
             player1?.release()
         } catch (e: Exception) {}
-        try {
-            player2?.setSurface(null)
-            player2?.release()
-        } catch (e: Exception) {}
         player1 = null
-        player2 = null
+        qualityCapApplied = false
         if (textureView.parent != null) {
             (textureView.parent as? ViewGroup)?.removeView(textureView)
         }
         currentSurface?.release()
         currentSurface = null
         currentContainer = null
+    }
+
+    companion object {
+        private const val MAX_PREVIEW_QUALITY_HEIGHT = 480
     }
 
     fun isWifi(): Boolean {

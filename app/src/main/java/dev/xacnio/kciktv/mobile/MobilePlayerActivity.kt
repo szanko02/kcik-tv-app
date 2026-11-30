@@ -102,6 +102,12 @@ import dev.xacnio.kciktv.shared.ui.adapter.ChatAdapter
 import dev.xacnio.kciktv.shared.ui.adapter.MobileChannelAdapter
 import dev.xacnio.kciktv.shared.ui.adapter.UserHistoryAdapter
 import dev.xacnio.kciktv.shared.util.ShimmerDrawable
+import dev.xacnio.kciktv.shared.util.DiagnosticLogger
+import dev.xacnio.kciktv.shared.util.DiagnosticExportManager
+import androidx.activity.result.contract.ActivityResultContracts
+import android.app.ActivityManager
+import android.app.UiModeManager
+import android.content.pm.PackageManager
 import kotlinx.coroutines.launch
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.WindowInsetsCompat
@@ -563,6 +569,10 @@ class MobilePlayerActivity : FragmentActivity() {
     private var isEmoteConverting = false
     private val emoteTagPattern = java.util.regex.Pattern.compile("\\[emote:(\\d+):([^\\]]+)\\]")
 
+    internal fun isTvDevice(): Boolean = isTvDevice(this)
+
+    internal fun isTvOrLowRamDevice(): Boolean = isTvOrLowRamDevice(this)
+
     /**
      * Check if device should be treated as a tablet.
      * Uses physical screen diagonal size in inches.
@@ -570,6 +580,7 @@ class MobilePlayerActivity : FragmentActivity() {
      * NOTE: We don't use R.bool.is_tablet because it fails when window is portrait on Windows.
      */
     internal fun isTabletOrLargeWindow(): Boolean {
+        if (isTvDevice()) return true
         // Use strict sw720dp to distinguish real tablets from high-DPI phones
         return resources.configuration.smallestScreenWidthDp >= 720
     }
@@ -595,6 +606,11 @@ class MobilePlayerActivity : FragmentActivity() {
      * Otherwise sets to portrait for phones, user preference for tablets.
      */
     internal fun setAllowedOrientation() {
+        if (isTvDevice()) {
+            // Never force portrait on HDMI TV boxes; allow natural landscape so mouse & D-pad work cleanly.
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            return
+        }
         if (isFullscreen && ::fullscreenToggleManager.isInitialized &&
             !fullscreenToggleManager.isTheatreMode && prefs.fullscreenSensorRotation
         ) {
@@ -823,6 +839,104 @@ class MobilePlayerActivity : FragmentActivity() {
 
     companion object {
         private const val TAG = "MobilePlayerActivity"
+        private const val LOW_RAM_THRESHOLD_BYTES = 2_600L * 1024L * 1024L
+        private const val DEFERRED_WEBVIEW_DELAY_MS = 3500L
+
+        fun isTvDevice(context: Context): Boolean {
+            return try {
+                val uiModeManager = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+                if (uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION) {
+                    return true
+                }
+                val pm = context.packageManager
+                if (pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)) return true
+                @Suppress("DEPRECATION")
+                if (pm.hasSystemFeature(PackageManager.FEATURE_TELEVISION)) return true
+                false
+            } catch (_: Throwable) {
+                false
+            }
+        }
+
+        fun isTvOrLowRamDevice(context: Context): Boolean {
+            if (isTvDevice(context)) return true
+            return try {
+                val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+                    ?: return false
+                if (am.isLowRamDevice) return true
+                val memInfo = ActivityManager.MemoryInfo()
+                am.getMemoryInfo(memInfo)
+                memInfo.totalMem in 1L..LOW_RAM_THRESHOLD_BYTES
+            } catch (_: Throwable) {
+                false
+            }
+        }
+    }
+
+    private var isWebViewSetupDone = false
+    private var deferredWebViewSetupRunnable: Runnable? = null
+
+    private val importConfigLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            handleConfigImportUri(uri)
+        }
+    }
+
+    internal fun launchConfigImportPicker() {
+        try {
+            importConfigLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+        } catch (e: Exception) {
+            DiagnosticLogger.e("MobilePlayer", "Failed to launch config picker", e)
+            Toast.makeText(
+                this,
+                getString(R.string.diag_import_failed, e.message ?: e.javaClass.simpleName),
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    private fun handleConfigImportUri(uri: android.net.Uri) {
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val json = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                        ?: throw IllegalStateException("Unable to read selected file")
+                    DiagnosticExportManager.importConfigJson(prefs, json).getOrThrow()
+                }
+            }
+            result.onSuccess { count ->
+                DiagnosticLogger.i("MobilePlayer", "Imported $count settings from config JSON")
+                RetrofitClient.refreshProxy(prefs)
+                applyThemeLive()
+                Toast.makeText(
+                    this@MobilePlayerActivity,
+                    getString(R.string.diag_import_success, count),
+                    Toast.LENGTH_LONG
+                ).show()
+            }.onFailure { err ->
+                DiagnosticLogger.e("MobilePlayer", "Config import failed", err)
+                Toast.makeText(
+                    this@MobilePlayerActivity,
+                    getString(R.string.diag_import_failed, err.message ?: err.javaClass.simpleName),
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
+    internal fun ensureWebViewSetup() {
+        if (isWebViewSetupDone) return
+        deferredWebViewSetupRunnable?.let { mainHandler.removeCallbacks(it) }
+        deferredWebViewSetupRunnable = null
+        if (!::webViewManager.isInitialized || isFinishing || isDestroyed) return
+        isWebViewSetupDone = true
+        try {
+            webViewManager.setupWebView()
+        } catch (e: Exception) {
+            DiagnosticLogger.e("MobilePlayer", "setupWebView failed", e)
+        }
     }
 
     private var profileSelectedBadges = mutableListOf<String>()
@@ -969,6 +1083,13 @@ class MobilePlayerActivity : FragmentActivity() {
 
         super.onCreate(savedInstanceState)
         prefs = AppPreferences(this)
+        val tvDevice = isTvDevice()
+        val lowRamOrTv = isTvOrLowRamDevice()
+        ShimmerDrawable.defaultAnimationDisabled = lowRamOrTv
+        DiagnosticLogger.i(
+            "MobilePlayer",
+            "onCreate uiMode=${prefs.uiMode} isTv=$tvDevice lowRamOrTv=$lowRamOrTv swDp=${resources.configuration.smallestScreenWidthDp}"
+        )
         supportFragmentManager.registerFragmentLifecycleCallbacks(
             object : androidx.fragment.app.FragmentManager.FragmentLifecycleCallbacks() {
                 override fun onFragmentViewCreated(
@@ -1279,7 +1400,14 @@ class MobilePlayerActivity : FragmentActivity() {
         updatePipButtonVisibility()
         playerGestureManager.setupPlayerGestureDetector()
         
-        webViewManager.setupWebView()
+        if (isTvOrLowRamDevice()) {
+            DiagnosticLogger.i("MobilePlayer", "Deferring WebView setup by ${DEFERRED_WEBVIEW_DELAY_MS}ms on TV/low-RAM device")
+            val runnable = Runnable { ensureWebViewSetup() }
+            deferredWebViewSetupRunnable = runnable
+            mainHandler.postDelayed(runnable, DEFERRED_WEBVIEW_DELAY_MS)
+        } else {
+            ensureWebViewSetup()
+        }
         lastKnownLoggedIn = prefs.isLoggedIn
         if (prefs.isLoggedIn) prefs.commitActiveAccountToList()
         lastKnownActiveAccountId = prefs.activeAccountId
@@ -2850,14 +2978,21 @@ class MobilePlayerActivity : FragmentActivity() {
     // ==================== WebView Operations ====================
     // All WebView operations are delegated to webViewManager
 
-    internal fun restoreSavedCookies() = webViewManager.restoreSavedCookies()
+    internal fun restoreSavedCookies() {
+        ensureWebViewSetup()
+        webViewManager.restoreSavedCookies()
+    }
     
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    internal suspend fun fetchHistoryViaWebView(channelId: Long, userId: Long, cursor: String?) =
-        webViewManager.fetchHistoryViaWebView(channelId, userId, cursor)
+    internal suspend fun fetchHistoryViaWebView(channelId: Long, userId: Long, cursor: String?): Result<ChatHistoryResponse> {
+        withContext(Dispatchers.Main) { ensureWebViewSetup() }
+        return webViewManager.fetchHistoryViaWebView(channelId, userId, cursor)
+    }
 
-    internal fun performFollowViaWebView(slug: String, token: String, isFollow: Boolean) =
+    internal fun performFollowViaWebView(slug: String, token: String, isFollow: Boolean) {
+        ensureWebViewSetup()
         webViewManager.performFollowViaWebView(slug, token, isFollow)
+    }
 
     private fun setupNotifications() {
         NotificationWorkScheduler.syncAll(this, prefs)
@@ -3173,7 +3308,9 @@ class MobilePlayerActivity : FragmentActivity() {
         val currentAccountId = prefs.activeAccountId
         val accountChanged = currentAccountId != lastKnownActiveAccountId && lastKnownActiveAccountId != 0L
         if ((currentLoggedIn != lastKnownLoggedIn || accountChanged) && ::webViewManager.isInitialized) {
-            webViewManager.resetForAuthStateChange()
+            if (isWebViewSetupDone) {
+                webViewManager.resetForAuthStateChange()
+            }
             lastKnownLoggedIn = currentLoggedIn
             lastKnownActiveAccountId = currentAccountId
             cachedUserLevel = null
@@ -3248,6 +3385,8 @@ class MobilePlayerActivity : FragmentActivity() {
         dev.xacnio.kciktv.shared.data.api.RetrofitClient.onUnauthorized = null
 
         // Clean up handlers
+        deferredWebViewSetupRunnable?.let { mainHandler.removeCallbacks(it) }
+        deferredWebViewSetupRunnable = null
         viewerCountHandler.removeCallbacks(viewerCountRunnable)
         blerpCleanupHandler.removeCallbacks(blerpCleanupRunnable)
         stopBlerpEarnTicker()
@@ -3283,6 +3422,7 @@ class MobilePlayerActivity : FragmentActivity() {
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error cleaning up managers", e)
+            DiagnosticLogger.e("MobilePlayer", "Error cleaning up managers", e)
         }
         
         // Clean up receivers
@@ -3357,15 +3497,19 @@ class MobilePlayerActivity : FragmentActivity() {
 
     internal fun handleChannelPointsEvent(data: String) = loyaltyPointsManager.handleChannelPointsEvent(data)
 
-    internal fun startViewerWebSocket(channelId: String, channelSlug: String, livestreamId: String?) =
+    internal fun startViewerWebSocket(channelId: String, channelSlug: String, livestreamId: String?) {
+        ensureWebViewSetup()
         webViewManager.startViewerWebSocket(channelId, channelSlug, livestreamId)
+    }
     
     /**
      * Fetch a new viewer token for websocket reconnection
      * This is called by OverlayManager when viewer websocket needs to reconnect
      */
-    internal fun fetchViewerToken(channelId: String, callback: (String?) -> Unit) =
+    internal fun fetchViewerToken(channelId: String, callback: (String?) -> Unit) {
+        ensureWebViewSetup()
         webViewManager.fetchViewerToken(channelId, callback)
+    }
 
     // ==================== HOME SCREEN ====================
     
@@ -3568,6 +3712,7 @@ class MobilePlayerActivity : FragmentActivity() {
             handleNavigation(R.id.nav_following)
         }
         
+        binding.homeScreenContainer.homeSwipeRefresh.isEnabled = !isTvDevice()
         binding.homeScreenContainer.homeSwipeRefresh.setOnRefreshListener {
             loadHomeScreenData()
         }
@@ -3576,6 +3721,7 @@ class MobilePlayerActivity : FragmentActivity() {
     private fun loadHomeScreenData() = homeScreenManager.loadHomeScreenData()
     
     internal fun openChannel(channel: ChannelItem) {
+        DiagnosticLogger.i("MobilePlayer", "openChannel slug=${channel.slug} isLive=${channel.isLive}")
         Log.d(TAG, "openChannel() called: slug=${channel.slug}, isLive=${channel.isLive}")
         Log.d(TAG, "  before: returnToProfileSlug=$returnToProfileSlug, isChannelProfileVisible=${channelProfileManager.isChannelProfileVisible}")
         homeScreenManager.onHomeHidden()

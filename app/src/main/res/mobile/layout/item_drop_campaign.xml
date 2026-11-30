@@ -139,54 +139,69 @@
     </LinearLayout>
 
     <!-- Actions -->
-    <LinearLayout
+    <HorizontalScrollView
         android:id="@+id/dropActions"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="12dp"
-        android:orientation="horizontal"
+        android:scrollbars="none"
         android:visibility="gone">
 
-        <!-- Opens the category's Drops-enabled live streams -->
-        <TextView
-            android:id="@+id/dropWatchButton"
-            android:layout_marginEnd="8dp"
+        <LinearLayout
             android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:background="@drawable/bg_drop_secondary"
-            android:gravity="center"
-            android:paddingHorizontal="16dp"
-            android:text="@string/drops_join"
-            android:textColor="@color/white"
-            android:textSize="13sp"
-            android:textStyle="bold" />
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
 
-        <!-- Only for campaigns that need a linked game account -->
-        <TextView
-            android:id="@+id/dropConnectButton"
-            android:layout_marginEnd="8dp"
-            android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:background="@drawable/bg_drop_connect"
-            android:gravity="center"
-            android:paddingHorizontal="16dp"
-            android:text="@string/drops_connect"
-            android:textColor="#000000"
-            android:textSize="13sp"
-            android:textStyle="bold" />
+            <!-- Opens the category's Drops-enabled live streams -->
+            <TextView
+                android:id="@+id/dropWatchButton"
+                android:layout_marginEnd="8dp"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minHeight="34dp"
+                android:background="@drawable/bg_drop_secondary"
+                android:gravity="center"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:paddingHorizontal="12dp"
+                android:text="@string/drops_join"
+                android:textColor="@color/white"
+                android:textSize="13sp"
+                android:textStyle="bold" />
 
-        <!-- Organizer's page about the campaign -->
-        <TextView
-            android:id="@+id/dropDetailsButton"
-            android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:background="@drawable/bg_drop_secondary"
-            android:gravity="center"
-            android:paddingHorizontal="16dp"
-            android:text="@string/drops_details"
-            android:textColor="@color/white"
-            android:textSize="13sp"
-            android:textStyle="bold" />
-    </LinearLayout>
+            <!-- Only for campaigns that need a linked game account -->
+            <TextView
+                android:id="@+id/dropConnectButton"
+                android:layout_marginEnd="8dp"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minHeight="34dp"
+                android:background="@drawable/bg_drop_connect"
+                android:gravity="center"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:paddingHorizontal="12dp"
+                android:text="@string/drops_connect"
+                android:textColor="#000000"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <!-- Organizer's page about the campaign -->
+            <TextView
+                android:id="@+id/dropDetailsButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minHeight="34dp"
+                android:background="@drawable/bg_drop_secondary"
+                android:gravity="center"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:paddingHorizontal="12dp"
+                android:text="@string/drops_details"
+                android:textColor="@color/white"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </HorizontalScrollView>
 
 </LinearLayout>

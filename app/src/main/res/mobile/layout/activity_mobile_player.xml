@@ -101,7 +101,10 @@
         <TextView
             android:id="@+id/mobileLoginBtn"
             android:layout_width="wrap_content"
-            android:layout_height="32dp"
+            android:layout_height="wrap_content"
+            android:minHeight="32dp"
+            android:maxLines="1"
+            android:ellipsize="end"
             android:background="@drawable/bg_button_primary"
             android:backgroundTint="#53FC18"
             android:gravity="center"
@@ -846,14 +849,17 @@
                         android:visibility="gone"
                         tools:visibility="visible" />
 
-                    <TextView
+                    <androidx.appcompat.widget.AppCompatTextView
                         android:id="@+id/returnToLiveButton"
                         android:layout_width="wrap_content"
-                        android:layout_height="28dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="28dp"
                         android:layout_marginEnd="8dp"
                         android:background="@drawable/bg_return_live"
                         android:gravity="center"
-                        android:paddingHorizontal="10dp"
+                        android:paddingHorizontal="8dp"
+                        android:maxLines="1"
+                        android:ellipsize="end"
                         android:text="@string/pip_action_return_to_live"
                         android:textColor="#FFFFFF"
                         android:textSize="11sp"
@@ -1065,10 +1071,13 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_gravity="bottom|center_horizontal"
+                android:layout_marginHorizontal="12dp"
                 android:layout_marginBottom="12dp"
                 android:background="@drawable/bg_jump_to_bottom"
-                android:paddingHorizontal="20dp"
+                android:paddingHorizontal="14dp"
                 android:paddingVertical="10dp"
+                android:maxLines="1"
+                android:ellipsize="end"
                 android:text="@string/chat_jump_to_bottom"
                 android:textColor="#FFFFFF"
                 android:textSize="13sp"
@@ -2066,12 +2075,14 @@
             <!-- Chat Input Row -->
             <FrameLayout
                  android:layout_width="match_parent"
-                 android:layout_height="56dp">
+                 android:layout_height="wrap_content"
+                 android:minHeight="56dp">
                  
                 <LinearLayout
                     android:id="@+id/chatInputContainer"
                     android:layout_width="match_parent"
-                    android:layout_height="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="56dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
                     android:layoutDirection="ltr"
@@ -2080,14 +2091,17 @@
                     <!-- Chat Input with Emoji Button inside -->
                     <FrameLayout
                         android:layout_width="0dp"
-                        android:layout_height="40dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="40dp"
                         android:layout_weight="1"
                         android:layoutDirection="ltr">
 
                         <EditText
                             android:id="@+id/chatInput"
                             android:layout_width="match_parent"
-                            android:layout_height="match_parent"
+                            android:layout_height="wrap_content"
+                            android:minHeight="40dp"
+                            android:paddingVertical="8dp"
                             android:background="@drawable/bg_chat_input"
                             android:hint="@string/send_message"
                             android:imeOptions="actionSend"
@@ -2156,13 +2170,13 @@
                             </FrameLayout>
                         </LinearLayout>
 
-                        <LinearLayout
+                        <androidx.constraintlayout.widget.ConstraintLayout
                             android:id="@+id/chatLoginOverlay"
                             android:layout_width="match_parent"
                             android:layout_height="match_parent"
+                            android:minHeight="40dp"
+                            android:paddingHorizontal="8dp"
                             android:background="#1a1a1a"
-                            android:gravity="center"
-                            android:orientation="horizontal"
                             android:clickable="true"
                             android:focusable="true"
                             android:visibility="gone">
@@ -2175,7 +2189,14 @@
                                 android:maxLines="1"
                                 android:text="@string/chat_login_prompt_prefix"
                                 android:textColor="#808080"
-                                android:textSize="13sp" />
+                                android:textSize="13sp"
+                                app:layout_constrainedWidth="true"
+                                app:layout_constraintBottom_toBottomOf="parent"
+                                app:layout_constraintEnd_toStartOf="@id/chatLoginButton"
+                                app:layout_constraintHorizontal_bias="0.5"
+                                app:layout_constraintHorizontal_chainStyle="packed"
+                                app:layout_constraintStart_toStartOf="parent"
+                                app:layout_constraintTop_toTopOf="parent" />
 
                             <TextView
                                 android:id="@+id/chatLoginButton"
@@ -2188,8 +2209,12 @@
                                 android:text="@string/login_button"
                                 android:textColor="#53FC18"
                                 android:textSize="13sp"
-                                android:textStyle="bold" />
-                        </LinearLayout>
+                                android:textStyle="bold"
+                                app:layout_constraintBottom_toBottomOf="parent"
+                                app:layout_constraintEnd_toEndOf="parent"
+                                app:layout_constraintStart_toEndOf="@id/chatLoginPromptPrefix"
+                                app:layout_constraintTop_toTopOf="parent" />
+                        </androidx.constraintlayout.widget.ConstraintLayout>
                     </FrameLayout>
 
                     <!-- Loyalty Points Button (Inline style like reference app).
@@ -2880,7 +2905,8 @@
             android:id="@+id/customBottomNav"
             android:layout_gravity="center"
             android:layout_width="wrap_content"
-            android:layout_height="56dp"
+            android:layout_height="wrap_content"
+            android:minHeight="56dp"
             android:orientation="horizontal"
             android:elevation="25dp"
             android:translationZ="25dp"
@@ -2888,8 +2914,10 @@
 
             <LinearLayout
                 android:id="@+id/btnNavHome"
-                android:layout_width="75dp"
-                android:layout_height="match_parent"
+                android:layout_width="wrap_content"
+                android:minWidth="80dp"
+                android:layout_height="wrap_content"
+                android:minHeight="56dp"
                 android:layout_marginHorizontal="0dp"
                 android:gravity="center"
                 android:clickable="true"
@@ -2902,8 +2930,8 @@
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
                     android:gravity="center"
-                    android:paddingStart="12dp"
-                    android:paddingEnd="12dp"
+                    android:paddingStart="4dp"
+                    android:paddingEnd="4dp"
                     android:paddingTop="6dp"
                     android:paddingBottom="6dp">
                     
@@ -2914,7 +2942,7 @@
                         android:src="@drawable/ic_home"
                         app:tint="#808080" />
                         
-                    <TextView
+                    <androidx.appcompat.widget.AppCompatTextView
                         android:id="@+id/textNavHome"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
@@ -2930,8 +2958,10 @@
             <!-- Browse -->
             <LinearLayout
                 android:id="@+id/btnNavBrowse"
-                android:layout_width="75dp"
-                android:layout_height="match_parent"
+                android:layout_width="wrap_content"
+                android:minWidth="80dp"
+                android:layout_height="wrap_content"
+                android:minHeight="56dp"
                 android:layout_marginHorizontal="0dp"
                 android:gravity="center"
                 android:clickable="true"
@@ -2944,8 +2974,8 @@
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
                     android:gravity="center"
-                    android:paddingStart="12dp"
-                    android:paddingEnd="12dp"
+                    android:paddingStart="4dp"
+                    android:paddingEnd="4dp"
                     android:paddingTop="6dp"
                     android:paddingBottom="6dp">
 
@@ -2956,7 +2986,7 @@
                         android:src="@drawable/ic_browse"
                         app:tint="#808080" />
 
-                    <TextView
+                    <androidx.appcompat.widget.AppCompatTextView
                         android:id="@+id/textNavBrowse"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
@@ -2972,8 +3002,10 @@
             <!-- Following -->
             <LinearLayout
                 android:id="@+id/btnNavFollowing"
-                android:layout_width="75dp"
-                android:layout_height="match_parent"
+                android:layout_width="wrap_content"
+                android:minWidth="80dp"
+                android:layout_height="wrap_content"
+                android:minHeight="56dp"
                 android:layout_marginHorizontal="0dp"
                 android:gravity="center"
                 android:clickable="true"
@@ -2986,8 +3018,8 @@
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
                     android:gravity="center"
-                    android:paddingStart="12dp"
-                    android:paddingEnd="12dp"
+                    android:paddingStart="4dp"
+                    android:paddingEnd="4dp"
                     android:paddingTop="6dp"
                     android:paddingBottom="6dp">
 
@@ -2998,7 +3030,7 @@
                         android:src="@drawable/ic_heart_filled"
                         app:tint="#808080" />
 
-                    <TextView
+                    <androidx.appcompat.widget.AppCompatTextView
                         android:id="@+id/textNavFollowing"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
@@ -3014,8 +3046,10 @@
             <!-- Search -->
             <LinearLayout
                 android:id="@+id/btnNavSearch"
-                android:layout_width="75dp"
-                android:layout_height="match_parent"
+                android:layout_width="wrap_content"
+                android:minWidth="80dp"
+                android:layout_height="wrap_content"
+                android:minHeight="56dp"
                 android:layout_marginHorizontal="0dp"
                 android:gravity="center"
                 android:clickable="true"
@@ -3028,8 +3062,8 @@
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
                     android:gravity="center"
-                    android:paddingStart="12dp"
-                    android:paddingEnd="12dp"
+                    android:paddingStart="4dp"
+                    android:paddingEnd="4dp"
                     android:paddingTop="6dp"
                     android:paddingBottom="6dp">
 
@@ -3040,7 +3074,7 @@
                         android:src="@drawable/ic_search"
                         app:tint="#808080" />
 
-                    <TextView
+                    <androidx.appcompat.widget.AppCompatTextView
                         android:id="@+id/textNavSearch"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"

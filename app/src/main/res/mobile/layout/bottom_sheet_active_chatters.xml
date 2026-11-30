@@ -132,32 +132,42 @@
         <LinearLayout
             android:id="@+id/activeChattersGroupingButton"
             android:layout_width="0dp"
-            android:layout_height="32dp"
+            android:layout_height="wrap_content"
+            android:minHeight="40dp"
             android:layout_weight="1"
             android:background="@drawable/bg_sort_button"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingHorizontal="10dp">
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="4dp">
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="6dp"
-                android:text="@string/active_chatters_grouping"
-                android:textColor="#8A8A8A"
-                android:textSize="11sp" />
-
-            <TextView
-                android:id="@+id/activeChattersGroupingLabel"
+            <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
                 android:layout_weight="1"
-                android:ellipsize="end"
-                android:singleLine="true"
-                android:textColor="@color/white"
-                android:textSize="12sp"
-                android:textStyle="bold"
-                tools:text="Role" />
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="@string/active_chatters_grouping"
+                    android:textColor="#8A8A8A"
+                    android:textSize="10sp" />
+
+                <TextView
+                    android:id="@+id/activeChattersGroupingLabel"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:singleLine="true"
+                    android:textColor="@color/white"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    tools:text="Role" />
+            </LinearLayout>
 
             <ImageView
                 android:layout_width="12dp"
@@ -170,33 +180,43 @@
         <LinearLayout
             android:id="@+id/activeChattersSortButton"
             android:layout_width="0dp"
-            android:layout_height="32dp"
+            android:layout_height="wrap_content"
+            android:minHeight="40dp"
             android:layout_marginStart="8dp"
             android:layout_weight="1"
             android:background="@drawable/bg_sort_button"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingHorizontal="10dp">
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="4dp">
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="6dp"
-                android:text="@string/active_chatters_sort"
-                android:textColor="#8A8A8A"
-                android:textSize="11sp" />
-
-            <TextView
-                android:id="@+id/activeChattersSortLabel"
+            <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
                 android:layout_weight="1"
-                android:ellipsize="end"
-                android:singleLine="true"
-                android:textColor="@color/white"
-                android:textSize="12sp"
-                android:textStyle="bold"
-                tools:text="Messages" />
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="@string/active_chatters_sort"
+                    android:textColor="#8A8A8A"
+                    android:textSize="10sp" />
+
+                <TextView
+                    android:id="@+id/activeChattersSortLabel"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:singleLine="true"
+                    android:textColor="@color/white"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    tools:text="Messages" />
+            </LinearLayout>
 
             <ImageView
                 android:layout_width="12dp"

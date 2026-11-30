@@ -23,8 +23,8 @@
             android:layout_height="wrap_content"
             android:orientation="vertical"
             android:gravity="center_horizontal"
-            android:paddingTop="32dp"
-            android:paddingBottom="24dp"
+            android:paddingTop="24dp"
+            android:paddingBottom="18dp"
             android:paddingHorizontal="24dp"
             android:background="@drawable/bg_update_header">
 
@@ -67,6 +67,80 @@
 
         </LinearLayout>
 
+        <!-- Download Progress Section (pinned above scroll area so it is immediately visible) -->
+        <LinearLayout
+            android:id="@+id/progressSection"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingHorizontal="24dp"
+            android:paddingTop="14dp"
+            android:paddingBottom="6dp"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical">
+
+                <TextView
+                    android:id="@+id/progressLabel"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/downloading"
+                    android:textSize="14sp"
+                    android:textColor="#AAAAAA" />
+
+                <TextView
+                    android:id="@+id/progressPercent"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:textSize="14sp"
+                    android:textColor="#53FC18"
+                    android:textStyle="bold" />
+
+            </LinearLayout>
+
+            <!-- Download Stats Row -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:layout_marginTop="4dp"
+                android:gravity="center_vertical">
+
+                <TextView
+                    android:id="@+id/downloadSize"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:textSize="12sp"
+                    android:textColor="#888888" />
+
+                <TextView
+                    android:id="@+id/downloadSpeed"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:textSize="12sp"
+                    android:textColor="#888888" />
+
+            </LinearLayout>
+
+            <ProgressBar
+                android:id="@+id/updateProgressBar"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="match_parent"
+                android:layout_height="8dp"
+                android:layout_marginTop="8dp"
+                android:indeterminate="false"
+                android:max="100"
+                android:progress="0"
+                android:progressDrawable="@drawable/progress_update_download" />
+
+        </LinearLayout>
+
         <!-- Content section (scrollable so buttons always stay visible) -->
         <androidx.core.widget.NestedScrollView
             android:layout_width="match_parent"
@@ -106,78 +180,6 @@
                     android:textColor="#CCCCCC"
                     android:lineSpacingMultiplier="1.4" />
 
-                <!-- Download Progress Section -->
-                <LinearLayout
-                    android:id="@+id/progressSection"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:layout_marginTop="16dp"
-                    android:visibility="gone">
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="horizontal"
-                        android:gravity="center_vertical">
-
-                        <TextView
-                            android:id="@+id/progressLabel"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:text="@string/downloading"
-                            android:textSize="14sp"
-                            android:textColor="#AAAAAA" />
-
-                        <TextView
-                            android:id="@+id/progressPercent"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:textSize="14sp"
-                            android:textColor="#53FC18"
-                            android:textStyle="bold" />
-
-                    </LinearLayout>
-
-                    <!-- Download Stats Row -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="horizontal"
-                        android:layout_marginTop="4dp"
-                        android:gravity="center_vertical">
-
-                        <TextView
-                            android:id="@+id/downloadSize"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:textSize="12sp"
-                            android:textColor="#888888" />
-
-                        <TextView
-                            android:id="@+id/downloadSpeed"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:textSize="12sp"
-                            android:textColor="#888888" />
-
-                    </LinearLayout>
-
-                    <ProgressBar
-                        android:id="@+id/updateProgressBar"
-                        style="?android:attr/progressBarStyleHorizontal"
-                        android:layout_width="match_parent"
-                        android:layout_height="8dp"
-                        android:layout_marginTop="8dp"
-                        android:indeterminate="false"
-                        android:max="100"
-                        android:progress="0"
-                        android:progressDrawable="@drawable/progress_update_download" />
-
-                </LinearLayout>
-
             </LinearLayout>
 
         </androidx.core.widget.NestedScrollView>
@@ -186,30 +188,40 @@
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
-            android:layout_marginTop="16dp"
             android:background="#22FFFFFF" />
 
         <!-- Buttons -->
-        <LinearLayout
+        <androidx.constraintlayout.widget.ConstraintLayout
             android:id="@+id/buttonsContainer"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:padding="16dp"
-            android:gravity="end">
+            android:paddingHorizontal="16dp"
+            android:paddingVertical="12dp">
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnUpdateLater"
                 style="@style/Widget.MaterialComponents.Button.TextButton"
                 android:layout_width="wrap_content"
-                android:layout_height="48dp"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:paddingVertical="10dp"
                 android:focusable="true"
                 android:text="@string/later"
                 android:textColor="#888888"
                 android:textSize="15sp"
                 android:textAllCaps="false"
                 android:letterSpacing="0"
+                android:maxLines="1"
                 android:layout_marginEnd="8dp"
+                app:layout_constrainedWidth="true"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintEnd_toStartOf="@id/btnUpdateNow"
+                app:layout_constraintTop_toTopOf="parent"
+                app:layout_constraintBottom_toBottomOf="parent"
+                app:layout_constraintHorizontal_chainStyle="packed"
+                app:layout_constraintHorizontal_bias="1.0"
                 app:rippleColor="#22FFFFFF"
                 app:strokeColor="@color/selector_tv_focus_stroke"
                 app:strokeWidth="2dp" />
@@ -217,7 +229,12 @@
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnUpdateNow"
                 android:layout_width="wrap_content"
-                android:layout_height="48dp"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:paddingHorizontal="16dp"
+                android:paddingVertical="10dp"
                 android:focusable="true"
                 android:text="@string/update_now"
                 android:textColor="#000000"
@@ -225,18 +242,23 @@
                 android:textStyle="bold"
                 android:textAllCaps="false"
                 android:letterSpacing="0"
-                android:paddingHorizontal="24dp"
+                android:maxLines="1"
+                app:layout_constrainedWidth="true"
+                app:layout_constraintStart_toEndOf="@id/btnUpdateLater"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintTop_toTopOf="parent"
+                app:layout_constraintBottom_toBottomOf="parent"
                 app:backgroundTint="#53FC18"
                 app:cornerRadius="24dp"
                 app:icon="@drawable/ic_download"
                 app:iconSize="18dp"
                 app:iconTint="#000000"
-                app:iconPadding="8dp"
+                app:iconPadding="6dp"
                 app:iconGravity="textStart"
                 app:strokeColor="@color/selector_tv_focus_stroke"
                 app:strokeWidth="2dp" />
 
-        </LinearLayout>
+        </androidx.constraintlayout.widget.ConstraintLayout>
 
     </LinearLayout>
 

@@ -8,7 +8,14 @@
  */
 package dev.xacnio.kciktv.mobile.ui.settings
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
+import android.graphics.Typeface
+import android.widget.ScrollView
+import dev.xacnio.kciktv.shared.util.DiagnosticExportManager
+import dev.xacnio.kciktv.shared.util.DiagnosticLogger
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.os.Build
@@ -37,6 +44,7 @@ import dev.xacnio.kciktv.shared.data.repository.UpdateReleaseSelector
 import dev.xacnio.kciktv.shared.data.repository.UpdateRepository
 import dev.xacnio.kciktv.databinding.ActivityMobilePlayerBinding
 import dev.xacnio.kciktv.shared.util.SupportedLanguages
+import dev.xacnio.kciktv.shared.util.WhatsNewParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -811,6 +819,304 @@ class SettingsPanelManager(
                 getProxyStatusValue(),
                 emojiIcon = "🛡️") {
                 showProxySettingsSheet()
+            }
+
+            // Diagnostics & Logs (available in all builds including Release)
+            addSettingItem(container, null,
+                activity.getString(R.string.settings_diagnostics),
+                activity.getString(R.string.settings_diagnostics_desc),
+                emojiIcon = "🩺") {
+                showDiagnosticsSettings()
+            }
+        }
+    }
+
+    private fun showDiagnosticsSettings() {
+        showDetailSheet(activity.getString(R.string.settings_diagnostics)) { container ->
+            // View Last Crash Report (only if present)
+            if (DiagnosticLogger.hasLastCrashReport()) {
+                addSettingItem(
+                    container,
+                    R.drawable.ic_info,
+                    activity.getString(R.string.diag_view_last_crash),
+                    null
+                ) {
+                    showLastCrashDialog()
+                }
+            }
+
+            // View Recent Logs
+            addSettingItem(
+                container,
+                R.drawable.ic_info,
+                activity.getString(R.string.diag_view_logs),
+                null
+            ) {
+                showRecentLogsDialog()
+            }
+
+            // Save Logs to File Toggle
+            addToggleSetting(
+                container,
+                R.drawable.ic_settings,
+                activity.getString(R.string.diag_file_logging),
+                activity.getString(R.string.diag_file_logging_desc),
+                prefs.diagFileLoggingEnabled
+            ) { isEnabled ->
+                prefs.diagFileLoggingEnabled = isEnabled
+                DiagnosticLogger.setFileLoggingEnabled(isEnabled)
+            }
+
+            // UI Stall Detector Toggle
+            addToggleSetting(
+                container,
+                R.drawable.ic_settings,
+                activity.getString(R.string.diag_stall_detector),
+                activity.getString(R.string.diag_stall_detector_desc),
+                prefs.diagStallDetectorEnabled
+            ) { isEnabled ->
+                prefs.diagStallDetectorEnabled = isEnabled
+                DiagnosticLogger.setStallDetectorEnabled(isEnabled)
+            }
+
+            // Save Debug Bundle to Downloads
+            addSettingItem(
+                container,
+                R.drawable.ic_download,
+                activity.getString(R.string.diag_save_bundle),
+                null
+            ) {
+                saveDiagnosticBundleToDownloads()
+            }
+
+            // Share Debug Bundle
+            addSettingItem(
+                container,
+                null,
+                activity.getString(R.string.diag_share_bundle),
+                null,
+                emojiIcon = "📤"
+            ) {
+                shareDiagnosticBundle()
+            }
+
+            // Export Settings Config (JSON)
+            addSettingItem(
+                container,
+                R.drawable.ic_download,
+                activity.getString(R.string.diag_export_config),
+                null
+            ) {
+                exportConfigToDownloads()
+            }
+
+            // Import Settings Config (JSON)
+            addSettingItem(
+                container,
+                R.drawable.ic_restore,
+                activity.getString(R.string.diag_import_config),
+                null
+            ) {
+                activity.launchConfigImportPicker()
+            }
+
+            // Clear Logs and Crash Data
+            addSettingItem(
+                container,
+                null,
+                activity.getString(R.string.diag_clear_logs),
+                null,
+                emojiIcon = "🗑️"
+            ) {
+                DiagnosticLogger.clearAllLogs()
+                Toast.makeText(activity, activity.getString(R.string.diag_logs_cleared), Toast.LENGTH_SHORT).show()
+                detailDialog?.dismiss()
+                showDiagnosticsSettings()
+            }
+        }
+    }
+
+    private fun buildMonospaceScrollView(initialText: String): Pair<ScrollView, TextView> {
+        val palette = ThemeEngine.resolve(activity, prefs)
+        val pad = (16 * activity.resources.displayMetrics.density).toInt()
+        val textView = TextView(activity).apply {
+            text = initialText
+            typeface = Typeface.MONOSPACE
+            textSize = 11f
+            setTextColor(palette.textPrimary)
+            setTextIsSelectable(true)
+            setPadding(pad, pad, pad, pad)
+        }
+        val scrollView = ScrollView(activity).apply {
+            addView(
+                textView,
+                ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            )
+        }
+        return scrollView to textView
+    }
+
+    private fun copyTextToClipboard(label: String, text: String) {
+        val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+        Toast.makeText(activity, activity.getString(R.string.diag_copied), Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showLastCrashDialog() {
+        val report = DiagnosticLogger.getLastCrashReport()
+        val displayText = if (!report.isNullOrBlank()) report else activity.getString(R.string.diag_no_crash)
+        val (scrollView, textView) = buildMonospaceScrollView(displayText)
+
+        val builder = AlertDialog.Builder(activity)
+            .setTitle(activity.getString(R.string.diag_view_last_crash))
+            .setView(scrollView)
+            .setPositiveButton(android.R.string.copy) { _, _ ->
+                copyTextToClipboard("KCIKTV Crash Report", textView.text.toString())
+            }
+            .setNeutralButton(R.string.clip_share) { _, _ ->
+                shareTextFile("kciktv-last-crash.txt", textView.text.toString())
+            }
+            .setNegativeButton(R.string.close, null)
+
+        showThemedAlertDialog(builder)
+    }
+
+    private fun showRecentLogsDialog() {
+        val initialLogs = DiagnosticLogger.getRecentLogs(300).ifBlank {
+            activity.getString(R.string.diag_no_logs)
+        }
+        val (scrollView, textView) = buildMonospaceScrollView(initialLogs)
+
+        val builder = AlertDialog.Builder(activity)
+            .setTitle(activity.getString(R.string.diag_view_logs))
+            .setView(scrollView)
+            .setPositiveButton(android.R.string.copy) { _, _ ->
+                copyTextToClipboard("KCIKTV Logs", textView.text.toString())
+            }
+            .setNeutralButton(R.string.refresh, null)
+            .setNegativeButton(R.string.clear_action, null)
+
+        val dialog = showThemedAlertDialog(builder)
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setOnClickListener {
+            textView.text = DiagnosticLogger.getRecentLogs(300).ifBlank {
+                activity.getString(R.string.diag_no_logs)
+            }
+        }
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setOnClickListener {
+            DiagnosticLogger.clearAllLogs()
+            textView.text = activity.getString(R.string.diag_no_logs)
+            Toast.makeText(activity, activity.getString(R.string.diag_logs_cleared), Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun saveDiagnosticBundleToDownloads() {
+        activity.lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                val bundle = DiagnosticExportManager.buildDiagnosticBundle(activity, prefs)
+                DiagnosticExportManager.saveToDownloads(
+                    activity,
+                    DiagnosticExportManager.defaultBundleFileName(),
+                    "text/plain",
+                    bundle
+                )
+            }
+            result.onSuccess { path ->
+                Toast.makeText(activity, activity.getString(R.string.diag_saved_to, path), Toast.LENGTH_LONG).show()
+            }.onFailure { err ->
+                Toast.makeText(
+                    activity,
+                    activity.getString(R.string.diag_save_failed, err.message ?: err.javaClass.simpleName),
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
+    private fun shareDiagnosticBundle() {
+        activity.lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                val bundle = DiagnosticExportManager.buildDiagnosticBundle(activity, prefs)
+                DiagnosticExportManager.prepareShareUri(
+                    activity,
+                    DiagnosticExportManager.defaultBundleFileName(),
+                    bundle
+                )
+            }
+            result.onSuccess { uri ->
+                try {
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    activity.startActivity(Intent.createChooser(shareIntent, activity.getString(R.string.share_via)))
+                } catch (e: Exception) {
+                    Toast.makeText(
+                        activity,
+                        activity.getString(R.string.diag_save_failed, e.message ?: e.javaClass.simpleName),
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }.onFailure { err ->
+                Toast.makeText(
+                    activity,
+                    activity.getString(R.string.diag_save_failed, err.message ?: err.javaClass.simpleName),
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
+    private fun shareTextFile(fileName: String, content: String) {
+        activity.lifecycleScope.launch {
+            val result = DiagnosticExportManager.prepareShareUri(activity, fileName, content)
+            result.onSuccess { uri ->
+                try {
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    activity.startActivity(Intent.createChooser(shareIntent, activity.getString(R.string.share_via)))
+                } catch (e: Exception) {
+                    Toast.makeText(
+                        activity,
+                        activity.getString(R.string.diag_save_failed, e.message ?: e.javaClass.simpleName),
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }.onFailure { err ->
+                Toast.makeText(
+                    activity,
+                    activity.getString(R.string.diag_save_failed, err.message ?: err.javaClass.simpleName),
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
+    private fun exportConfigToDownloads() {
+        activity.lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                val json = DiagnosticExportManager.buildConfigJson(activity, prefs)
+                DiagnosticExportManager.saveToDownloads(
+                    activity,
+                    DiagnosticExportManager.defaultConfigFileName(),
+                    "application/json",
+                    json
+                )
+            }
+            result.onSuccess { path ->
+                Toast.makeText(activity, activity.getString(R.string.diag_saved_to, path), Toast.LENGTH_LONG).show()
+            }.onFailure { err ->
+                Toast.makeText(
+                    activity,
+                    activity.getString(R.string.diag_save_failed, err.message ?: err.javaClass.simpleName),
+                    Toast.LENGTH_LONG
+                ).show()
             }
         }
     }
@@ -1946,8 +2252,10 @@ class SettingsPanelManager(
                     val newVersion = UpdateReleaseSelector.normalizeVersion(releaseTag)
 
                     if (UpdateReleaseSelector.isNewerRelease(currentVersion, releaseTag)) {
+                        val friendlyNotes = updateRepository.getFriendlyReleaseNotes(activity, release)
+                        if (activity.isFinishing || activity.isDestroyed) return@launch
                         try {
-                            showModernUpdateDialog(release, currentVersion, newVersion)
+                            showModernUpdateDialog(release, currentVersion, newVersion, friendlyNotes)
                         } catch (uiError: Exception) {
                             android.util.Log.e("SettingsPanelManager", "Failed to render update dialog for $releaseTag", uiError)
                             if (!isSilent) {
@@ -1995,7 +2303,8 @@ class SettingsPanelManager(
     private fun showModernUpdateDialog(
         release: dev.xacnio.kciktv.shared.data.model.GithubRelease,
         currentVersion: String,
-        newVersion: String
+        newVersion: String,
+        friendlyNotes: String = release.safeBody
     ) {
         activeUpdateJob?.cancel()
         activeUpdateJob = null
@@ -2043,16 +2352,9 @@ class SettingsPanelManager(
         titleView.text = activity.getString(R.string.update_available_title)
         versionView.text = activity.getString(R.string.update_version_format, currentVersion, newVersion)
 
-        // Parse and format changelog (markdown body from GitHub)
-        val changelog = release.safeBody.trim()
-        if (changelog.isNotEmpty()) {
-            // Simple markdown parsing for bullet points
-            val formattedChangelog = changelog
-                .replace(Regex("^#+\\s*(.+)$", RegexOption.MULTILINE), "$1")  // Remove markdown headers
-                .replace(Regex("^[-*]\\s*", RegexOption.MULTILINE), "• ")     // Convert bullets
-                .replace(Regex("\\*\\*(.+?)\\*\\*"), "$1")                     // Remove bold
-                .replace(Regex("\\*(.+?)\\*"), "$1")                           // Remove italic
-                .trim()
+        // Parse and format user-friendly changelog (falling back to GitHub release body)
+        val formattedChangelog = WhatsNewParser.formatForDialog(friendlyNotes)
+        if (formattedChangelog.isNotEmpty()) {
             changelogView.text = formattedChangelog
         } else {
             changelogView.text = activity.getString(R.string.update_available_msg, newVersion)

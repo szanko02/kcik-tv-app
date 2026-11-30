@@ -55,6 +55,30 @@
             android:background="@color/black"
             android:elevation="1dp" />
 
+        <!-- Offline Channel Past Broadcasts CTA -->
+        <TextView
+            android:id="@+id/btnOfflineOpenChannel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|center_horizontal"
+            android:layout_marginTop="16dp"
+            android:layout_marginBottom="48dp"
+            android:background="@drawable/bg_button_primary"
+            android:clickable="true"
+            android:elevation="3dp"
+            android:focusable="true"
+            android:focusableInTouchMode="false"
+            android:gravity="center"
+            android:maxLines="1"
+            android:minHeight="48dp"
+            android:paddingHorizontal="24dp"
+            android:paddingVertical="12dp"
+            android:text="@string/tv_past_broadcasts"
+            android:textColor="#000000"
+            android:textSize="15sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
         <!-- Channel Number Input Overlay (Top Right) -->
         <LinearLayout
             android:id="@+id/channelInputOverlay"
@@ -435,6 +459,46 @@
                 android:textColor="@color/white"
                 android:textSize="11sp"
                 android:textStyle="bold"
+                android:layout_marginTop="8dp"
+                android:alpha="0.9" />
+        </LinearLayout>
+
+        <!-- Channel Profile Button -->
+        <LinearLayout
+            android:id="@+id/btnQuickMenuChannel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:orientation="vertical"
+            android:gravity="center"
+            android:paddingHorizontal="10dp"
+            android:focusable="true"
+            android:focusableInTouchMode="false"
+            android:clickable="true"
+            android:background="@android:color/transparent"
+            android:defaultFocusHighlightEnabled="false">
+
+            <FrameLayout
+                android:layout_width="56dp"
+                android:layout_height="56dp"
+                android:background="@drawable/quick_menu_selection_bg"
+                android:duplicateParentState="true">
+                <ImageView
+                    android:layout_width="28dp"
+                    android:layout_height="28dp"
+                    android:layout_gravity="center"
+                    android:src="@drawable/ic_person"
+                    android:tint="@color/white" />
+            </FrameLayout>
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/tv_channel_profile"
+                android:textColor="@color/white"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:maxLines="1"
                 android:layout_marginTop="8dp"
                 android:alpha="0.9" />
         </LinearLayout>
@@ -1641,6 +1705,20 @@
         </LinearLayout>
     </FrameLayout>
 
+    <!-- TV VOD Transport Controls Overlay -->
+    <include
+        android:id="@+id/tvVodControlsInclude"
+        layout="@layout/layout_tv_vod_controls"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <!-- TV Channel Profile & Past Broadcasts Overlay -->
+    <include
+        android:id="@+id/tvChannelProfileInclude"
+        layout="@layout/layout_tv_channel_profile"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
     <!-- 10. Mature Content Warning Overlay -->
     <LinearLayout
         android:id="@+id/matureWarningOverlay"
@@ -1662,8 +1740,10 @@
             android:layout_marginBottom="32dp" />
 
         <TextView
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:paddingHorizontal="32dp"
+            android:gravity="center"
             android:text="@string/mature_content_warning"
             android:textColor="@color/white"
             android:textSize="36sp"
@@ -1687,8 +1767,11 @@
 
             <Button
                 android:id="@+id/btnMatureAccept"
-                android:layout_width="220dp"
-                android:layout_height="64dp"
+                android:layout_width="wrap_content"
+                android:minWidth="220dp"
+                android:layout_height="wrap_content"
+                android:minHeight="64dp"
+                android:paddingHorizontal="20dp"
                 android:text="@string/im_plus_18"
                 android:textAllCaps="false"
                 android:background="@drawable/bg_button_mature_accept"
@@ -1701,8 +1784,11 @@
 
             <Button
                 android:id="@+id/btnMatureExit"
-                android:layout_width="180dp"
-                android:layout_height="64dp"
+                android:layout_width="wrap_content"
+                android:minWidth="180dp"
+                android:layout_height="wrap_content"
+                android:minHeight="64dp"
+                android:paddingHorizontal="20dp"
                 android:text="@string/exit"
                 android:textAllCaps="false"
                 android:background="@drawable/bg_button_mature_exit"

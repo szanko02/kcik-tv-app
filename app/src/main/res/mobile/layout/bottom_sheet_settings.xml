@@ -31,11 +31,13 @@
     <LinearLayout
         android:id="@+id/settingQuality"
         android:layout_width="match_parent"
-        android:layout_height="56dp"
+        android:layout_height="wrap_content"
+        android:minHeight="56dp"
         android:background="@drawable/bg_item_ripple"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="16dp">
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="10dp">
 
         <ImageView
             android:layout_width="24dp"
@@ -77,11 +79,13 @@
     <LinearLayout
         android:id="@+id/settingDynamicQuality"
         android:layout_width="match_parent"
-        android:layout_height="64dp"
+        android:layout_height="wrap_content"
+        android:minHeight="64dp"
         android:background="@drawable/bg_item_ripple"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="16dp">
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="10dp">
 
         <ImageView
             android:layout_width="24dp"
@@ -209,11 +213,13 @@
     <LinearLayout
         android:id="@+id/settingTheme"
         android:layout_width="match_parent"
-        android:layout_height="56dp"
+        android:layout_height="wrap_content"
+        android:minHeight="56dp"
         android:background="@drawable/bg_item_ripple"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="16dp">
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="10dp">
 
         <ImageView
             android:layout_width="24dp"
@@ -262,11 +268,13 @@
     <LinearLayout
         android:id="@+id/settingAppLanguage"
         android:layout_width="match_parent"
-        android:layout_height="56dp"
+        android:layout_height="wrap_content"
+        android:minHeight="56dp"
         android:background="@drawable/bg_item_ripple"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="16dp">
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="10dp">
 
         <ImageView
             android:layout_width="24dp"
@@ -328,11 +336,13 @@
     <LinearLayout
         android:id="@+id/settingBlerp"
         android:layout_width="match_parent"
-        android:layout_height="64dp"
+        android:layout_height="wrap_content"
+        android:minHeight="64dp"
         android:background="@drawable/bg_item_ripple"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="16dp">
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="10dp">
 
         <ImageView
             android:layout_width="24dp"
@@ -398,11 +408,13 @@
     <LinearLayout
         android:id="@+id/settingChatRefresh"
         android:layout_width="match_parent"
-        android:layout_height="56dp"
+        android:layout_height="wrap_content"
+        android:minHeight="56dp"
         android:background="@drawable/bg_item_ripple"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="16dp">
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="10dp">
 
         <ImageView
             android:layout_width="24dp"
@@ -444,11 +456,13 @@
     <LinearLayout
         android:id="@+id/settingCheckUpdate"
         android:layout_width="match_parent"
-        android:layout_height="56dp"
+        android:layout_height="wrap_content"
+        android:minHeight="56dp"
         android:background="@drawable/bg_item_ripple"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="16dp">
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="10dp">
 
         <ImageView
             android:layout_width="24dp"
@@ -476,11 +490,13 @@
     <LinearLayout
         android:id="@+id/settingWhatsNew"
         android:layout_width="match_parent"
-        android:layout_height="56dp"
+        android:layout_height="wrap_content"
+        android:minHeight="56dp"
         android:background="@drawable/bg_item_ripple"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="16dp">
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="10dp">
 
         <TextView
             android:layout_width="24dp"
@@ -510,11 +526,13 @@
     <LinearLayout
         android:id="@+id/settingAbout"
         android:layout_width="match_parent"
-        android:layout_height="56dp"
+        android:layout_height="wrap_content"
+        android:minHeight="56dp"
         android:background="@drawable/bg_item_ripple"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="16dp">
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="10dp">
 
         <ImageView
             android:layout_width="24dp"

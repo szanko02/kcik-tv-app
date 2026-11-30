@@ -20,6 +20,7 @@ object PreloadCache {
     var categories: List<TopCategory>? = null
     var featuredStreams: ChannelListData? = null
     var followingStreams: List<ChannelItem>? = null
+    @Volatile var followingStreamsNextCursor: String? = null
     var isAuthValid: Boolean? = null
 
     /**
@@ -38,6 +39,7 @@ object PreloadCache {
         categories = null
         featuredStreams = null
         followingStreams = null
+        followingStreamsNextCursor = null
         isAuthValid = null
         // followingStreamsForTab is intentionally NOT cleared here — it persists for the
         // lifetime of the session so the following tab always has a warm start.

@@ -81,7 +81,24 @@ object RetrofitClient {
         }
         .addInterceptor { chain ->
             val request = chain.request()
-            val response = chain.proceed(request)
+            val startNs = System.nanoTime()
+            val response = try {
+                chain.proceed(request)
+            } catch (e: java.io.IOException) {
+                val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+                dev.xacnio.kciktv.shared.util.DiagnosticLogger.w(
+                    "HTTP",
+                    "${request.method} ${request.url.host}${request.url.encodedPath} -> ${e.javaClass.simpleName} (${elapsedMs}ms)"
+                )
+                throw e
+            }
+            if (!response.isSuccessful) {
+                val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+                dev.xacnio.kciktv.shared.util.DiagnosticLogger.w(
+                    "HTTP",
+                    "${request.method} ${request.url.host}${request.url.encodedPath} -> ${response.code} (${elapsedMs}ms)"
+                )
+            }
             if (response.code == 401 && !dev.xacnio.kciktv.shared.data.mock.MockConfig.enabled) {
                 val authHeader = request.header("Authorization")
                 val host = request.url.host

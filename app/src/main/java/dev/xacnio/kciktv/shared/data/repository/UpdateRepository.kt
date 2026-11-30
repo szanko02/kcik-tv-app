@@ -8,18 +8,25 @@
  */
 package dev.xacnio.kciktv.shared.data.repository
 
+import android.content.Context
 import dev.xacnio.kciktv.shared.data.api.GithubApiService
 import dev.xacnio.kciktv.shared.data.api.RetrofitClient
 import dev.xacnio.kciktv.shared.data.model.GithubRelease
+import dev.xacnio.kciktv.shared.util.WhatsNewParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 class UpdateRepository(
     private val githubService: GithubApiService = RetrofitClient.githubService,
@@ -31,18 +38,30 @@ class UpdateRepository(
         val fetchedAtMs: Long
     )
 
+    private val notesHttpClient: OkHttpClient by lazy {
+        httpClient.newBuilder()
+            .callTimeout(8, TimeUnit.SECONDS)
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .build()
+    }
+
     companion object {
         private const val TAG = "UpdateRepository"
         const val REPO_OWNER = "szanko02"
         const val REPO_NAME = "kcik-tv-app"
         internal const val CACHE_TTL_MS = 30_000L
+        internal const val WHATS_NEW_ASSET_NAME = "whats-new.md"
+        internal const val MAX_WHATS_NEW_BYTES = 64 * 1024
 
         @Volatile
         private var sharedCache: CacheEntry? = null
         private val fetchMutex = Mutex()
+        private val remoteNotesCache = ConcurrentHashMap<String, String>()
 
         internal fun clearCacheForTesting() {
             sharedCache = null
+            remoteNotesCache.clear()
         }
     }
 
@@ -73,6 +92,88 @@ class UpdateRepository(
             safeLogE("getAllReleases failed for $REPO_OWNER/$REPO_NAME", e)
             Result.failure(e)
         }
+    }
+
+    suspend fun getFriendlyReleaseNotes(
+        context: Context,
+        release: GithubRelease
+    ): String = withContext(Dispatchers.IO) {
+        val tag = release.safeTagName
+        WhatsNewParser.getBundledNotesForVersion(context, tag)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { return@withContext it }
+
+        val notesAsset = release.safeAssets.firstOrNull {
+            it.safeName.equals(WHATS_NEW_ASSET_NAME, ignoreCase = true)
+        }
+        val assetUrl = notesAsset?.safeDownloadUrl?.trim().orEmpty()
+        if (assetUrl.isNotEmpty() && isAllowedGithubAssetUrl(assetUrl)) {
+            remoteNotesCache[assetUrl]?.takeIf { it.isNotBlank() }?.let { return@withContext it }
+            val downloaded = try {
+                fetchRemoteWhatsNew(assetUrl, tag)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                safeLogW("Failed to fetch $WHATS_NEW_ASSET_NAME for $tag: ${e.javaClass.simpleName}: ${e.message}")
+                null
+            }
+            if (!downloaded.isNullOrBlank()) {
+                remoteNotesCache[assetUrl] = downloaded
+                return@withContext downloaded
+            }
+        }
+
+        release.safeBody
+    }
+
+    internal fun isAllowedGithubAssetUrl(rawUrl: String): Boolean {
+        val parsed = rawUrl.trim().toHttpUrlOrNull() ?: return false
+        if (!parsed.isHttps) return false
+        val host = parsed.host.lowercase()
+        return host == "github.com" ||
+            host.endsWith(".github.com") ||
+            host == "githubusercontent.com" ||
+            host.endsWith(".githubusercontent.com")
+    }
+
+    private fun fetchRemoteWhatsNew(url: String, tag: String): String? {
+        val request = Request.Builder()
+            .url(url)
+            .header("Accept", "text/markdown, text/plain;q=0.9, */*;q=0.5")
+            .build()
+        notesHttpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return null
+            val body = response.body ?: return null
+            val rawText = body.byteStream().use { stream ->
+                readBoundedUtf8(stream, MAX_WHATS_NEW_BYTES)
+            }.trim()
+            if (rawText.isEmpty()) return null
+
+            val sections = WhatsNewParser.parseSections(rawText)
+            if (sections.isNotEmpty()) {
+                val normalizedTag = WhatsNewParser.normalizeVersion(tag)
+                val matched = sections[normalizedTag]?.takeIf { it.isNotBlank() }
+                    ?: sections.entries.firstOrNull { it.key.equals(normalizedTag, ignoreCase = true) }
+                        ?.value
+                        ?.takeIf { it.isNotBlank() }
+                if (matched != null) return matched
+            }
+            return rawText
+        }
+    }
+
+    private fun readBoundedUtf8(stream: InputStream, maxBytes: Int): String {
+        val buffer = ByteArray(4096)
+        val out = ByteArrayOutputStream()
+        var total = 0
+        while (total < maxBytes) {
+            val toRead = minOf(buffer.size, maxBytes - total)
+            val read = stream.read(buffer, 0, toRead)
+            if (read <= 0) break
+            out.write(buffer, 0, read)
+            total += read
+        }
+        return out.toString(Charsets.UTF_8.name())
     }
 
     private suspend fun fetchReleasesWithCacheAndFallback(

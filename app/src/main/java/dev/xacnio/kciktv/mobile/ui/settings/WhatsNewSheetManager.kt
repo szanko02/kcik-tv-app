@@ -33,7 +33,10 @@ import dev.xacnio.kciktv.shared.data.repository.UpdateRepository
 import dev.xacnio.kciktv.shared.ui.theme.AppThemePalette
 import dev.xacnio.kciktv.shared.ui.theme.MaterialYouPalette
 import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
+import dev.xacnio.kciktv.shared.util.WhatsNewParser
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class WhatsNewSheetManager(
     private val activity: MobilePlayerActivity,
@@ -52,10 +55,14 @@ class WhatsNewSheetManager(
         if (isAutoPopup) {
             activity.lifecycleScope.launch {
                 val result = repository.getAllReleases()
+                val bundled = withContext(Dispatchers.IO) {
+                    WhatsNewParser.loadBundledSections(activity)
+                }
                 if (activity.isFinishing || activity.isDestroyed) return@launch
                 if (result.isSuccess) {
                     val currentVer = BuildConfig.VERSION_NAME
-                    val unseen = unseenReleases(result.getOrNull().orEmpty(), currentVer)
+                    val enriched = applyBundledNotes(result.getOrNull().orEmpty(), bundled)
+                    val unseen = unseenReleases(enriched, currentVer)
                         ?: return@launch // No release for this build
 
                     if (unseen.isEmpty()) {
@@ -70,6 +77,39 @@ class WhatsNewSheetManager(
         } else {
             // Manual open: show immediately and fetch
             createAndShowDialog(null, false)
+        }
+    }
+
+    private fun applyBundledNotes(
+        releases: List<GithubRelease>,
+        bundled: Map<String, String>
+    ): List<GithubRelease> {
+        if (bundled.isEmpty()) return releases
+        return releases.map { release ->
+            val normalized = WhatsNewParser.normalizeVersion(release.safeTagName)
+            val friendlyBody = bundled[normalized]?.takeIf { it.isNotBlank() }
+                ?: bundled.entries.firstOrNull { it.key.equals(normalized, ignoreCase = true) }
+                    ?.value
+                    ?.takeIf { it.isNotBlank() }
+            if (friendlyBody != null) {
+                release.copy(body = friendlyBody)
+            } else {
+                release
+            }
+        }
+    }
+
+    private fun bundledFallbackReleases(bundled: Map<String, String>): List<GithubRelease> {
+        return bundled.entries.mapNotNull { (version, notes) ->
+            if (version.isBlank() || notes.isBlank()) return@mapNotNull null
+            GithubRelease(
+                tagName = "v$version",
+                name = "v$version",
+                prerelease = version.contains("-", ignoreCase = true),
+                publishedAt = null,
+                assets = emptyList(),
+                body = notes
+            )
         }
     }
 
@@ -166,13 +206,19 @@ class WhatsNewSheetManager(
             progressBar.visibility = View.VISIBLE
             activity.lifecycleScope.launch {
                 val result = repository.getAllReleases()
+                val bundled = withContext(Dispatchers.IO) {
+                    WhatsNewParser.loadBundledSections(activity)
+                }
                 if (activity.isFinishing || activity.isDestroyed) return@launch
                 val latestPalette = ThemeEngine.resolve(activity, activity.prefs)
                 webView.setBackgroundColor(latestPalette.surface)
                 if (result.isSuccess) {
-                    var releases = result.getOrNull().orEmpty()
-                        .filter { it.safeTagName.isNotBlank() }
-                        .sortedByDescending { it.safePublishedAt }
+                    var releases = applyBundledNotes(
+                        result.getOrNull().orEmpty()
+                            .filter { it.safeTagName.isNotBlank() }
+                            .sortedByDescending { it.safePublishedAt },
+                        bundled
+                    )
 
                     val currentVer = BuildConfig.VERSION_NAME
                     val startIndex = releases.indexOfFirst { matchesVersion(it, currentVer) }
@@ -187,8 +233,13 @@ class WhatsNewSheetManager(
                     }
                     webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
                 } else {
-                    val errorHtml = generateEmptyHtml(activity.getString(R.string.update_check_failed), latestPalette)
-                    webView.loadDataWithBaseURL(null, errorHtml, "text/html", "UTF-8", null)
+                    val offlineReleases = bundledFallbackReleases(bundled)
+                    val html = if (offlineReleases.isNotEmpty()) {
+                        generateHtml(offlineReleases, latestPalette)
+                    } else {
+                        generateEmptyHtml(activity.getString(R.string.update_check_failed), latestPalette)
+                    }
+                    webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
                 }
                 progressBar.visibility = View.GONE
             }

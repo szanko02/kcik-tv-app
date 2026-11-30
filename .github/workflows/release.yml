@@ -172,6 +172,35 @@ jobs:
             echo "${DELIM}"
           } >> "$GITHUB_OUTPUT"
 
+          python3 - "$VERSION" "$VERSION_BASE" << 'PYEOF'
+          import os, re, sys
+
+          version = sys.argv[1]
+          base_version = sys.argv[2]
+          path = "WHATS_NEW.md"
+          if not os.path.exists(path):
+              sys.exit(0)
+
+          with open(path, "r", encoding="utf-8") as f:
+              text = f.read().replace("\r\n", "\n")
+
+          sections = re.split(r'(?m)^## \[([^\]]+)\].*$', text)
+          pairs = [(sections[i].strip(), sections[i + 1].strip()) for i in range(1, len(sections) - 1, 2)]
+
+          chosen = ""
+          for target in (version, f"v{version}", base_version):
+              for hdr, body in pairs:
+                  if hdr.lower() == target.lower() and body:
+                      chosen = body
+                      break
+              if chosen:
+                  break
+
+          if chosen:
+              with open("whats-new.md", "w", encoding="utf-8") as out:
+                  out.write(chosen + "\n")
+          PYEOF
+
       - name: Build Signed Release APK
         id: signed_apk
         if: steps.meta.outputs.has_signing_key == 'true'
@@ -204,6 +233,20 @@ jobs:
           mv app/build/outputs/apk/debug/app-debug.apk "$DEST"
           echo "apk_path=$DEST" >> "$GITHUB_OUTPUT"
 
+      - name: Prepare Release Files
+        id: release_files
+        run: |
+          APK_PATH="${{ steps.signed_apk.outputs.apk_path || steps.debug_apk.outputs.apk_path }}"
+          DELIM="EOF_$(openssl rand -hex 16)"
+          {
+            echo "files<<${DELIM}"
+            echo "$APK_PATH"
+            if [ -s "whats-new.md" ]; then
+              echo "whats-new.md"
+            fi
+            echo "${DELIM}"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Create Release
         id: create_release
         uses: softprops/action-gh-release@v2
@@ -214,7 +257,7 @@ jobs:
           name: KCIKTV ${{ steps.meta.outputs.tag_name }}
           draft: false
           prerelease: ${{ steps.meta.outputs.is_prerelease }}
-          files: ${{ steps.signed_apk.outputs.apk_path || steps.debug_apk.outputs.apk_path }}
+          files: ${{ steps.release_files.outputs.files }}
           body: ${{ steps.meta.outputs.notes }}
           generate_release_notes: ${{ steps.meta.outputs.notes == '' }}
 

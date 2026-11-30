@@ -32,13 +32,15 @@
     <LinearLayout
         android:id="@+id/categoryPlayer"
         android:layout_width="match_parent"
-        android:layout_height="64dp"
+        android:layout_height="wrap_content"
+        android:minHeight="64dp"
         android:background="@drawable/bg_item_ripple"
         android:clickable="true"
         android:focusable="true"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="20dp">
+        android:paddingHorizontal="20dp"
+        android:paddingVertical="12dp">
 
         <ImageView
             android:layout_width="28dp"
@@ -80,13 +82,15 @@
     <LinearLayout
         android:id="@+id/categoryAppearance"
         android:layout_width="match_parent"
-        android:layout_height="64dp"
+        android:layout_height="wrap_content"
+        android:minHeight="64dp"
         android:background="@drawable/bg_item_ripple"
         android:clickable="true"
         android:focusable="true"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="20dp">
+        android:paddingHorizontal="20dp"
+        android:paddingVertical="12dp">
 
         <ImageView
             android:layout_width="28dp"
@@ -128,13 +132,15 @@
     <LinearLayout
         android:id="@+id/categoryThirdParty"
         android:layout_width="match_parent"
-        android:layout_height="64dp"
+        android:layout_height="wrap_content"
+        android:minHeight="64dp"
         android:background="@drawable/bg_item_ripple"
         android:clickable="true"
         android:focusable="true"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="20dp">
+        android:paddingHorizontal="20dp"
+        android:paddingVertical="12dp">
 
         <ImageView
             android:layout_width="28dp"
@@ -176,13 +182,15 @@
     <LinearLayout
         android:id="@+id/categoryApp"
         android:layout_width="match_parent"
-        android:layout_height="64dp"
+        android:layout_height="wrap_content"
+        android:minHeight="64dp"
         android:background="@drawable/bg_item_ripple"
         android:clickable="true"
         android:focusable="true"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="20dp">
+        android:paddingHorizontal="20dp"
+        android:paddingVertical="12dp">
 
         <ImageView
             android:layout_width="28dp"
@@ -224,13 +232,15 @@
     <LinearLayout
         android:id="@+id/categoryAdvanced"
         android:layout_width="match_parent"
-        android:layout_height="64dp"
+        android:layout_height="wrap_content"
+        android:minHeight="64dp"
         android:background="@drawable/bg_item_ripple"
         android:clickable="true"
         android:focusable="true"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="20dp">
+        android:paddingHorizontal="20dp"
+        android:paddingVertical="12dp">
 
         <ImageView
             android:layout_width="28dp"
@@ -272,13 +282,15 @@
     <LinearLayout
         android:id="@+id/categoryDeveloper"
         android:layout_width="match_parent"
-        android:layout_height="64dp"
+        android:layout_height="wrap_content"
+        android:minHeight="64dp"
         android:background="@drawable/bg_item_ripple"
         android:clickable="true"
         android:focusable="true"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingHorizontal="20dp"
+        android:paddingVertical="12dp"
         android:visibility="gone">
 
         <ImageView

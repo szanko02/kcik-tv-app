@@ -139,6 +139,7 @@ class LauncherActivity : FragmentActivity() {
                     // Skip token validation in mock mode — fake token must not be sent to the real API
                     PreloadCache.isAuthValid = true
                     PreloadCache.followingStreams = emptyList()
+                    PreloadCache.followingStreamsNextCursor = null
                 } else if (prefs.isLoggedIn) {
                     Log.d("Preload", "Launcher - Starting Auth & Following Check")
                     try {
@@ -150,31 +151,38 @@ class LauncherActivity : FragmentActivity() {
                             // If auth is valid, preload following immediately
                             try {
                                 val followingResponse = repository.getFollowingLiveStreams(prefs.authToken!!)
-                                PreloadCache.followingStreams = followingResponse.getOrNull()?.channels ?: emptyList()
-                                Log.d("Preload", "Launcher - Following Count: ${PreloadCache.followingStreams?.size}")
+                                val followingData = followingResponse.getOrNull()
+                                PreloadCache.followingStreams = followingData?.channels ?: emptyList()
+                                PreloadCache.followingStreamsNextCursor = followingData?.nextCursor
+                                Log.d("Preload", "Launcher - Following Count: ${PreloadCache.followingStreams?.size}, nextCursor=${PreloadCache.followingStreamsNextCursor != null}")
                             } catch (e: Exception) {
                                 Log.e("Preload", "Launcher - Following pre-fetch failed", e)
                                 PreloadCache.followingStreams = emptyList()
+                                PreloadCache.followingStreamsNextCursor = null
                             }
                         } else if (response.code() == 401) {
                             Log.w("Preload", "Launcher - Auth unauthorized (401), clearing prefs")
                             prefs.clearAuth()
                             PreloadCache.isAuthValid = false
                             PreloadCache.followingStreams = emptyList()
+                            PreloadCache.followingStreamsNextCursor = null
                         } else {
                             Log.w("Preload", "Launcher - Auth check transient HTTP ${response.code()}, preserving local auth")
                             PreloadCache.isAuthValid = true
                             PreloadCache.followingStreams = emptyList()
+                            PreloadCache.followingStreamsNextCursor = null
                         }
                     } catch (e: Exception) {
                         Log.e("Preload", "Launcher - Auth check failed", e)
                         PreloadCache.isAuthValid = false
                         PreloadCache.followingStreams = emptyList()
+                        PreloadCache.followingStreamsNextCursor = null
                     }
                 } else {
                     Log.d("Preload", "Launcher - User not logged in, skipping following pre-fetch")
                     PreloadCache.isAuthValid = false
                     PreloadCache.followingStreams = emptyList()
+                    PreloadCache.followingStreamsNextCursor = null
                 }
             }
 

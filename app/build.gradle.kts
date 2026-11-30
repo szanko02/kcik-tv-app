@@ -33,6 +33,8 @@ fun getGitCommitCount(): Int {
     }
 }
 
+val generatedWhatsNewAssetsDir = layout.buildDirectory.dir("generated/assets/whatsNew")
+
 android {
     namespace = "dev.xacnio.kciktv"
     compileSdk = 34
@@ -43,7 +45,7 @@ android {
         targetSdk = 34
         // Offset 270 keeps versionCode strictly monotonic above v2.5.2 (279) after history squash.
         versionCode = 270 + getGitCommitCount()
-        val baseVersion = "2.6.1"
+        val baseVersion = "2.6.2"
         versionName = providers.gradleProperty("appVersionName").orNull
             ?: System.getenv("VERSION")?.takeIf { it.isNotBlank() }
             ?: "$baseVersion-${getGitHash()}"
@@ -78,6 +80,7 @@ android {
                     "src/main/res/shared"
                 )
             )
+            assets.srcDir(generatedWhatsNewAssetsDir.get().asFile)
         }
     }
 
@@ -146,6 +149,20 @@ android {
         viewBinding = true
         buildConfig = true
     }
+}
+
+val copyWhatsNewAsset by tasks.registering(Copy::class) {
+    val sourceFile = rootProject.file("WHATS_NEW.md")
+    onlyIf { sourceFile.exists() }
+    from(sourceFile)
+    into(generatedWhatsNewAssetsDir)
+    rename { "whats_new.md" }
+}
+
+tasks.matching {
+    it.name == "preBuild" || (it.name.contains("Assets") && it.name != "copyWhatsNewAsset")
+}.configureEach {
+    dependsOn(copyWhatsNewAsset)
 }
 
 dependencies {

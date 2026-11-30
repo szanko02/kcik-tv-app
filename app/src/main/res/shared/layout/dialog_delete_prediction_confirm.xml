@@ -44,28 +44,40 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:gravity="end"
+        android:gravity="center_vertical"
         android:orientation="horizontal">
 
-        <TextView
+        <androidx.appcompat.widget.AppCompatTextView
             android:id="@+id/btnCancelDelete"
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_weight="0.4"
+            android:minHeight="44dp"
+            android:gravity="center"
             android:text="@string/go_back"
             android:textColor="#FFFFFF"
             android:textSize="14sp"
             android:textStyle="bold"
-            android:padding="12dp"
-            android:layout_marginEnd="16dp"/>
+            android:padding="8dp"
+            android:layout_marginEnd="8dp"
+            android:maxLines="2" />
 
-        <Button
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btnConfirmDelete"
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_weight="0.6"
+            android:minHeight="44dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="8dp"
             android:text="@string/delete_and_refund"
             android:textColor="#FFFFFF"
+            android:textSize="14sp"
             android:backgroundTint="#D32F2F"
-            android:textStyle="bold"/>
+            android:textStyle="bold"
+            android:maxLines="2" />
     </LinearLayout>
 
 </LinearLayout>
