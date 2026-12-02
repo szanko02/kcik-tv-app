@@ -6,6 +6,11 @@
 
 ## [Unreleased]
 
+## [2.6.4] - 2026-12-02
+
+### Исправлено
+- **Сброс ручного качества `1080p -> 720p` в Android TV:** В `tv/PlayerActivity.kt` при ручном выборе качества в `toggleQualityMenu()` теперь явно вызывается `ivsPlayer.setAutoQualityMode(false)` перед `setQuality(...)` и фиксируется флаг `isManualQualitySelected`. В `checkAndApplyTrafficLimits()` убран принудительный сброс `isAutoQualityMode == false` обратно в `Auto` при подключении по Wi-Fi/Ethernet (авторежим восстанавливается только если ранее применялся лимит мобильной сети `isMobileQualityLimitApplied`).
+
 ## [2.6.3] - 2026-12-02
 
 ### Добавлено

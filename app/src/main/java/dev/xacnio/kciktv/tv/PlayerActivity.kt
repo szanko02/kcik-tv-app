@@ -322,6 +322,8 @@ class PlayerActivity : FragmentActivity() {
     private val maxRetryCount = 10
     private val retryDelayMs = 3000L
     private val retryHandler = Handler(Looper.getMainLooper())
+    private var isManualQualitySelected = false
+    private var isMobileQualityLimitApplied = false
     
     // Stability Watchdog
     private val stabilityHandler = Handler(Looper.getMainLooper())
@@ -4262,8 +4264,20 @@ class PlayerActivity : FragmentActivity() {
             layoutManager = LinearLayoutManager(this@PlayerActivity)
             val accentColor = ThemeEngine.resolve(this@PlayerActivity, prefs).accent
             adapter = GenericSelectionAdapter(items, accentColor) { item ->
-                if (item.id == "auto") ivsPlayer?.setAutoQualityMode(true)
-                else (item.payload as? Quality)?.let { ivsPlayer?.setQuality(it) }
+                if (item.id == "auto") {
+                    isManualQualitySelected = false
+                    isMobileQualityLimitApplied = false
+                    ivsPlayer?.setAutoQualityMode(true)
+                    DiagnosticLogger.i("TvPlayer", "Quality set to Auto")
+                } else {
+                    (item.payload as? Quality)?.let { quality ->
+                        isManualQualitySelected = true
+                        isMobileQualityLimitApplied = false
+                        ivsPlayer?.setAutoQualityMode(false)
+                        ivsPlayer?.setQuality(quality)
+                        DiagnosticLogger.i("TvPlayer", "Manual quality selected: ${quality.name} (${quality.width}x${quality.height}@${quality.framerate})")
+                    }
+                }
                 hideAllOverlays()
             }
         }
@@ -7111,15 +7125,21 @@ class PlayerActivity : FragmentActivity() {
     private fun checkAndApplyTrafficLimits(isMobile: Boolean) {
         val limitStr = prefs.mobileQualityLimit
         
-        // If not mobile OR limit is "none", we treat as Unlimited/Auto
+        // If not mobile OR limit is "none", only restore Auto if a mobile traffic limit was previously applied.
+        // Never overwrite a user's manual quality selection (e.g. 1080p on Android TV).
         if (!isMobile || limitStr == "none") {
-            // Restore IVS to Auto if it was limited or manual
-            if (ivsPlayer?.isAutoQualityMode == false) {
-                 Log.d("PlayerActivity", "Network Changed to WiFi/Unlimited: Enabling Auto Quality")
-                 ivsPlayer?.setAutoQualityMode(true)
+            if (isMobileQualityLimitApplied && !isManualQualitySelected) {
+                isMobileQualityLimitApplied = false
+                if (ivsPlayer?.isAutoQualityMode == false) {
+                    Log.d("PlayerActivity", "Network Changed to WiFi/Unlimited: Enabling Auto Quality")
+                    ivsPlayer?.setAutoQualityMode(true)
+                }
             }
             return
         }
+
+        // Respect explicit manual quality selection by the user
+        if (isManualQualitySelected) return
 
         // We are Mobile AND have a limit
         val limit = limitStr.toIntOrNull() ?: 1080
@@ -7133,6 +7153,7 @@ class PlayerActivity : FragmentActivity() {
                             // Only apply if different to prevent loops/re-buffering
                        if (player.isAutoQualityMode || player.quality.name != best.name) {
                           Log.d("PlayerActivity", "Network Mobile: Limiting to ${best.name} (Limit: $limit)")
+                          isMobileQualityLimitApplied = true
                           player.setAutoQualityMode(false)
                           player.setQuality(best)
                       }
