@@ -36,7 +36,7 @@ object Constants {
             "prnt.sc",
             "github.com",
             "github.io",
-            "buymeacoffee.com"
+            "boosty.to"
         )
     }
 

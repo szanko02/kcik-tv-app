@@ -408,6 +408,7 @@ class PlayerManager(
 
             // Detach + re-add PlayerView on every reset — the old decoder keeps compositing to its
             // Surface until something actually tears it down, which View.GONE alone doesn't do.
+            activity.videoZoomController.resetZoom(animate = false)
             (binding.playerView.parent as? ViewGroup)?.removeView(binding.playerView)
             binding.videoContainer.addView(binding.playerView, 0)
             binding.playerView.visibility = View.INVISIBLE
@@ -772,6 +773,7 @@ class PlayerManager(
     fun cancelLoadingOperations() {
         loadStreamJob?.cancel()
         loadStreamJob = null
+        activity.vodManager.cancelPendingVodLoad()
     }
     
     fun loadStreamUrl(channel: ChannelItem) {
@@ -782,6 +784,7 @@ class PlayerManager(
         resetPlayer()
         activity.vodManager.currentPlaybackMode = dev.xacnio.kciktv.mobile.ui.player.VodManager.PlaybackMode.LIVE
         activity.dvrPlaybackUrl = null
+        activity.dvrVideoUuid = null
         
         loadStreamJob = lifecycleScope.launch {
             activity.currentBlerpUrl = null
@@ -822,22 +825,30 @@ class PlayerManager(
                     val isLive = details.livestream?.isLive == true
                     apiPlaybackUrl = details.playbackUrl
                     
-                    val lsId = details.livestream?.id
-                    if (lsId != null) {
-                        try {
-                            val videos = repository.getChannelVideos(channel.slug).getOrNull()
-                            val matched = videos?.find { it.id == lsId }
-                            Log.d(TAG, "Rewind matched video: ${matched?.uuid} (lsId: $lsId)")
-                            activity.dvrPlaybackUrl = matched?.source
-                            activity.dvrVideoUuid = matched?.video?.uuid ?: matched?.uuid
-                            if (activity.dvrPlaybackUrl != null) {
+                    if (isLive) {
+                        val channelId = details.id
+                        launch {
+                            try {
+                                val dvrUrl = repository.getLiveDvrPlaybackUrl(channel.slug, channelId)
+                                    .getOrNull()
+                                    ?.takeIf { it.isNotBlank() }
+                                Log.d(TAG, "Rewind DVR URL resolved: ${dvrUrl != null} (lsId: ${details.livestream?.id}, channelId: $channelId)")
                                 activity.runOnUiThread {
-                                    // Trigger immediate UI update to show seekbar
-                                    activity.playbackControlManager.updateSeekBarProgress()
+                                    if (activity.vodManager.currentPlaybackMode == dev.xacnio.kciktv.mobile.ui.player.VodManager.PlaybackMode.LIVE &&
+                                        activity.currentChannel?.slug == channel.slug
+                                    ) {
+                                        activity.dvrPlaybackUrl = dvrUrl
+                                        if (dvrUrl != null) {
+                                            // Trigger immediate UI update to show seekbar
+                                            activity.playbackControlManager.updateSeekBarProgress()
+                                        }
+                                    }
                                 }
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Log.e(TAG, "Rewind check failed", e)
                             }
-                        } catch (e: Exception) {
-                            Log.e(TAG, "Rewind check failed", e)
                         }
                     }
                     

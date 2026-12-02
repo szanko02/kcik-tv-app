@@ -710,7 +710,7 @@ class FollowingManager(private val activity: MobilePlayerActivity) {
                     
                     holder.itemView.setOnClickListener {
                         val videoId = state.videoId
-                        if (videoId.isBlank() || (state.sourceUrl.isNullOrBlank() && state.channelSlug.isNullOrBlank())) {
+                        if (videoId.isBlank() || (state.sourceUrl.isNullOrBlank() && state.channelSlug.isNullOrBlank() && state.channelId.isNullOrBlank())) {
                             removeItemFromUi(holder, videoId)
                             return@setOnClickListener
                         }
@@ -764,7 +764,7 @@ class FollowingManager(private val activity: MobilePlayerActivity) {
                             topThumbnail = if (state.thumbnailUrl != null) dev.xacnio.kciktv.shared.data.model.VideoThumbnail(state.thumbnailUrl, null) else null,
                             topThumb = state.thumbnailUrl,
                             topIsLive = false,
-                            source = state.sourceUrl,
+                            source = state.sourceUrl?.takeIf { it.isNotBlank() },
                             livestream = null
                         )
                         

@@ -67,7 +67,25 @@
             android:exported="true"
             android:banner="@drawable/app_banner"
             android:theme="@style/Theme.KCIKTV.LauncherTransparent"
-            android:launchMode="singleTask" />
+            android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:scheme="http" />
+                <data android:host="kick.com" />
+                <data android:host="www.kick.com" />
+                <data android:host="m.kick.com" />
+                <data android:host="player.kick.com" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="kciktv" />
+            </intent-filter>
+        </activity>
 
         <!-- Launcher Alias for App Icon (Default: Kick Green) -->
         <activity-alias

@@ -29,6 +29,8 @@ import dev.xacnio.kciktv.shared.util.TimeUtils
 import dev.xacnio.kciktv.shared.util.DateParseUtils
 import dev.xacnio.kciktv.shared.util.FormatUtils
 import dev.xacnio.kciktv.shared.util.Constants
+import dev.xacnio.kciktv.shared.util.KickDeepLink
+import dev.xacnio.kciktv.shared.util.KickDeepLinkParser
 import dev.xacnio.kciktv.shared.util.dpToPx
 import dev.xacnio.kciktv.shared.data.util.PreloadCache
 import android.widget.FrameLayout
@@ -290,6 +292,7 @@ class MobilePlayerActivity : FragmentActivity() {
     internal lateinit var searchUiManager: dev.xacnio.kciktv.mobile.ui.search.SearchUiManager
     internal lateinit var miniPlayerManager: dev.xacnio.kciktv.mobile.ui.player.MiniPlayerManager
     internal lateinit var dragToMiniPlayerManager: dev.xacnio.kciktv.mobile.ui.player.DragToMiniPlayerManager
+    internal lateinit var videoZoomController: dev.xacnio.kciktv.mobile.ui.player.VideoZoomController
     internal lateinit var streamFeedManager: dev.xacnio.kciktv.mobile.ui.feed.StreamFeedManager
     internal lateinit var clipFeedManager: dev.xacnio.kciktv.mobile.ui.feed.ClipFeedManager
     internal lateinit var vodManager: dev.xacnio.kciktv.mobile.ui.player.VodManager
@@ -1361,6 +1364,7 @@ class MobilePlayerActivity : FragmentActivity() {
 
         miniPlayerManager = dev.xacnio.kciktv.mobile.ui.player.MiniPlayerManager(this)
         dragToMiniPlayerManager = dev.xacnio.kciktv.mobile.ui.player.DragToMiniPlayerManager(this)
+        videoZoomController = dev.xacnio.kciktv.mobile.ui.player.VideoZoomController(this, binding, prefs)
         streamFeedManager = dev.xacnio.kciktv.mobile.ui.feed.StreamFeedManager(this)
         clipFeedManager = dev.xacnio.kciktv.mobile.ui.feed.ClipFeedManager(this)
         vodManager = dev.xacnio.kciktv.mobile.ui.player.VodManager(this, repository)
@@ -1735,6 +1739,9 @@ class MobilePlayerActivity : FragmentActivity() {
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
+        if (::videoZoomController.isInitialized) {
+            videoZoomController.resetZoom(animate = false)
+        }
         
         val isTabletLike = isTabletOrLargeWindow()
         
@@ -1986,7 +1993,9 @@ class MobilePlayerActivity : FragmentActivity() {
     }
 
     internal fun onStreamerIsLive() {
+        if (vodManager.currentPlaybackMode != VodManager.PlaybackMode.LIVE) return
         runOnUiThread {
+            if (vodManager.currentPlaybackMode != VodManager.PlaybackMode.LIVE) return@runOnUiThread
             currentChannel?.let { loadStreamUrl(it) }
         }
     }
@@ -2298,6 +2307,12 @@ class MobilePlayerActivity : FragmentActivity() {
         
         view.findViewById<android.view.View>(R.id.btnGithub)?.setOnClickListener {
             openLink(getString(R.string.url_github))
+        }
+
+        view.findViewById<android.view.View>(R.id.btnBoosty)?.setOnClickListener {
+            runCatching {
+                startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(getString(R.string.url_coffee))))
+            }
         }
 
         // Configure bottom sheet behavior
@@ -3245,6 +3260,207 @@ class MobilePlayerActivity : FragmentActivity() {
                     }
                 }, delay)
             }
+        }
+
+        val deepLinkUrl = targetIntent.getStringExtra(KickDeepLinkParser.EXTRA_DEEP_LINK_URL)
+            ?.takeIf { it.isNotBlank() }
+            ?: if (targetIntent.action == Intent.ACTION_VIEW) {
+                targetIntent.dataString?.takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+        if (deepLinkUrl != null) {
+            targetIntent.removeExtra(KickDeepLinkParser.EXTRA_DEEP_LINK_URL)
+            targetIntent.data = null
+            if (targetIntent.action == Intent.ACTION_VIEW) {
+                targetIntent.action = null
+            }
+            if (intent !== targetIntent) {
+                intent?.removeExtra(KickDeepLinkParser.EXTRA_DEEP_LINK_URL)
+                if (intent?.dataString == deepLinkUrl) {
+                    intent?.data = null
+                    if (intent?.action == Intent.ACTION_VIEW) {
+                        intent?.action = null
+                    }
+                }
+            }
+            val delay = if (fromNewIntent) 0L else 350L
+            mainHandler.postDelayed({
+                if (!isFinishing && !isDestroyed) {
+                    handleKickDeepLink(deepLinkUrl)
+                }
+            }, delay)
+        }
+    }
+
+    private fun handleKickDeepLink(rawUrl: String) {
+        val parsed = KickDeepLinkParser.parse(rawUrl)
+        if (parsed == null) {
+            Toast.makeText(this, getString(R.string.deeplink_unsupported), Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        DiagnosticLogger.i("MobilePlayer", "handleKickDeepLink parsed=$parsed")
+
+        if (::settingsPanelManager.isInitialized && settingsPanelManager.isSettingsVisible) {
+            settingsPanelManager.hideSettingsPanel()
+        }
+        if (::collectiblesManager.isInitialized) collectiblesManager.hide()
+        if (::dropsManager.isInitialized) dropsManager.hide()
+
+        lifecycleScope.launch {
+            if (isFinishing || isDestroyed) return@launch
+
+            when (parsed) {
+                is KickDeepLink.Home -> {
+                    syncBottomNavSelection(R.id.nav_home)
+                    handleNavigation(R.id.nav_home)
+                }
+
+                is KickDeepLink.Following -> {
+                    syncBottomNavSelection(R.id.nav_following)
+                    handleNavigation(R.id.nav_following)
+                }
+
+                is KickDeepLink.Browse -> {
+                    if (isHomeScreenVisible) homeScreenManager.onHomeHidden()
+                    browseManager.showBrowseScreen(parsed.initialTab)
+                }
+
+                is KickDeepLink.Category -> {
+                    if (isHomeScreenVisible) homeScreenManager.onHomeHidden()
+                    browseManager.openCategoryBySlug(parsed.slug)
+                }
+
+                is KickDeepLink.Search -> {
+                    searchUiManager.showSearchScreen()
+                    binding.searchInput.setText(parsed.query)
+                    binding.searchInput.setSelection(parsed.query.length)
+                    searchUiManager.performEmbeddedSearch(parsed.query)
+                }
+
+                is KickDeepLink.Clip -> {
+                    if (isHomeScreenVisible) homeScreenManager.onHomeHidden()
+                    vodManager.playClipById(parsed.clipId)
+                }
+
+                is KickDeepLink.Video -> {
+                    if (isHomeScreenVisible) homeScreenManager.onHomeHidden()
+                    showLoading()
+                    val video = repository.getVideo(parsed.videoId, null, parsed.channelSlug).getOrNull()
+                    if (isFinishing || isDestroyed) return@launch
+
+                    if (video != null) {
+                        val effectiveSlug = parsed.channelSlug?.takeIf { it.isNotBlank() }
+                            ?: video.channel?.slug?.takeIf { it.isNotBlank() }
+                        val channelDetail = effectiveSlug?.let { slug ->
+                            repository.getChannelDetails(slug).getOrNull()
+                        }
+                        if (isFinishing || isDestroyed) return@launch
+
+                        val vChannel = video.channel
+                        val channelItem = channelDetail?.let {
+                            ChannelItem.fromChannelDetailResponse(it)
+                        } ?: ChannelItem(
+                            id = vChannel?.id?.toString() ?: "0",
+                            slug = vChannel?.slug ?: effectiveSlug ?: "unknown",
+                            username = vChannel?.username ?: effectiveSlug ?: "unknown",
+                            title = video.sessionTitle ?: "",
+                            viewerCount = video.views ?: 0,
+                            thumbnailUrl = video.thumbnail?.src,
+                            profilePicUrl = vChannel?.profilePicture,
+                            playbackUrl = null,
+                            categoryName = video.categories?.firstOrNull()?.name,
+                            categorySlug = video.categories?.firstOrNull()?.slug,
+                            language = video.language
+                        )
+                        vodManager.playVideo(video, channelDetail ?: channelItem, parsed.startTimeMs)
+                    } else {
+                        hideLoading()
+                        if (!parsed.channelSlug.isNullOrBlank()) {
+                            channelProfileManager.openChannelProfile(parsed.channelSlug, initialTab = 2)
+                        } else {
+                            Toast.makeText(
+                                this@MobilePlayerActivity,
+                                getString(R.string.deeplink_unsupported),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                }
+
+                is KickDeepLink.Channel -> {
+                    when (parsed.tab) {
+                        KickDeepLink.ChannelTab.LIVE_OR_PROFILE -> {
+                            if (isHomeScreenVisible) homeScreenManager.onHomeHidden()
+                            showLoading()
+                            val result = repository.getChannelDetails(parsed.slug)
+                            if (isFinishing || isDestroyed) return@launch
+
+                            result.onSuccess { channelDetail ->
+                                val baseItem = ChannelItem.fromChannelDetailResponse(channelDetail)
+                                val isLive = baseItem.isLive ||
+                                    (channelDetail.livestream != null && !channelDetail.playbackUrl.isNullOrBlank())
+                                if (isLive) {
+                                    val channelItem = baseItem.copy(isLive = true)
+                                    val isSameActiveChannel =
+                                        binding.playerScreenContainer.visibility == View.VISIBLE &&
+                                            currentChannel?.slug?.equals(channelItem.slug, ignoreCase = true) == true
+                                    if (isSameActiveChannel) {
+                                        hideLoading()
+                                        if (miniPlayerManager.isMiniPlayerMode) exitMiniPlayerMode()
+                                    } else {
+                                        isSubscriptionEnabled = channelDetail.subscriptionEnabled == true
+                                        homeScreenManager.enterThumbnailMode()
+                                        playChannel(channelItem)
+                                    }
+                                } else {
+                                    hideLoading()
+                                    channelProfileManager.openChannelProfile(parsed.slug, initialTab = 0)
+                                }
+                            }.onFailure {
+                                hideLoading()
+                                channelLoadManager.loadChannelBySlug(parsed.slug)
+                            }
+                        }
+
+                        KickDeepLink.ChannelTab.HOME -> {
+                            if (isHomeScreenVisible) homeScreenManager.onHomeHidden()
+                            channelProfileManager.openChannelProfile(parsed.slug, initialTab = 0)
+                        }
+
+                        KickDeepLink.ChannelTab.ABOUT -> {
+                            if (isHomeScreenVisible) homeScreenManager.onHomeHidden()
+                            channelProfileManager.openChannelProfile(parsed.slug, initialTab = 1)
+                        }
+
+                        KickDeepLink.ChannelTab.VIDEOS -> {
+                            if (isHomeScreenVisible) homeScreenManager.onHomeHidden()
+                            channelProfileManager.openChannelProfile(parsed.slug, initialTab = 2)
+                        }
+
+                        KickDeepLink.ChannelTab.CLIPS -> {
+                            if (isHomeScreenVisible) homeScreenManager.onHomeHidden()
+                            channelProfileManager.openChannelProfile(parsed.slug, initialTab = 3)
+                        }
+                    }
+                }
+
+                is KickDeepLink.WebFallback -> {
+                    if (!supportFragmentManager.isStateSaved) {
+                        InternalBrowserSheet.newInstance(parsed.url)
+                            .show(supportFragmentManager, "InternalBrowserSheet")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun syncBottomNavSelection(itemId: Int) {
+        if (binding.mainBottomNavigation.selectedItemId != itemId) {
+            isNavigationProgrammatic = true
+            binding.mainBottomNavigation.selectedItemId = itemId
+            isNavigationProgrammatic = false
         }
     }
 

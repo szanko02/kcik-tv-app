@@ -1124,6 +1124,10 @@ class AppPreferences(private val context: Context) {
             VideoCutoutScalingPolicy.fromPref(value).prefValue
         ).apply()
 
+    var videoPinchToZoomEnabled: Boolean
+        get() = prefs.getBoolean("video_pinch_to_zoom_enabled", true)
+        set(value) = prefs.edit().putBoolean("video_pinch_to_zoom_enabled", value).apply()
+
     var uiMode: String
         get() = TvModeRoutingPolicy.normalizeUiMode(
             prefs.getString("ui_mode", UI_MODE_AUTO)
@@ -1133,6 +1137,10 @@ class AppPreferences(private val context: Context) {
                 .putString("ui_mode", TvModeRoutingPolicy.normalizeUiMode(value))
                 .commit()
         }
+
+    var showMobileUiInTvExitDialog: Boolean
+        get() = prefs.getBoolean("tv_exit_show_mobile_ui", false)
+        set(value) = prefs.edit().putBoolean("tv_exit_show_mobile_ui", value).apply()
 
     // ==================== Notifications & Background Checks ====================
 
@@ -1223,6 +1231,7 @@ class AppPreferences(private val context: Context) {
         out["fullscreen_sensor_rotation"] = fullscreenSensorRotation
         out["draw_under_cutout"] = drawUnderCutout
         out["fullscreen_resize_mode"] = fullscreenResizeMode
+        out["video_pinch_to_zoom_enabled"] = videoPinchToZoomEnabled
         out["zap_delay"] = zapDelay
         out["noise_reduction_level"] = noiseReductionLevel
         out["eq_bass_gain"] = eqBassGain
@@ -1284,6 +1293,7 @@ class AppPreferences(private val context: Context) {
         out["settings_palette_seed"] = systemPaletteSeed
         out["settings_app_icon_mode"] = appIconMode
         out["ui_mode"] = uiMode
+        out["tv_exit_show_mobile_ui"] = showMobileUiInTvExitDialog
         out["mobile_layout_mode"] = mobileLayoutMode
         out["feed_content_fullscreen"] = isFeedContentFullscreen
         out["stream_feed_enabled"] = streamFeedEnabled
@@ -1402,6 +1412,7 @@ class AppPreferences(private val context: Context) {
                 "fullscreen_sensor_rotation" -> asBool(rawValue)?.let { fullscreenSensorRotation = it; applied++ }
                 "draw_under_cutout" -> asBool(rawValue)?.let { drawUnderCutout = it; applied++ }
                 "fullscreen_resize_mode" -> asStr(rawValue)?.let { fullscreenResizeMode = it; applied++ }
+                "video_pinch_to_zoom_enabled" -> asBool(rawValue)?.let { videoPinchToZoomEnabled = it; applied++ }
                 "zap_delay" -> asInt(rawValue)?.takeIf { it in 0..5000 }?.let { zapDelay = it; applied++ }
                 "noise_reduction_level" -> asInt(rawValue)?.let { noiseReductionLevel = it; applied++ }
                 "eq_bass_gain" -> asFloat(rawValue)?.takeIf { it in -24f..24f }?.let { eqBassGain = it; applied++ }
@@ -1463,6 +1474,7 @@ class AppPreferences(private val context: Context) {
                 "settings_palette_seed" -> asStr(rawValue)?.let { systemPaletteSeed = it; applied++ }
                 "settings_app_icon_mode" -> asStr(rawValue)?.let { appIconMode = it; applied++ }
                 "ui_mode" -> asStr(rawValue)?.let { uiMode = it; applied++ }
+                "tv_exit_show_mobile_ui" -> asBool(rawValue)?.let { showMobileUiInTvExitDialog = it; applied++ }
                 "mobile_layout_mode" -> asStr(rawValue)?.takeIf { it.isNotBlank() }?.let { mobileLayoutMode = it; applied++ }
                 "feed_content_fullscreen" -> asBool(rawValue)?.let { isFeedContentFullscreen = it; applied++ }
                 "stream_feed_enabled" -> asBool(rawValue)?.let { streamFeedEnabled = it; applied++ }

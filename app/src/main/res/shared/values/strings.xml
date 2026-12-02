@@ -221,7 +221,7 @@
     <string name="setting_auto_update">Auto Update Check</string>
     <string name="setting_auto_update_desc">Check for new versions automatically on startup</string>
     <string name="setting_about">About</string>
-    <string name="support_developer">Support Developer (Buy Me a Coffee)</string>
+    <string name="support_developer">Support on Boosty</string>
     <string name="visit_github">Visit GitHub</string>
     <string name="setting_background_audio">Background Audio</string>
     <string name="setting_auto_pip">Auto PIP (Home Button)</string>
@@ -1118,7 +1118,7 @@
     <string name="about_developed_by">Developed by</string>
     <string name="about_repo_label">Source Code</string>
     <string name="about_github_label">My GitHub</string>
-    <string name="about_coffee_label">Buy Me a Coffee</string>
+    <string name="about_coffee_label">Boosty</string>
 
     <!-- Gift Shop -->
     <string name="gift_shop_title">Gift shop</string>
@@ -1484,6 +1484,9 @@
     <string name="video_scale_zoom">Zoom (Fill Cutout)</string>
     <string name="video_scale_fill">Stretch</string>
     <string name="video_scale_mode_toast">Video scaling: %1$s</string>
+    <string name="setting_video_pinch_zoom">Free video zoom (pinch)</string>
+    <string name="setting_video_pinch_zoom_desc">Pinch to zoom up to 5x and pan to read small text</string>
+    <string name="video_zoom_reset">Reset</string>
 
     <!-- Transparent Chat Overlay -->
     <string name="setting_transparent_chat_overlay">Transparent Chat Overlay</string>
@@ -1591,4 +1594,15 @@
     <string name="diag_import_success">Imported %d settings. Restart app to apply all changes.</string>
     <string name="diag_import_failed">Failed to import config: %s</string>
     <string name="diag_copied">Copied to clipboard</string>
+
+    <!-- Boosty & TV Exit Settings -->
+    <string name="tv_exit_show_mobile_ui">Mobile UI button in exit dialog</string>
+    <string name="tv_boosty_qr_hint">Scan QR code on your phone to support on Boosty</string>
+    <string name="tv_boosty_open_browser">Open in browser</string>
+
+    <!-- Deep Links -->
+    <string name="setting_open_supported_links">Open Kick links in app</string>
+    <string name="setting_open_supported_links_desc">Configure kick.com links to open directly in KCIK TV</string>
+    <string name="deeplink_opening">Opening Kick link...</string>
+    <string name="deeplink_unsupported">Could not open this Kick link</string>
 </resources>

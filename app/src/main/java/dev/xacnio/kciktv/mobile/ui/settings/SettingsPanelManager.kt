@@ -19,6 +19,8 @@ import dev.xacnio.kciktv.shared.util.DiagnosticLogger
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.os.Build
+import android.net.Uri
+import android.provider.Settings
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -273,6 +275,17 @@ class SettingsPanelManager(
                 showFullscreenScaleModeDialog()
             }
 
+            // Free Video Pinch-to-Zoom & Pan Toggle
+            addToggleSetting(container, R.drawable.ic_video_scale,
+                activity.getString(R.string.setting_video_pinch_zoom),
+                activity.getString(R.string.setting_video_pinch_zoom_desc),
+                prefs.videoPinchToZoomEnabled) { isEnabled ->
+                prefs.videoPinchToZoomEnabled = isEnabled
+                if (!isEnabled) {
+                    activity.videoZoomController.resetZoom(animate = false)
+                }
+            }
+
             // Transparent Chat Overlay Toggle
             addToggleSetting(container, R.drawable.ic_chat,
                 activity.getString(R.string.setting_transparent_chat_overlay),
@@ -486,6 +499,16 @@ class SettingsPanelManager(
             activity.finish()
         }
 
+        // Open Kick links in app (Android 12+ Open by default / App details)
+        addSettingItem(
+            container,
+            R.drawable.ic_link,
+            activity.getString(R.string.setting_open_supported_links),
+            activity.getString(R.string.setting_open_supported_links_desc)
+        ) {
+            openSupportedLinksSettings()
+        }
+
         // Auto-update Toggle
         addToggleSetting(container, R.drawable.ic_update,
             activity.getString(R.string.setting_auto_update),
@@ -600,11 +623,38 @@ class SettingsPanelManager(
             hideSettingsPanel()
         }
 
+        // Support on Boosty
+        addSettingItem(container, R.drawable.ic_boosty,
+            activity.getString(R.string.support_developer),
+            "boosty.to/rekick",
+            preserveIconColors = true) {
+            runCatching {
+                activity.startActivity(Intent(Intent.ACTION_VIEW, activity.getString(R.string.url_coffee).toUri()))
+            }
+        }
+
         // About
         addSettingItem(container, R.drawable.ic_info,
             activity.getString(R.string.setting_about),
             "v${getVersionName()}") {
             activity.showAboutDialog()
+        }
+    }
+
+    private fun openSupportedLinksSettings() {
+        val packageUri = Uri.fromParts("package", activity.packageName, null)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val openByDefaultIntent = Intent(Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS, packageUri)
+            val launched = runCatching {
+                activity.startActivity(openByDefaultIntent)
+                true
+            }.getOrDefault(false)
+            if (launched) return
+        }
+        runCatching {
+            activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri))
+        }.onFailure {
+            Toast.makeText(activity, R.string.link_open_failed, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -1685,6 +1735,7 @@ class SettingsPanelManager(
         title: String,
         subtitle: String?,
         emojiIcon: String? = null,
+        preserveIconColors: Boolean = false,
         onClick: () -> Unit
     ) {
         val itemView = LayoutInflater.from(activity).inflate(R.layout.item_settings_row, container, false)
@@ -1701,6 +1752,9 @@ class SettingsPanelManager(
             emojiView?.text = emojiIcon
         } else if (iconRes != null) {
             iconView?.setImageResource(iconRes)
+            if (preserveIconColors) {
+                iconView?.imageTintList = null
+            }
             iconView?.visibility = View.VISIBLE
             emojiView?.visibility = View.GONE
         } else {
@@ -1723,7 +1777,9 @@ class SettingsPanelManager(
         if (palette.isMaterialYou) {
             titleView?.setTextColor(palette.textPrimary)
             subtitleView?.setTextColor(palette.textSecondary)
-            iconView?.imageTintList = ColorStateList.valueOf(palette.textSecondary)
+            if (!preserveIconColors) {
+                iconView?.imageTintList = ColorStateList.valueOf(palette.textSecondary)
+            }
             chevron?.imageTintList = ColorStateList.valueOf(palette.textMuted)
         }
         

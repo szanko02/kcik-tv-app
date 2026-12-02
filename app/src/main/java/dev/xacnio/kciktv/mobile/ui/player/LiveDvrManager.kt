@@ -46,13 +46,23 @@ class LiveDvrManager(
 
     fun handleRewindRequest(seekPercentage: Int? = null, seekPositionMs: Long? = null) {
         val vodManager = activity.vodManager
-        val dvrPlaybackUrl = activity.dvrPlaybackUrl
+        val dvrUrl = activity.dvrPlaybackUrl?.takeIf { it.isNotBlank() }
         val currentStreamUrl = activity.currentStreamUrl
         
         // Only trigger DVR switch logic for LIVE mode
         val currentMode = vodManager.currentPlaybackMode
         val isLiveMode = currentMode == VodManager.PlaybackMode.LIVE
         
+        Log.d("LiveDvrManager", "Rewind Request: isLiveMode=$isLiveMode, dvrUrl=${dvrUrl != null}, currentStreamUrl=$currentStreamUrl")
+
+        if (isLiveMode && dvrUrl == null) {
+            // DVR not available (or URL blank): abort cleanly without touching currentStreamUrl or ivsPlayer
+            pendingSeekPosition = null
+            pendingRewindSeconds = 0
+            Toast.makeText(activity, activity.getString(R.string.dvr_not_available), Toast.LENGTH_SHORT).show()
+            return
+        }
+
         if (seekPositionMs != null) {
              pendingSeekPosition = seekPositionMs
         } else if (seekPercentage != null) {
@@ -64,20 +74,18 @@ class LiveDvrManager(
                  pendingSeekPosition = (total * seekPercentage) / 100
              }
         }
-        
-        Log.d("LiveDvrManager", "Rewind Request: isLiveMode=$isLiveMode, dvrPlaybackUrl=${dvrPlaybackUrl != null}, currentStreamUrl=$currentStreamUrl")
 
-        // If we have a DVR URL but are not using it yet, switch first.
-        if (isLiveMode && dvrPlaybackUrl != null && currentStreamUrl != dvrPlaybackUrl) {
+        // If we have a valid DVR URL and are not using it yet, switch first.
+        if (isLiveMode && dvrUrl != null && currentStreamUrl != dvrUrl) {
             // If triggered by button (null percentage and null pos), queue a 20s rewind (safer buffer)
             if (seekPercentage == null && seekPositionMs == null) {
                 pendingRewindSeconds = 20
             }
-            // ... (switch logic same as before)
             Toast.makeText(activity, activity.getString(R.string.dvr_mode_activating), Toast.LENGTH_SHORT).show()
             
+            val previousStreamUrl = activity.currentStreamUrl
             // Switch to DVR URL
-            activity.currentStreamUrl = dvrPlaybackUrl
+            activity.currentStreamUrl = dvrUrl
             
             // Update SeekToLiveEdge flag safely via activity property (handles null check internally)
             activity.shouldSeekToLiveEdge = true
@@ -87,7 +95,7 @@ class LiveDvrManager(
                 activity.playerManager.ensurePlayerViewAttached()
                 // Disable Low Latency for DVR to allow larger buffer
                 activity.ivsPlayer?.setRebufferToLive(false)
-                activity.ivsPlayer?.load(android.net.Uri.parse(dvrPlaybackUrl))
+                activity.ivsPlayer?.load(android.net.Uri.parse(dvrUrl))
                 activity.ivsPlayer?.play()
 
                 // Show controls (but not seekbar in theatre mode)
@@ -105,14 +113,14 @@ class LiveDvrManager(
                 
             } catch (e: Exception) {
                 Log.e("LiveDvrManager", "Failed to load DVR url", e)
+                activity.currentStreamUrl = previousStreamUrl
+                pendingRewindSeconds = 0
+                pendingSeekPosition = null
                 Toast.makeText(activity, activity.getString(R.string.error_occurred), Toast.LENGTH_SHORT).show()
                 activity.shouldSeekToLiveEdge = false
             }
-        } else if (isLiveMode && dvrPlaybackUrl == null) {
-            // DVR not available for this stream
-            Toast.makeText(activity, activity.getString(R.string.dvr_not_available), Toast.LENGTH_SHORT).show()
         } else {
-            // Already in DVR mode OR normal live mode (try seeking anyway)
+            // Already in DVR mode OR non-live mode (VOD/Clip)
             // Accumulate seek time
             rewindAccumulator += 10
             
@@ -154,7 +162,7 @@ class LiveDvrManager(
                     activity.runOnUiThread {
                         val freshPlaybackUrl = freshChannelDetail.playbackUrl
                         
-                        if (!freshPlaybackUrl.isNullOrEmpty()) {
+                        if (!freshPlaybackUrl.isNullOrBlank()) {
                             // Update current stream URL FIRST (before loading)
                             activity.currentStreamUrl = freshPlaybackUrl
                             
@@ -191,7 +199,7 @@ class LiveDvrManager(
                     activity.runOnUiThread {
                         activity.isReturningToLive = false
                         // Fallback: try with existing URL
-                        if (!channel.playbackUrl.isNullOrEmpty()) {
+                        if (!channel.playbackUrl.isNullOrBlank()) {
                             activity.currentStreamUrl = channel.playbackUrl
                             try {
                                 activity.ivsPlayer?.load(android.net.Uri.parse(channel.playbackUrl))

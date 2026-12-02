@@ -76,27 +76,155 @@ class ChannelRepository {
         }
     }
 
-    suspend fun getChannelVideos(slug: String): Result<List<dev.xacnio.kciktv.shared.data.model.ListChannelVideo>> = withContext(Dispatchers.IO) {
+    private suspend fun resolveChannelId(channelId: Long?, slug: String?): Long? {
+        channelId?.takeIf { it > 0L }?.let { return it }
+        val normalizedSlug = slug?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return getChannelDetails(normalizedSlug).getOrNull()?.id?.takeIf { it > 0L }
+    }
+
+    suspend fun getChannelVideos(
+        slug: String,
+        channelId: Long? = null
+    ): Result<List<dev.xacnio.kciktv.shared.data.model.ListChannelVideo>> = withContext(Dispatchers.IO) {
         try {
+            val resolvedId = resolveChannelId(channelId, slug)
+            if (resolvedId != null && resolvedId > 0L) {
+                try {
+                    val v1Response = liveStreamsService.getChannelVideosV1(resolvedId, limit = 50)
+                    val v1Data = v1Response.body()?.data
+                    if (v1Response.isSuccessful && v1Data != null) {
+                        return@withContext Result.success(v1Data.map { it.toListChannelVideo(resolvedId) })
+                    }
+                    Log.w(TAG, "getChannelVideos v1 failed for channelId=$resolvedId (slug=$slug): HTTP ${v1Response.code()}")
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "getChannelVideos v1 exception for channelId=$resolvedId (slug=$slug): ${e.message}")
+                }
+            }
+
+            // Legacy fallback only when web.kick.com fails or channelId cannot be resolved.
             val response = channelService.getChannelVideos(slug)
             if (response.isSuccessful && response.body() != null) {
-                Result.success(response.body()!!)
+                val normalized = response.body()!!.map { item ->
+                    item.copy(source = item.source?.takeIf { it.isNotBlank() })
+                }
+                Result.success(normalized)
             } else {
                 Result.failure(Exception("API error: ${response.code()}"))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
-    suspend fun getVideo(id: String): Result<dev.xacnio.kciktv.shared.data.model.ChannelVideo> = withContext(Dispatchers.IO) {
+    /**
+     * Resolves the HLS playback URL (recording_url) for a specific video via web.kick.com v1 detail API.
+     */
+    suspend fun resolveVideoPlaybackUrl(
+        channelId: Long?,
+        videoUuid: String,
+        slug: String? = null
+    ): Result<String> = withContext(Dispatchers.IO) {
         try {
-            val response = channelService.getVideo(id)
-            if (response.isSuccessful && response.body() != null) {
-                Result.success(response.body()!!)
+            val normalizedUuid = videoUuid.trim()
+            if (normalizedUuid.isEmpty()) {
+                return@withContext Result.failure(IllegalArgumentException("Video UUID is blank"))
+            }
+            val resolvedId = resolveChannelId(channelId, slug)
+                ?: return@withContext Result.failure(Exception("Unable to resolve channelId for video $normalizedUuid"))
+
+            val response = liveStreamsService.getChannelVideoDetailV1(resolvedId, normalizedUuid)
+            if (response.isSuccessful) {
+                val recordingUrl = response.body()?.data?.recordingUrl?.takeIf { it.isNotBlank() }
+                if (recordingUrl != null) {
+                    Result.success(recordingUrl)
+                } else {
+                    Result.failure(Exception("Video detail has no recording_url for $normalizedUuid"))
+                }
             } else {
                 Result.failure(Exception("API error: ${response.code()}"))
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Resolves the active live stream's DVR HLS playback URL (or null if no live VOD exists).
+     */
+    suspend fun getLiveDvrPlaybackUrl(
+        slug: String,
+        channelId: Long? = null
+    ): Result<String?> = withContext(Dispatchers.IO) {
+        try {
+            val resolvedId = resolveChannelId(channelId, slug)
+            val videosResult = getChannelVideos(slug, resolvedId)
+            if (videosResult.isFailure) {
+                return@withContext Result.failure(
+                    videosResult.exceptionOrNull() ?: Exception("Failed to load channel videos for $slug")
+                )
+            }
+            val liveVideo = videosResult.getOrNull()?.firstOrNull { it.isLive == true }
+                ?: return@withContext Result.success(null)
+
+            val existingSource = liveVideo.source?.takeIf { it.isNotBlank() }
+            if (existingSource != null) {
+                return@withContext Result.success(existingSource)
+            }
+
+            val videoUuid = liveVideo.video?.uuid?.takeIf { it.isNotBlank() }
+                ?: return@withContext Result.success(null)
+
+            val targetChannelId = liveVideo.channelId?.takeIf { it > 0L } ?: resolvedId
+            resolveVideoPlaybackUrl(targetChannelId, videoUuid, slug).fold(
+                onSuccess = { Result.success(it) },
+                onFailure = { Result.failure(it) }
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun getVideo(
+        id: String,
+        channelId: Long? = null,
+        slug: String? = null
+    ): Result<dev.xacnio.kciktv.shared.data.model.ChannelVideo> = withContext(Dispatchers.IO) {
+        try {
+            if (channelId != null || !slug.isNullOrBlank()) {
+                val resolvedId = resolveChannelId(channelId, slug)
+                if (resolvedId != null && resolvedId > 0L) {
+                    try {
+                        val v1Response = liveStreamsService.getChannelVideoDetailV1(resolvedId, id)
+                        val v1Item = v1Response.body()?.data
+                        if (v1Response.isSuccessful && v1Item != null) {
+                            return@withContext Result.success(v1Item.toChannelVideo(resolvedId))
+                        }
+                        Log.w(TAG, "getVideo v1 failed for channelId=$resolvedId videoId=$id: HTTP ${v1Response.code()}")
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "getVideo v1 exception for channelId=$resolvedId videoId=$id: ${e.message}")
+                    }
+                }
+            }
+
+            val response = channelService.getVideo(id)
+            if (response.isSuccessful && response.body() != null) {
+                val legacy = response.body()!!
+                Result.success(legacy.copy(source = legacy.source?.takeIf { it.isNotBlank() }))
+            } else {
+                Result.failure(Exception("API error: ${response.code()}"))
+            }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }

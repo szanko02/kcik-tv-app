@@ -501,6 +501,21 @@ GLOSSARY_BY_KEY: dict[str, str] = {
     "diag_import_success": "Импортировано настроек: %d. Перезапустите приложение для полного применения.",
     "diag_import_failed": "Ошибка импорта конфига: %s",
     "diag_copied": "Скопировано в буфер обмена",
+    # Boosty & TV Exit Settings
+    "about_coffee_label": "Поддержать на Boosty",
+    "support_developer": "Поддержать на Boosty",
+    "tv_exit_show_mobile_ui": "Кнопка моб. режима при выходе",
+    "tv_boosty_qr_hint": "Отсканируйте QR-код на телефоне, чтобы поддержать на Boosty",
+    "tv_boosty_open_browser": "Открыть в браузере",
+    # Free Video Pinch-to-Zoom
+    "setting_video_pinch_zoom": "Свободный зум видео (щипок)",
+    "setting_video_pinch_zoom_desc": "Приближайте видео до 5x и двигайте кадр для чтения мелкого текста",
+    "video_zoom_reset": "Сброс",
+    # Deep Links
+    "setting_open_supported_links": "Открывать ссылки Kick в приложении",
+    "setting_open_supported_links_desc": "Настроить открытие ссылок kick.com сразу в KCIK TV",
+    "deeplink_opening": "Открытие ссылки Kick...",
+    "deeplink_unsupported": "Не удалось открыть ссылку Kick",
 }
 
 # Idiomatic Russian overrides for <string-array> items keyed by (array_name, 0-based index).

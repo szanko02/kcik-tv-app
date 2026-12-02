@@ -104,8 +104,9 @@ class ChannelProfileManager(
         openChannelProfile(channelSlug)
     }
 
-    fun openChannelProfile(channelSlug: String, isRestore: Boolean = false) {
-        android.util.Log.d("ChannelProfileManager", "openChannelProfile($channelSlug) called, loadedProfileSlug=$loadedProfileSlug, isChannelProfileVisible=$isChannelProfileVisible, isRestore=$isRestore")
+    fun openChannelProfile(channelSlug: String, isRestore: Boolean = false, initialTab: Int = 0) {
+        val requestedTab = initialTab.coerceIn(0, 3)
+        android.util.Log.d("ChannelProfileManager", "openChannelProfile($channelSlug) called, loadedProfileSlug=$loadedProfileSlug, isChannelProfileVisible=$isChannelProfileVisible, isRestore=$isRestore, initialTab=$requestedTab")
         
         // Capture previous screen state if fresh open AND not restoring
         if (!isChannelProfileVisible && !isRestore) {
@@ -131,13 +132,20 @@ class ChannelProfileManager(
             binding.mobileHeader.visibility = View.GONE
             binding.homeScreenContainer.root.visibility = View.GONE
             activity.isHomeScreenVisible = false
+            if (!isRestore) {
+                selectProfileTab(requestedTab)
+            }
             return
         }
         
         // If profile is visible but for a DIFFERENT channel, just reload data
         if (isChannelProfileVisible && loadedProfileSlug != channelSlug) {
             android.util.Log.d("ChannelProfileManager", "  different channel, reloading")
-            loadChannelProfile(channelSlug, forceRefresh = true)
+            binding.channelProfileContainer.root.setOnRefreshListener {
+                val activeTab = binding.channelProfileContainer.channelTabs.selectedTabPosition.coerceIn(0, 3)
+                loadChannelProfile(channelSlug, forceRefresh = true, initialTab = activeTab)
+            }
+            loadChannelProfile(channelSlug, forceRefresh = true, initialTab = requestedTab)
             return
         }
         
@@ -195,10 +203,16 @@ class ChannelProfileManager(
         // Setup Pull-to-Refresh
         val swipeRefreshLayout = binding.channelProfileContainer.root
         swipeRefreshLayout.setOnRefreshListener {
-            loadChannelProfile(channelSlug, forceRefresh = true)
+            val activeTab = binding.channelProfileContainer.channelTabs.selectedTabPosition.coerceIn(0, 3)
+            loadChannelProfile(channelSlug, forceRefresh = true, initialTab = activeTab)
         }
-        
-        loadChannelProfile(channelSlug)
+
+        val effectiveTab = if (isRestore && loadedProfileSlug == channelSlug) {
+            binding.channelProfileContainer.channelTabs.selectedTabPosition.coerceIn(0, 3)
+        } else {
+            requestedTab
+        }
+        loadChannelProfile(channelSlug, initialTab = effectiveTab)
     }
     
     fun closeChannelProfile() {
@@ -247,12 +261,14 @@ class ChannelProfileManager(
         }
     }
     
-    fun loadChannelProfile(channelSlug: String, forceRefresh: Boolean = false) {
+    fun loadChannelProfile(channelSlug: String, forceRefresh: Boolean = false, initialTab: Int = 0) {
+        val requestedTab = initialTab.coerceIn(0, 3)
         val swipeRefreshLayout = binding.channelProfileContainer.root
         
-        // Cache Check: If already loaded and not forcing refresh, skip
+        // Cache Check: If already loaded and not forcing refresh, skip network fetch but still select requested tab
         if (channelSlug == loadedProfileSlug && !forceRefresh) {
             swipeRefreshLayout.isRefreshing = false
+            selectProfileTab(requestedTab)
             return
         }
         
@@ -262,8 +278,8 @@ class ChannelProfileManager(
         // Reset scroll position to top when loading a new profile
         if (channelSlug != loadedProfileSlug) {
             layout.scrollView.scrollTo(0, 0)
-            // Also reset to Home tab
-            layout.channelTabs.getTabAt(0)?.select()
+            // Select requested tab immediately if tabs are already attached
+            selectProfileTab(requestedTab)
         }
         
         // Show loading (Shimmer) ONLY if not pull-to-refresh (Initial Load)
@@ -304,7 +320,7 @@ class ChannelProfileManager(
                             loadedProfileSlug = channelSlug // Mark as loaded
                             val userMe = userMeResult?.getOrNull()
                             val livestreamInfo = livestreamResult.getOrNull()
-                            updateChannelProfileUI(channel, userMe, livestreamInfo)
+                            updateChannelProfileUI(channel, userMe, livestreamInfo, initialTab = requestedTab)
                         }.onFailure { error ->
                             loadedProfileSlug = null // Failed, allow retry
                             Toast.makeText(activity, activity.getString(R.string.channel_load_failed, error.message), Toast.LENGTH_SHORT).show()
@@ -329,7 +345,8 @@ class ChannelProfileManager(
     private fun updateChannelProfileUI(
         channel: ChannelDetailResponse, 
         userMe: ChannelUserMeResponse? = null,
-        livestreamResponse: LivestreamResponse? = null
+        livestreamResponse: LivestreamResponse? = null,
+        initialTab: Int = 0
     ) {
         loadedChannel = channel  // Store for clips/vods playback
         val layout = binding.channelProfileContainer
@@ -672,7 +689,7 @@ class ChannelProfileManager(
         }
 
         // Setup tabs
-        setupChannelProfileTabs(channel)
+        setupChannelProfileTabs(channel, initialTab)
         applyTheme(ThemeEngine.resolve(activity, prefs))
         
         // Load videos and clips for home tab
@@ -748,10 +765,30 @@ class ChannelProfileManager(
         btnFollowContainer?.setEnabled(false)
     }
     
-    private fun setupChannelProfileTabs(channel: ChannelDetailResponse) {
+    private fun selectProfileTab(tabIndex: Int) {
+        val layout = binding.channelProfileContainer
+        val clamped = tabIndex.coerceIn(0, 3)
+        val tab = layout.channelTabs.getTabAt(clamped)
+        if (tab != null && !tab.isSelected) {
+            tab.select()
+        }
+        updateProfileTabVisibility(clamped)
+    }
+
+    private fun updateProfileTabVisibility(tabIndex: Int) {
+        val layout = binding.channelProfileContainer
+        layout.tabHomeContent.visibility = if (tabIndex == 0) View.VISIBLE else View.GONE
+        layout.tabAboutContent.visibility = if (tabIndex == 1) View.VISIBLE else View.GONE
+        layout.tabVideosContent.visibility = if (tabIndex == 2) View.VISIBLE else View.GONE
+        layout.tabClipsContent.visibility = if (tabIndex == 3) View.VISIBLE else View.GONE
+    }
+
+    private fun setupChannelProfileTabs(channel: ChannelDetailResponse, initialTab: Int = 0) {
         val layout = binding.channelProfileContainer
         val tabLayout = layout.channelTabs
+        val clampedTab = initialTab.coerceIn(0, 3)
         
+        tabLayout.clearOnTabSelectedListeners()
         tabLayout.removeAllTabs()
         tabLayout.addTab(tabLayout.newTab().setText(activity.getString(R.string.tab_home)))
         tabLayout.addTab(tabLayout.newTab().setText(activity.getString(R.string.tab_about)))
@@ -765,22 +802,14 @@ class ChannelProfileManager(
         
         tabLayout.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
             override fun onTabSelected(tab: TabLayout.Tab?) {
-                layout.tabHomeContent.visibility = View.GONE
-                layout.tabAboutContent.visibility = View.GONE
-                layout.tabVideosContent.visibility = View.GONE
-                layout.tabClipsContent.visibility = View.GONE
-                
-                when (tab?.position) {
-                    0 -> layout.tabHomeContent.visibility = View.VISIBLE
-                    1 -> layout.tabAboutContent.visibility = View.VISIBLE
-                    2 -> layout.tabVideosContent.visibility = View.VISIBLE
-                    3 -> layout.tabClipsContent.visibility = View.VISIBLE
-                }
+                updateProfileTabVisibility(tab?.position ?: 0)
             }
             
             override fun onTabUnselected(tab: TabLayout.Tab?) {}
             override fun onTabReselected(tab: TabLayout.Tab?) {}
         })
+
+        selectProfileTab(clampedTab)
     }
     
     private fun loadChannelVideos(channelSlug: String) {
@@ -837,7 +866,10 @@ class ChannelProfileManager(
         }
 
         lifecycleScope.launch {
-            repository.getChannelVideos(channelSlug).onSuccess { videos ->
+            val channelId = loadedChannel?.takeIf { it.slug.equals(channelSlug, ignoreCase = true) }?.id?.takeIf { it > 0L }
+                ?: loadedChannel?.id?.takeIf { it > 0L }
+                ?: activity.currentChannel?.takeIf { it.slug.equals(channelSlug, ignoreCase = true) }?.id?.toLongOrNull()?.takeIf { it > 0L }
+            repository.getChannelVideos(channelSlug, channelId).onSuccess { videos ->
                 withContext(Dispatchers.Main) {
                     layout.refreshProfile.isRefreshing = false
                     shimmer.stopShimmer()
@@ -885,7 +917,7 @@ class ChannelProfileManager(
                         val homeList = videos.take(6)
                         val homeAdapter = dev.xacnio.kciktv.shared.ui.adapter.ChannelVideoAdapter(homeList, prefs) { video ->
                              val channel = loadedChannel ?: ChannelItem(
-                                 "0", channelSlug, channelSlug, video.sessionTitle ?: activity.getString(R.string.video_default_title), 0, null, null, null, null, null, "tr"
+                                 (video.channelId ?: 0L).toString(), channelSlug, channelSlug, video.sessionTitle ?: activity.getString(R.string.video_default_title), 0, null, null, null, null, null, "tr"
                              )
                              activity.playVideo(video.toChannelVideo(), channel)
                         }

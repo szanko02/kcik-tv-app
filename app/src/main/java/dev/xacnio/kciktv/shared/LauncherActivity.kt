@@ -12,6 +12,7 @@ import android.app.UiModeManager
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.net.Uri
 import android.util.Log
 import android.os.Bundle
 import androidx.fragment.app.FragmentActivity
@@ -29,6 +30,7 @@ import dev.xacnio.kciktv.shared.data.util.PreloadCache
 import dev.xacnio.kciktv.shared.data.api.RetrofitClient
 import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.ui.tv.TvModeRoutingPolicy
+import dev.xacnio.kciktv.shared.util.KickDeepLinkParser
 import kotlinx.coroutines.async
 /**
  * LauncherActivity - Preloads initial data and routes users to TV or Mobile UI.
@@ -36,27 +38,39 @@ import kotlinx.coroutines.async
 class LauncherActivity : FragmentActivity() {
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Fix for "Black Screen" / Delay when returning from PiP or Background:
-        // If the app is already running (we are not index 0 in the stack),
-        // we act as a transparent trampoline to the existing activity.
-        if (!isTaskRoot 
-            && (intent.hasCategory(Intent.CATEGORY_LAUNCHER) || intent.hasCategory(Intent.CATEGORY_LEANBACK_LAUNCHER))
-            && intent.action == Intent.ACTION_MAIN
-        ) {
+        val incomingDeepLink = extractDeepLinkUrl(intent)
+        val isLauncherWarmTrampoline = !isTaskRoot &&
+            (intent.hasCategory(Intent.CATEGORY_LAUNCHER) || intent.hasCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)) &&
+            intent.action == Intent.ACTION_MAIN
+
+        // Fix for "Black Screen" / Delay when returning from PiP or Background,
+        // and fast transparent forwarding when a deep link arrives while already running.
+        if (isLauncherWarmTrampoline || (!isTaskRoot && incomingDeepLink != null)) {
             // Activity is already transparent from Manifest theme, so just redirect.
             super.onCreate(savedInstanceState)
 
             val prefs = AppPreferences(this)
             dev.xacnio.kciktv.shared.data.api.RetrofitClient.refreshProxy(prefs)
-            val targetActivity = if (TvModeRoutingPolicy.shouldRouteToTv(prefs.uiMode, isTvDevice())) {
-                PlayerActivity::class.java
-            } else {
-                MobilePlayerActivity::class.java
+            val targetActivity = resolveTargetActivity(prefs)
+
+            val newIntent = Intent(this, targetActivity).apply {
+                if (incomingDeepLink != null) {
+                    addFlags(
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            Intent.FLAG_ACTIVITY_NO_ANIMATION
+                    )
+                    putExtra(KickDeepLinkParser.EXTRA_DEEP_LINK_URL, incomingDeepLink)
+                    data = intent?.data ?: Uri.parse(incomingDeepLink)
+                } else {
+                    addFlags(
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                            Intent.FLAG_ACTIVITY_NO_ANIMATION
+                    )
+                }
             }
 
-            val newIntent = Intent(this, targetActivity)
-            newIntent.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION)
-            
             startActivity(newIntent)
             overridePendingTransition(0, 0)
             finish()
@@ -132,6 +146,13 @@ class LauncherActivity : FragmentActivity() {
                 quickPanel = prefs.quickPanelEmotesAnimated,
                 chatEmoteFps = prefs.chatEmoteFps
             )
+
+            // Cold start with an incoming deep link: skip splash delays and home preload
+            // so the user lands directly on the target screen without waiting.
+            if (incomingDeepLink != null) {
+                performFinalTransition(incomingDeepLink, intent?.data)
+                return@launch
+            }
             
             // Task 1: Auth & Following Check
             val authJob = async {
@@ -248,17 +269,70 @@ class LauncherActivity : FragmentActivity() {
             .start()
     }
 
-    @Suppress("DEPRECATION")
-    private suspend fun performFinalTransition() {
-        val prefs = AppPreferences(this)
-        val targetActivity = if (TvModeRoutingPolicy.shouldRouteToTv(prefs.uiMode, isTvDevice())) {
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val deepLinkUrl = extractDeepLinkUrl(intent)
+        if (deepLinkUrl != null) {
+            forwardDeepLinkToTarget(deepLinkUrl, intent?.data)
+        }
+    }
+
+    private fun extractDeepLinkUrl(sourceIntent: Intent?): String? {
+        if (sourceIntent == null) return null
+        sourceIntent.getStringExtra(KickDeepLinkParser.EXTRA_DEEP_LINK_URL)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { return it }
+        if (sourceIntent.action == Intent.ACTION_VIEW) {
+            return sourceIntent.dataString?.takeIf { it.isNotBlank() }
+        }
+        return null
+    }
+
+    private fun resolveTargetActivity(prefs: AppPreferences): Class<*> {
+        return if (TvModeRoutingPolicy.shouldRouteToTv(prefs.uiMode, isTvDevice())) {
             PlayerActivity::class.java
         } else {
             MobilePlayerActivity::class.java
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun forwardDeepLinkToTarget(deepLinkUrl: String, sourceData: Uri?) {
+        val prefs = AppPreferences(this)
+        RetrofitClient.refreshProxy(prefs)
+        val targetActivity = resolveTargetActivity(prefs)
+        val forwardIntent = Intent(this, targetActivity).apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_NO_ANIMATION
+            )
+            putExtra(KickDeepLinkParser.EXTRA_DEEP_LINK_URL, deepLinkUrl)
+            data = sourceData ?: Uri.parse(deepLinkUrl)
+        }
+        startActivity(forwardIntent)
+        overridePendingTransition(0, 0)
+        finish()
+        overridePendingTransition(0, 0)
+    }
+
+    @Suppress("DEPRECATION")
+    private suspend fun performFinalTransition(
+        deepLinkUrl: String? = extractDeepLinkUrl(intent),
+        sourceData: Uri? = intent?.data
+    ) {
+        val prefs = AppPreferences(this)
+        val targetActivity = resolveTargetActivity(prefs)
 
         startActivity(Intent(this, targetActivity).apply {
-            addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            if (!deepLinkUrl.isNullOrBlank()) {
+                addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                putExtra(KickDeepLinkParser.EXTRA_DEEP_LINK_URL, deepLinkUrl)
+                data = sourceData ?: Uri.parse(deepLinkUrl)
+            } else {
+                addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
         })
         
         overridePendingTransition(0, 0)

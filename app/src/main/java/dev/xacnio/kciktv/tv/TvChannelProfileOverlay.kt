@@ -215,17 +215,26 @@ class TvChannelProfileOverlay(
         vodAdapter.submitList(emptyList())
 
         loadJob = activity.lifecycleScope.launch {
+            val seedChannelId = seedChannel?.id?.toLongOrNull()?.takeIf { it > 0L }
             val detailsDeferred = async { repository.getChannelDetails(slug) }
             val livestreamDeferred = async { repository.getLiveStreamDetails(slug) }
-            val videosDeferred = async { repository.getChannelVideos(slug) }
+            val videosDeferred = if (seedChannelId != null) {
+                async { repository.getChannelVideos(slug, seedChannelId) }
+            } else {
+                null
+            }
 
             val detailsResult = detailsDeferred.await()
+            val details = detailsResult.getOrNull()
+            val videosResult = if (videosDeferred != null) {
+                videosDeferred.await()
+            } else {
+                repository.getChannelVideos(slug, details?.id?.takeIf { it > 0L })
+            }
             val livestreamResult = livestreamDeferred.await()
-            val videosResult = videosDeferred.await()
 
             if (!isVisible || currentSlug != slug) return@launch
 
-            val details = detailsResult.getOrNull()
             val lsResponse = livestreamResult.getOrNull()
             val videos = videosResult.getOrNull()
 

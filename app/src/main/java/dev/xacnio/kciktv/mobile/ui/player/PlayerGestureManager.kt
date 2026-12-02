@@ -22,6 +22,8 @@ class PlayerGestureManager(private val activity: MobilePlayerActivity) {
     lateinit var playerGestureDetector: GestureDetector
     private lateinit var playerScaleGestureDetector: ScaleGestureDetector
     private var isPinching = false
+    private var isFreeZoomPinching = false
+    private var isTouchOnSideChat = false
     private var pinchTriggeredInGesture = false
     private var cumulativePinchScale = 1.0f
     private var blockSingleFingerUntilUp = false
@@ -50,8 +52,17 @@ class PlayerGestureManager(private val activity: MobilePlayerActivity) {
             activity,
             object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
                 override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+                    if (activity.videoZoomController.isFreeZoomAvailable()) {
+                        if (!activity.videoZoomController.onScaleBegin()) return false
+                        isPinching = true
+                        isFreeZoomPinching = true
+                        blockSingleFingerUntilUp = true
+                        return true
+                    }
+                    if (activity.prefs.videoPinchToZoomEnabled) return false
                     if (!isPinchZoomEligible()) return false
                     isPinching = true
+                    isFreeZoomPinching = false
                     blockSingleFingerUntilUp = true
                     pinchTriggeredInGesture = false
                     cumulativePinchScale = 1.0f
@@ -59,6 +70,9 @@ class PlayerGestureManager(private val activity: MobilePlayerActivity) {
                 }
 
                 override fun onScale(detector: ScaleGestureDetector): Boolean {
+                    if (isFreeZoomPinching) {
+                        return activity.videoZoomController.onScale(detector)
+                    }
                     if (!isPinchZoomEligible()) return false
                     if (pinchTriggeredInGesture) return true
                     val factor = detector.scaleFactor
@@ -81,7 +95,11 @@ class PlayerGestureManager(private val activity: MobilePlayerActivity) {
                 }
 
                 override fun onScaleEnd(detector: ScaleGestureDetector) {
+                    if (isFreeZoomPinching) {
+                        activity.videoZoomController.onScaleEnd()
+                    }
                     isPinching = false
+                    isFreeZoomPinching = false
                 }
             }
         )
@@ -130,6 +148,7 @@ class PlayerGestureManager(private val activity: MobilePlayerActivity) {
             
             override fun onDoubleTap(e: MotionEvent): Boolean {
                  if (isPinching || blockSingleFingerUntilUp) return false
+                 if (!isTouchOnSideChat && activity.videoZoomController.onDoubleTap()) return true
                  // Double tap rewind disabled
                  return super.onDoubleTap(e)
             }
@@ -148,6 +167,9 @@ class PlayerGestureManager(private val activity: MobilePlayerActivity) {
             
             override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
                 if (isPinching || blockSingleFingerUntilUp) return false
+                if (!isTouchOnSideChat && activity.videoZoomController.isZoomed) {
+                    return activity.videoZoomController.onPan(-distanceX, -distanceY)
+                }
                 if (e1 == null) return false
                 
                 val deltaX = e2.rawX - e1.rawX
@@ -226,6 +248,7 @@ class PlayerGestureManager(private val activity: MobilePlayerActivity) {
             
             override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
                  if (isPinching || blockSingleFingerUntilUp) return false
+                 if (!isTouchOnSideChat && activity.videoZoomController.isZoomed) return true
                  if (e1 == null) return false
                  
                  val deltaX = e2.rawX - e1.rawX
@@ -321,88 +344,123 @@ class PlayerGestureManager(private val activity: MobilePlayerActivity) {
         val touchListener = View.OnTouchListener { view, event ->
             val dragManager = activity.dragToMiniPlayerManager
             val action = event.actionMasked
+            isTouchOnSideChat = view === activity.binding.sideChatContainer
 
             if (action == MotionEvent.ACTION_DOWN) {
                 isPinching = false
+                isFreeZoomPinching = false
                 pinchTriggeredInGesture = false
                 cumulativePinchScale = 1.0f
                 blockSingleFingerUntilUp = false
             }
 
-            val canPinchVideo = isPinchZoomEligible() && view !== activity.binding.sideChatContainer
-            if (canPinchVideo) {
-                playerScaleGestureDetector.onTouchEvent(event)
+            // Map playerView local coords back to unscaled videoContainer viewport coords so
+            // live scale/translation updates on playerView never create a touch feedback loop.
+            val container = activity.binding.videoContainer
+            val needsMatrixMap = view === activity.binding.playerView &&
+                (!view.matrix.isIdentity || view.left != 0 || view.top != 0)
+            val detectorEvent = if (needsMatrixMap) {
+                MotionEvent.obtain(event).apply {
+                    transform(view.matrix)
+                    offsetLocation(
+                        (view.left - container.scrollX).toFloat(),
+                        (view.top - container.scrollY).toFloat()
+                    )
+                }
+            } else {
+                event
             }
 
-            val isMultiTouch = event.pointerCount > 1 ||
-                action == MotionEvent.ACTION_POINTER_DOWN ||
-                action == MotionEvent.ACTION_POINTER_UP
+            try {
+                val canPinchVideo = !isTouchOnSideChat &&
+                    (activity.videoZoomController.isFreeZoomAvailable() ||
+                        (!activity.prefs.videoPinchToZoomEnabled && isPinchZoomEligible()))
+                if (canPinchVideo) {
+                    playerScaleGestureDetector.onTouchEvent(detectorEvent)
+                }
 
-            if (canPinchVideo && (isMultiTouch || isPinching || playerScaleGestureDetector.isInProgress)) {
-                if (!blockSingleFingerUntilUp) {
-                    blockSingleFingerUntilUp = true
-                    cancelSingleFingerGesture(event)
-                }
-                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                    isPinching = false
-                    pinchTriggeredInGesture = false
-                    cumulativePinchScale = 1.0f
-                    blockSingleFingerUntilUp = false
-                }
-                return@OnTouchListener true
-            }
+                val isMultiTouch = event.pointerCount > 1 ||
+                    action == MotionEvent.ACTION_POINTER_DOWN ||
+                    action == MotionEvent.ACTION_POINTER_UP
 
-            if (blockSingleFingerUntilUp) {
-                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                    isPinching = false
-                    pinchTriggeredInGesture = false
-                    cumulativePinchScale = 1.0f
-                    blockSingleFingerUntilUp = false
-                }
-                return@OnTouchListener true
-            }
-
-            when (action) {
-                MotionEvent.ACTION_DOWN -> {
-                    // Always notify drag manager of touch start
-                    dragManager.onTouchDown(event.rawX, event.rawY)
-                    // Always pass to gesture detector so it can track onDown
-                    playerGestureDetector.onTouchEvent(event)
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    if (dragManager.isDragToMiniActive) {
-                        // Drag-to-mini is actively handling - don't pass to gesture detector
-                        dragManager.onTouchMove(event.rawX, event.rawY)
-                    } else {
-                        // Check if drag manager wants to start handling this
-                        val handled = dragManager.onTouchMove(event.rawX, event.rawY)
-                        if (!handled) {
-                            // Drag manager isn't interested, pass to gesture detector
-                            playerGestureDetector.onTouchEvent(event)
-                        }
+                if (canPinchVideo && (isMultiTouch || isPinching || playerScaleGestureDetector.isInProgress)) {
+                    if (!blockSingleFingerUntilUp) {
+                        blockSingleFingerUntilUp = true
+                        cancelSingleFingerGesture(detectorEvent)
                     }
+                    if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                        if (isFreeZoomPinching) {
+                            activity.videoZoomController.onScaleEnd()
+                        }
+                        isPinching = false
+                        isFreeZoomPinching = false
+                        pinchTriggeredInGesture = false
+                        cumulativePinchScale = 1.0f
+                        blockSingleFingerUntilUp = false
+                    }
+                    return@OnTouchListener true
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (dragManager.isDragToMiniActive) {
-                        // Drag-to-mini was active, let it handle the release
-                        dragManager.onTouchUp(event.rawY)
-                    } else {
-                        // Normal flow - pass to gesture detector
-                        playerGestureDetector.onTouchEvent(event)
-                        // Overlay auto-hide timer
-                        if (action == MotionEvent.ACTION_UP) {
-                            if (activity.binding.videoOverlay.visibility == View.VISIBLE) {
-                                activity.mainHandler.removeCallbacks(activity.getHideOverlayRunnable())
-                                activity.mainHandler.postDelayed(activity.getHideOverlayRunnable(), 3000)
+
+                if (blockSingleFingerUntilUp) {
+                    if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                        if (isFreeZoomPinching) {
+                            activity.videoZoomController.onScaleEnd()
+                        }
+                        isPinching = false
+                        isFreeZoomPinching = false
+                        pinchTriggeredInGesture = false
+                        cumulativePinchScale = 1.0f
+                        blockSingleFingerUntilUp = false
+                    }
+                    return@OnTouchListener true
+                }
+
+                when (action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        // Always notify drag manager of touch start
+                        dragManager.onTouchDown(event.rawX, event.rawY)
+                        // Always pass to gesture detector so it can track onDown
+                        playerGestureDetector.onTouchEvent(detectorEvent)
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        if (dragManager.isDragToMiniActive) {
+                            // Drag-to-mini is actively handling - don't pass to gesture detector
+                            dragManager.onTouchMove(event.rawX, event.rawY)
+                        } else {
+                            // Check if drag manager wants to start handling this
+                            val handled = dragManager.onTouchMove(event.rawX, event.rawY)
+                            if (!handled) {
+                                // Drag manager isn't interested, pass to gesture detector
+                                playerGestureDetector.onTouchEvent(detectorEvent)
                             }
                         }
                     }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        if (dragManager.isDragToMiniActive) {
+                            // Drag-to-mini was active, let it handle the release
+                            dragManager.onTouchUp(event.rawY)
+                        } else {
+                            // Normal flow - pass to gesture detector
+                            playerGestureDetector.onTouchEvent(detectorEvent)
+                            // Overlay auto-hide timer
+                            if (action == MotionEvent.ACTION_UP) {
+                                if (activity.binding.videoOverlay.visibility == View.VISIBLE) {
+                                    activity.mainHandler.removeCallbacks(activity.getHideOverlayRunnable())
+                                    activity.mainHandler.postDelayed(activity.getHideOverlayRunnable(), 3000)
+                                }
+                            }
+                        }
+                    }
+                    else -> {
+                        playerGestureDetector.onTouchEvent(detectorEvent)
+                    }
                 }
-                else -> {
-                    playerGestureDetector.onTouchEvent(event)
+                true
+            } finally {
+                if (detectorEvent !== event) {
+                    detectorEvent.recycle()
                 }
             }
-            true
         }
         
         activity.binding.playerView.setOnTouchListener(touchListener)

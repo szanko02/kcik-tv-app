@@ -6,6 +6,17 @@
 
 ## [Unreleased]
 
+## [2.6.3] - 2026-12-02
+
+### Добавлено
+- **Поддержка открываемых ссылок Kick (App Links / Deep Links):** В `AndroidManifest.xml` добавлены `ACTION_VIEW` фильтры для `kick.com`, `www.kick.com`, `m.kick.com`, `player.kick.com` (`http`/`https`) и `kciktv://`. Реализован чистый парсер `KickDeepLinkParser` (с юнит-тестами `KickDeepLinkParserTest`), поддерживающий каналы (`/{slug}`, `player.kick.com/{slug}`, `/popout/{slug}/chat`, `/{slug}/chatroom`), вкладки профиля (`/{slug}/home|about|videos|clips`), VOD с таймкодами (`?t=90`, `?t=1h2m3s`, `?t=05:30`), клипы (`/clips/{id}`, `?clip={id}`), категории (`/category/{slug}`, `/categories/{parent}/{slug}`), обзор, подписки, поиск и безопасный фолбэк в `InternalBrowserSheet` для служебных страниц. Подключён проброс из `LauncherActivity` в `MobilePlayerActivity` и `tv/PlayerActivity`, а в **Настройки -> Приложение** добавлен быстрый переход в системный экран Android 12+ «Открывать по умолчанию» (`ACTION_APP_OPEN_BY_DEFAULT_SETTINGS`).
+- **Свободный зум видео (1x–5x) с панорамированием:** Реализованы `VideoZoomState` (+8 юнит-тестов `VideoZoomStateTest`) и `VideoZoomController`: непрерывное масштабирование щипком до `5.0x` с привязкой к точке касания, перемещение кадра одним/двумя пальцами без конфликтов с `DragToMiniPlayerManager` и свайпами чата, кликабельная плашка масштаба, сброс по двойному тапу и при смене режима/канала, а также переключатель `videoPinchToZoomEnabled` в **Настройки -> Плеер**.
+- **Boosty вместо BuyMeACoffee (Mobile и Android TV):** Заменены ссылки `buymeacoffee.com` на `https://boosty.to/rekick` (`Constants.Urls.TRUSTED_DOMAINS`, `strings_common.xml`), добавлена векторная иконка `ic_boosty.xml`, кнопки поддержки в `bottom_sheet_about.xml`, `SettingsPanelManager` и боковом меню Android TV (`btnDrawerBoosty`) с диалогом QR-кода (`QRUtils`) и кнопкой открытия в браузере.
+- **Настройка диалога выхода и подсветка фокуса в Android TV:** В `ThemeEngine.styleAlertDialog` добавлен `StateListDrawable` (рамка `2.5dp` + 30% заливка акцентом на `state_focused`) для чёткой подсветки всех кнопок `AlertDialog` с пульта; добавлен тумблер `showMobileUiInTvExitDialog` в **Настройки ТВ -> Общие** (по умолчанию скрывает лишнюю кнопку перехода на мобильный вид из диалога выхода).
+
+### Исправлено
+- **Ошибка `ERROR_NO_SOURCE : Source create failed` при перемотке стримов (Live DVR) и открытии прошлых VOD:** В связи с миграцией Kick VOD API (устаревший `/api/v2/channels/{slug}/videos` стал возвращать пустой `"source": ""`, а `/api/v1/video/{id}` — `HTTP 405`) приложение переведено на актуальный `web.kick.com/api/v1/channels/{channelId}/videos` и `.../videos/{videoId}` (`LiveStreamsApiService`, `WebChannelVideosResponse` + `WebChannelVideosMapperTest`, `ChannelRepository`). Исправлены превью и длительность (секунды -> мс), заблокирован `Uri.parse("")` в `LiveDvrManager`/`VodManager`/`tv/PlayerActivity`, устранён возврат к живому стриму при открытии прошлого VOD, защищён `onStreamerIsLive()`, починен переход «Смотреть полный VOD» из клипов и кнопка Refresh во время ТВ-VOD.
+
 ## [2.6.2] - 2026-11-30
 
 ### Добавлено

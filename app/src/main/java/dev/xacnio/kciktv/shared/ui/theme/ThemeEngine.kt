@@ -923,6 +923,11 @@ object ThemeEngine {
                 else -> emptyList()
             }
 
+            val padH = (14f * density).roundToInt()
+            val padV = (8f * density).roundToInt()
+            val cornerPx = 8f * density
+            val strokePx = (2.5f * density).roundToInt().coerceAtLeast(1)
+
             for (btn in buttons) {
                 val wasFocusable = btn.isFocusable
                 val wasFocusableInTouchMode = btn.isFocusableInTouchMode
@@ -935,6 +940,24 @@ object ThemeEngine {
                         btn.setTextColor(palette.accent)
                     }
                 }
+                val focusedDrawable = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = cornerPx
+                    setColor(ColorUtils.setAlphaComponent(palette.accent, 76))
+                    setStroke(strokePx, palette.accent)
+                }
+                val pressedDrawable = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = cornerPx
+                    setColor(ColorUtils.setAlphaComponent(palette.accent, 50))
+                }
+                btn.backgroundTintList = null
+                btn.background = StateListDrawable().apply {
+                    addState(intArrayOf(android.R.attr.state_focused), focusedDrawable)
+                    addState(intArrayOf(android.R.attr.state_pressed), pressedDrawable)
+                    addState(intArrayOf(), ColorDrawable(Color.TRANSPARENT))
+                }
+                btn.setPadding(padH, padV, padH, padV)
                 if (wasFocusable) btn.isFocusable = true
                 if (wasFocusableInTouchMode) btn.isFocusableInTouchMode = true
             }

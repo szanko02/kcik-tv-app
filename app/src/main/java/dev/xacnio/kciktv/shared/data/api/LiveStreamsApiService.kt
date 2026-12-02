@@ -14,6 +14,8 @@ import dev.xacnio.kciktv.shared.data.model.ClaimChallengeResponse
 import dev.xacnio.kciktv.shared.data.model.CollectiblesResponse
 import dev.xacnio.kciktv.shared.data.model.LiveStreamsResponse
 import dev.xacnio.kciktv.shared.data.model.UserLevelResponse
+import dev.xacnio.kciktv.shared.data.model.WebChannelVideoDetailResponse
+import dev.xacnio.kciktv.shared.data.model.WebChannelVideosResponse
 import retrofit2.Response
 import retrofit2.http.GET
 import retrofit2.http.Header
@@ -167,5 +169,25 @@ interface LiveStreamsApiService {
         @Path("campaignId") campaignId: String,
         @Query("lang_code") langCode: String
     ): Response<dev.xacnio.kciktv.shared.data.model.DropLivestreamsResponse>
+
+    /**
+     * Returns channel VOD list (including active live DVR entry when live) from web.kick.com.
+     */
+    @retrofit2.http.Headers("Accept: application/json")
+    @GET("api/v1/channels/{channelId}/videos")
+    suspend fun getChannelVideosV1(
+        @Path("channelId") channelId: Long,
+        @Query("limit") limit: Int = 50
+    ): Response<WebChannelVideosResponse>
+
+    /**
+     * Returns detailed channel VOD metadata including recording_url from web.kick.com.
+     */
+    @retrofit2.http.Headers("Accept: application/json")
+    @GET("api/v1/channels/{channelId}/videos/{videoId}")
+    suspend fun getChannelVideoDetailV1(
+        @Path("channelId") channelId: Long,
+        @Path("videoId") videoId: String
+    ): Response<WebChannelVideoDetailResponse>
 
 }

@@ -156,6 +156,8 @@ class MiniPlayerManager(private val activity: MobilePlayerActivity) {
         }
         if (!activity.isStreamActive) return
 
+        activity.videoZoomController.resetZoom(animate = false)
+
         // CRITICAL: Reset side chat state when entering mini player
         activity.fullscreenToggleManager.cleanupSideChat(forceReset = true)
 

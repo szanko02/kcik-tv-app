@@ -69,6 +69,7 @@ class DragToMiniPlayerManager(private val activity: MobilePlayerActivity) {
     fun onTouchDown(rawX: Float, rawY: Float): Boolean {
         // Don't start drag if already in mini player mode, fullscreen, landscape, or theatre mode
         if (activity.miniPlayerManager.isMiniPlayerMode) return false
+        if (activity.videoZoomController.isZoomed) return false
         if (activity.isFullscreen) return false
         if (activity.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) return false
         if (activity.fullscreenToggleManager.isTheatreMode) return false
@@ -95,6 +96,7 @@ class DragToMiniPlayerManager(private val activity: MobilePlayerActivity) {
      */
     fun onTouchMove(rawX: Float, rawY: Float): Boolean {
         if (activity.miniPlayerManager.isMiniPlayerMode) return false
+        if (activity.videoZoomController.isZoomed) return false
         if (activity.isFullscreen) return false
         if (activity.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) return false
         if (activity.fullscreenToggleManager.isTheatreMode) return false

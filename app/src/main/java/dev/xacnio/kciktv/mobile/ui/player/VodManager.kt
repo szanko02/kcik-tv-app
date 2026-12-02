@@ -121,8 +121,20 @@ class VodManager(
 
     // Single in-flight page fetch (chained 5s pages); always cancelled on seek/stop
     private var vodFetchJob: kotlinx.coroutines.Job? = null
+    private var vodResolveJob: kotlinx.coroutines.Job? = null
+    private var vodChatSetupJob: kotlinx.coroutines.Job? = null
+    private var watchFullVodJob: kotlinx.coroutines.Job? = null
     private val VOD_TICK_MS = VodChatReplayBuffer.DISPLAY_CADENCE_MS
     private val VOD_CHAIN_DELAY_MS = 100L
+
+    fun cancelPendingVodLoad() {
+        vodResolveJob?.cancel()
+        vodResolveJob = null
+        vodChatSetupJob?.cancel()
+        vodChatSetupJob = null
+        watchFullVodJob?.cancel()
+        watchFullVodJob = null
+    }
 
     private val vodProgressHandler = Handler(Looper.getMainLooper())
     private val vodProgressRunnable = object : Runnable {
@@ -188,6 +200,7 @@ class VodManager(
     }
 
     fun stopVodChatReplay() {
+        cancelPendingVodLoad()
         pendingPlaybackListener?.let { activity.ivsPlayer?.removeListener(it) }
         pendingPlaybackListener = null
         vodProgressHandler.removeCallbacks(vodProgressRunnable)
@@ -458,6 +471,7 @@ class VodManager(
         activity.chatUiManager.setVodMode(true)
 
         activity.ivsPlayer?.pause()
+        activity.currentStreamUrl = null
         currentVideo = video
         currentClip = null // Clear clip when playing VOD
 
@@ -475,6 +489,7 @@ class VodManager(
         binding.searchContainer.visibility = View.GONE
         binding.categoryDetailsContainer.root.visibility = View.GONE
         binding.channelProfileContainer.root.visibility = View.GONE
+        activity.channelProfileManager.isChannelProfileVisible = false
         binding.bottomNavContainer.visibility = View.GONE
         binding.bottomNavGradient.visibility = View.GONE
         activity.isHomeScreenVisible = false
@@ -485,13 +500,6 @@ class VodManager(
         activity.analytics.logVodView()
 
         binding.mentionsButton.visibility = View.GONE
-        val playbackUrl = video.source
-
-        if (playbackUrl != null) {
-            loadDirectUrl(playbackUrl, startPositionMs, playbackRate)
-        } else {
-            Toast.makeText(activity, activity.getString(R.string.video_url_not_found), Toast.LENGTH_SHORT).show()
-        }
 
         binding.root.post {
             binding.infoChannelName.text = channel.username
@@ -518,33 +526,86 @@ class VodManager(
                 })
         }
 
-        val vodCreatedStr = video.video?.createdAt
-        lifecycleScope.launch(Dispatchers.IO) {
-            var chatroomIdValue = channel.id.toLongOrNull()
-            
+        val directUrl = video.source?.takeIf { it.isNotBlank() }
+        if (directUrl != null) {
+            loadDirectUrl(directUrl, startPositionMs, playbackRate)
+            startVodChatReplayForVideo(video, channel, fullChannel, directUrl, startPositionMs)
+        } else {
+            val channelId = channel.id.toLongOrNull()?.takeIf { it > 0L }
+                ?: fullChannel?.id?.takeIf { it > 0L }
+                ?: video.channel?.id?.takeIf { it > 0L }
+            val videoUuid = video.uuid?.takeIf { it.isNotBlank() }
+                ?: video.video?.uuid?.takeIf { it.isNotBlank() }
+                ?: video.id?.toString()?.takeIf { it.isNotBlank() }
+
+            if (videoUuid == null) {
+                Log.w(TAG, "playVideo: Missing playback URL and video UUID for channel=${channel.slug}")
+                activity.hideLoading()
+                activity.ivsPlayer?.pause()
+                Toast.makeText(activity, activity.getString(R.string.video_url_not_found), Toast.LENGTH_SHORT).show()
+            } else {
+                vodResolveJob?.cancel()
+                vodResolveJob = lifecycleScope.launch {
+                    val slug = channel.slug.takeIf { it.isNotBlank() }
+                    val result = repository.resolveVideoPlaybackUrl(channelId, videoUuid, slug)
+                    if (!isActive) return@launch
+                    withContext(Dispatchers.Main) {
+                        if (currentPlaybackMode != PlaybackMode.VOD || currentVideo !== video) {
+                            return@withContext
+                        }
+                        val resolvedUrl = result.getOrNull()?.takeIf { it.isNotBlank() }
+                        if (resolvedUrl != null) {
+                            val updatedVideo = video.copy(source = resolvedUrl)
+                            currentVideo = updatedVideo
+                            loadDirectUrl(resolvedUrl, startPositionMs, playbackRate)
+                            startVodChatReplayForVideo(updatedVideo, channel, fullChannel, resolvedUrl, startPositionMs)
+                        } else {
+                            Log.w(TAG, "playVideo: Failed to resolve playback URL for uuid=$videoUuid: ${result.exceptionOrNull()?.message}")
+                            activity.hideLoading()
+                            activity.ivsPlayer?.pause()
+                            Toast.makeText(activity, activity.getString(R.string.video_url_not_found), Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun startVodChatReplayForVideo(
+        video: ChannelVideo,
+        channel: ChannelItem,
+        fullChannel: ChannelDetailResponse?,
+        playbackUrl: String?,
+        startPositionMs: Long
+    ) {
+        val vodCreatedStr = video.video?.createdAt ?: video.createdAt
+        vodChatSetupJob?.cancel()
+        vodChatSetupJob = lifecycleScope.launch(Dispatchers.IO) {
+            var chatroomIdValue = channel.id.toLongOrNull()?.takeIf { it > 0L }
+                ?: fullChannel?.id?.takeIf { it > 0L }
+
             // If ID is missing (e.g. from Continue Watching), try to fetch it using slug
-            if (chatroomIdValue == null && !channel.slug.isNullOrEmpty()) {
-                 try {
-                     // Use specific type to help inference
-                     val result: Result<dev.xacnio.kciktv.shared.data.model.ChannelDetailResponse> = repository.getChannelDetails(channel.slug)
-                     result.onSuccess { ch ->
-                         chatroomIdValue = ch.id
-                         Log.d(TAG, "playVideo: Fetched missing channel ID: $chatroomIdValue")
-                     }
-                 } catch(e: Exception) {
-                     Log.e(TAG, "playVideo: Failed to fetch channel ID", e)
-                 }
+            if (chatroomIdValue == null && channel.slug.isNotEmpty()) {
+                try {
+                    val result: Result<dev.xacnio.kciktv.shared.data.model.ChannelDetailResponse> = repository.getChannelDetails(channel.slug)
+                    result.onSuccess { ch ->
+                        chatroomIdValue = ch.id
+                        Log.d(TAG, "playVideo: Fetched missing channel ID: $chatroomIdValue")
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "playVideo: Failed to fetch channel ID", e)
+                }
             }
 
+            if (!isActive) return@launch
             Log.d(TAG, "playVideo: vodCreatedStr=$vodCreatedStr, chatroomId=$chatroomIdValue")
-            
-            val finalChatroomId = chatroomIdValue
 
+            val finalChatroomId = chatroomIdValue
             if (finalChatroomId != null) {
                 var finalStartTime = 0L
 
                 // 1. Try to fetch precise time from m3u8
-                if (playbackUrl != null) {
+                if (!playbackUrl.isNullOrBlank()) {
                     try {
                         val hlsTime = fetchHlsStartTime(playbackUrl)
                         if (hlsTime != null && hlsTime > 0) {
@@ -557,23 +618,24 @@ class VodManager(
                 }
 
                 // 2. Fallback to createdAt string
-                if (finalStartTime == 0L && vodCreatedStr != null) {
+                if (finalStartTime == 0L && !vodCreatedStr.isNullOrBlank()) {
                     var cleanStr = vodCreatedStr
                     if (!cleanStr.contains("T")) {
-                         cleanStr = cleanStr.trim().replace(" ", "T") + ".000Z"
+                        cleanStr = cleanStr.trim().replace(" ", "T") + ".000Z"
                     }
                     finalStartTime = parseIsoDateToMillis(cleanStr)
                     Log.d(TAG, "playVideo: Fallback to createdAt: $finalStartTime (str=$cleanStr)")
                 }
-                
-                // 3. (Handled by refreshChatIdentity below)
-                
-                // 4. Fetch Subscriber Badges and User Identity for Chat Replay
+
+                if (!isActive) return@launch
+
+                // 3. Fetch Subscriber Badges and User Identity for Chat Replay
                 refreshChatIdentity(channel.slug, fullChannel)
-                
+
                 withContext(Dispatchers.Main) {
+                    if (currentPlaybackMode != PlaybackMode.VOD) return@withContext
                     activity.chatUiManager.setVodMode(true)
-                    
+
                     if (finalStartTime > 0 && finalChatroomId > 0) {
                         startVodChatReplay(finalChatroomId, finalStartTime, startPositionMs)
                     } else {
@@ -728,10 +790,12 @@ class VodManager(
         activity.updatePlaybackUI()
 
         activity.ivsPlayer?.pause()
+        activity.currentStreamUrl = null
         activity.currentChannel = channel
 
         binding.mobileHeader.visibility = View.GONE
         binding.channelProfileContainer.root.visibility = View.GONE
+        activity.channelProfileManager.isChannelProfileVisible = false
         binding.homeScreenContainer.root.visibility = View.GONE
         binding.browseScreenContainer.root.visibility = View.GONE
         binding.followingScreenContainer.root.visibility = View.GONE
@@ -779,7 +843,13 @@ class VodManager(
 
                     // Watch Full VOD Button
                     if (clipDetails?.vod?.id != null) {
-                        setupWatchFullVodButton(clipDetails.vod.id, clipDetails.vodStartsAt ?: 0, fullChannel = fullChannel)
+                        setupWatchFullVodButton(
+                            vodId = clipDetails.vod.id,
+                            offsetSeconds = clipDetails.vodStartsAt ?: 0,
+                            fullChannel = fullChannel,
+                            clipDetails = clipDetails,
+                            fallbackChannel = channel
+                        )
                     }
                 }
                 val startedAt = clipDetails?.startedAt
@@ -866,11 +936,26 @@ class VodManager(
     }
 
     fun loadDirectUrl(url: String, startPositionMs: Long = 0L, playbackRate: Float = 1.0f) {
+        if (url.isBlank()) {
+            Log.w(TAG, "loadDirectUrl: Aborting because url is blank")
+            activity.hideLoading()
+            activity.ivsPlayer?.pause()
+            val errorResId = if (currentPlaybackMode == PlaybackMode.CLIP) {
+                R.string.clip_url_not_found
+            } else {
+                R.string.video_url_not_found
+            }
+            Toast.makeText(activity, activity.getString(errorResId), Toast.LENGTH_SHORT).show()
+            return
+        }
+
         pendingPlaybackListener?.let { activity.ivsPlayer?.removeListener(it) }
         pendingPlaybackListener = null
 
         activity.playerManager.resetPlayer()
         activity.applyFullscreenCutoutAndResizeModeIfReady()
+
+        activity.currentStreamUrl = url
 
         activity.isErrorStateActive = false
         binding.errorOverlay.visibility = View.GONE
@@ -996,7 +1081,13 @@ class VodManager(
         }
         return null
     }
-    private fun setupWatchFullVodButton(vodId: String, offsetSeconds: Long, fullChannel: dev.xacnio.kciktv.shared.data.model.ChannelDetailResponse? = null) {
+    private fun setupWatchFullVodButton(
+        vodId: String,
+        offsetSeconds: Long,
+        fullChannel: dev.xacnio.kciktv.shared.data.model.ChannelDetailResponse? = null,
+        clipDetails: dev.xacnio.kciktv.shared.data.model.ClipPlayDetails? = null,
+        fallbackChannel: ChannelItem? = null
+    ) {
          val parent = binding.infoCategoryName.parent as? android.view.ViewGroup
          if (parent != null) {
               var btn = parent.findViewWithTag<android.widget.Button>("vod_btn")
@@ -1019,54 +1110,197 @@ class VodManager(
               btn.text = activity.getString(R.string.watch_full_vod)
               btn.visibility = View.VISIBLE
               btn.setOnClickListener {
-                   watchFullVod(vodId, offsetSeconds, fullChannel = fullChannel) 
+                   watchFullVod(
+                       vodId = vodId,
+                       offsetSeconds = offsetSeconds,
+                       fullChannel = fullChannel,
+                       clipDetails = clipDetails,
+                       fallbackChannel = fallbackChannel
+                   )
                }
          }
     }
 
-    private fun watchFullVod(vodId: String, offsetSeconds: Long, fullChannel: dev.xacnio.kciktv.shared.data.model.ChannelDetailResponse? = null) {
+    private fun parseTimestampMs(raw: String?): Long? {
+        if (raw.isNullOrBlank()) return null
+        val trimmed = raw.trim()
+        val normalized = if (!trimmed.contains("T") && trimmed.contains(" ")) {
+            trimmed.replace(" ", "T") + "Z"
+        } else {
+            trimmed
+        }
+        val parsed = DateParseUtils.parseIsoDate(normalized)
+        return parsed.takeIf { it > 0L } ?: dev.xacnio.kciktv.shared.util.TimeUtils.parseIso8601ToMillis(trimmed)
+    }
+
+    private data class VideoWindow(
+        val video: dev.xacnio.kciktv.shared.data.model.ListChannelVideo,
+        val startMs: Long,
+        val endMs: Long?
+    )
+
+    private fun matchClipVideoFromList(
+        videos: List<dev.xacnio.kciktv.shared.data.model.ListChannelVideo>,
+        vodId: String,
+        offsetSeconds: Long,
+        clipDetails: dev.xacnio.kciktv.shared.data.model.ClipPlayDetails?
+    ): dev.xacnio.kciktv.shared.data.model.ListChannelVideo? {
+        if (videos.isEmpty()) return null
+
+        // 1. Exact UUID or livestream ID match if present
+        videos.firstOrNull { it.uuid == vodId }?.let { return it }
+        val clipLivestreamId = clipDetails?.livestreamId?.toLongOrNull()
+        if (clipLivestreamId != null) {
+            videos.firstOrNull { it.id == clipLivestreamId || it.liveStreamId == clipLivestreamId }?.let { return it }
+        }
+
+        val clipStartedMs = parseTimestampMs(clipDetails?.startedAt)
+        val clipCreatedMs = parseTimestampMs(clipDetails?.createdAt) ?: parseTimestampMs(currentClip?.createdAt)
+        val targetMs = clipStartedMs ?: clipCreatedMs ?: return null
+        val expectedVodStartMs = if (clipStartedMs != null && offsetSeconds > 0L) {
+            clipStartedMs - (offsetSeconds * 1000L)
+        } else {
+            targetMs
+        }
+
+        val windows = videos.mapNotNull { item ->
+            val startMs = parseTimestampMs(item.startTime)
+                ?: parseTimestampMs(item.createdAt)
+                ?: parseTimestampMs(item.video?.createdAt)
+                ?: return@mapNotNull null
+            val durationMs = (item.duration ?: 0L).coerceAtLeast(0L)
+            val endMs = if (durationMs > 0L) startMs + durationMs else null
+            VideoWindow(item, startMs, endMs)
+        }
+        if (windows.isEmpty()) return null
+
+        val toleranceMs = 60_000L
+        // 2. Match video whose [start, end] window covers the clip's startedAt (or createdAt)
+        val windowMatches = windows.filter { w ->
+            w.endMs != null && targetMs in (w.startMs - toleranceMs)..(w.endMs + toleranceMs)
+        }
+        if (windowMatches.isNotEmpty()) {
+            return windowMatches.minByOrNull { kotlin.math.abs(it.startMs - expectedVodStartMs) }?.video
+        }
+
+        // 3. Fallback: closest video start/createdAt to expected VOD start (preferring videos started at or before clip)
+        val startedBeforeClip = windows.filter { it.startMs <= targetMs + toleranceMs }
+        val candidates = if (startedBeforeClip.isNotEmpty()) startedBeforeClip else windows
+        return candidates.minByOrNull { kotlin.math.abs(it.startMs - expectedVodStartMs) }?.video
+    }
+
+    private fun buildVodChannelItem(
+        video: ChannelVideo,
+        clipDetails: dev.xacnio.kciktv.shared.data.model.ClipPlayDetails?,
+        fallbackChannel: ChannelItem?
+    ): ChannelItem {
+        val vChannel = video.channel
+        if (vChannel != null) {
+            return ChannelItem(
+                id = vChannel.id?.toString() ?: fallbackChannel?.id ?: "0",
+                slug = vChannel.slug ?: fallbackChannel?.slug ?: "unknown",
+                username = vChannel.username ?: fallbackChannel?.username ?: "unknown",
+                title = video.sessionTitle ?: "VOD",
+                viewerCount = video.views ?: 0,
+                thumbnailUrl = video.thumbnail?.src,
+                profilePicUrl = vChannel.profilePicture ?: fallbackChannel?.profilePicUrl,
+                playbackUrl = null,
+                categoryName = video.categories?.firstOrNull()?.name,
+                categorySlug = video.categories?.firstOrNull()?.slug,
+                language = video.language
+            )
+        }
+        val clipChannel = clipDetails?.channel
+        if (clipChannel != null) {
+            return ChannelItem(
+                id = (clipChannel.id ?: clipDetails.channelId)?.toString() ?: fallbackChannel?.id ?: "0",
+                slug = clipChannel.slug ?: fallbackChannel?.slug ?: "unknown",
+                username = clipChannel.username ?: fallbackChannel?.username ?: "unknown",
+                title = video.sessionTitle ?: "VOD",
+                viewerCount = video.views ?: 0,
+                thumbnailUrl = video.thumbnail?.src,
+                profilePicUrl = clipChannel.profilePicture ?: fallbackChannel?.profilePicUrl,
+                playbackUrl = null,
+                categoryName = video.categories?.firstOrNull()?.name,
+                categorySlug = video.categories?.firstOrNull()?.slug,
+                language = video.language
+            )
+        }
+        return fallbackChannel ?: activity.currentChannel ?: ChannelItem(
+            id = "0",
+            slug = "unknown",
+            username = "unknown",
+            title = video.sessionTitle ?: "Saved Video",
+            viewerCount = video.views ?: 0,
+            thumbnailUrl = video.thumbnail?.src,
+            profilePicUrl = null,
+            playbackUrl = null,
+            categoryName = video.categories?.firstOrNull()?.name,
+            categorySlug = video.categories?.firstOrNull()?.slug,
+            language = video.language
+        )
+    }
+
+    private fun watchFullVod(
+        vodId: String,
+        offsetSeconds: Long,
+        fullChannel: dev.xacnio.kciktv.shared.data.model.ChannelDetailResponse? = null,
+        clipDetails: dev.xacnio.kciktv.shared.data.model.ClipPlayDetails? = null,
+        fallbackChannel: ChannelItem? = null
+    ) {
          activity.showLoading()
-         lifecycleScope.launch {
-             repository.getVideo(vodId).onSuccess { video ->
-                 withContext(Dispatchers.Main) {
-                      val vChannel = video.channel
-                      val currentChannel = if (vChannel != null) {
-                          ChannelItem(
-                              id = vChannel.id?.toString() ?: "0",
-                              slug = vChannel.slug ?: "unknown",
-                              username = vChannel.username ?: "unknown",
-                              title = video.sessionTitle ?: "VOD",
-                              viewerCount = video.views ?: 0,
-                              thumbnailUrl = video.thumbnail?.src,
-                              profilePicUrl = vChannel.profilePicture,
-                              playbackUrl = null,
-                              categoryName = video.categories?.firstOrNull()?.name,
-                              categorySlug = video.categories?.firstOrNull()?.slug,
-                              language = video.language
-                          )
-                      } else {
-                          activity.currentChannel ?: ChannelItem(
-                              id = "0",
-                              slug = "unknown", 
-                              username = "unknown",
-                              title = "Saved Video",
-                              viewerCount = 0,
-                              thumbnailUrl = null,
-                              profilePicUrl = null,
-                              playbackUrl = null,
-                              categoryName = null,
-                              categorySlug = null,
-                              language = null
-                          )
-                      }
-                      
-                       // PlayVideo will clear and setup UI for VOD
-                       playVideo(video, fullChannel ?: currentChannel, offsetSeconds * 1000L)
+         watchFullVodJob?.cancel()
+         watchFullVodJob = lifecycleScope.launch {
+             val channelId = fullChannel?.id?.takeIf { it > 0L }
+                 ?: clipDetails?.channelId?.takeIf { it > 0L }
+                 ?: clipDetails?.channel?.id?.takeIf { it > 0L }
+                 ?: fallbackChannel?.id?.toLongOrNull()?.takeIf { it > 0L }
+                 ?: activity.currentChannel?.id?.toLongOrNull()?.takeIf { it > 0L }
+             val slug = fullChannel?.slug?.takeIf { it.isNotBlank() }
+                 ?: clipDetails?.channel?.slug?.takeIf { it.isNotBlank() }
+                 ?: fallbackChannel?.slug?.takeIf { it.isNotBlank() }
+                 ?: activity.currentChannel?.slug?.takeIf { it.isNotBlank() }
+
+             var resolvedVideo: ChannelVideo? = repository.getVideo(vodId, channelId, slug).getOrNull()
+
+             if (resolvedVideo != null && resolvedVideo.source.isNullOrBlank()) {
+                 val uuid = resolvedVideo.uuid?.takeIf { it.isNotBlank() } ?: vodId
+                 val resolvedUrl = repository.resolveVideoPlaybackUrl(channelId, uuid, slug)
+                     .getOrNull()
+                     ?.takeIf { it.isNotBlank() }
+                 if (resolvedUrl != null) {
+                     resolvedVideo = resolvedVideo.copy(source = resolvedUrl)
                  }
-             }.onFailure {
-                 withContext(Dispatchers.Main) {
-                      Toast.makeText(activity, activity.getString(R.string.video_load_failed), Toast.LENGTH_SHORT).show()
-                      // Ideally allow user to stay on clip
+             }
+
+             // Fallback for legacy v4 UUIDs returned by clips API: match against web.kick.com channel videos list
+             if (resolvedVideo == null && !slug.isNullOrBlank()) {
+                 val channelVideos = repository.getChannelVideos(slug, channelId).getOrNull().orEmpty()
+                 val matched = matchClipVideoFromList(channelVideos, vodId, offsetSeconds, clipDetails)
+                 if (matched != null) {
+                     val matchedUuid = matched.uuid?.takeIf { it.isNotBlank() } ?: matched.id.toString()
+                     val matchedChannelId = matched.channelId?.takeIf { it > 0L } ?: channelId
+                     val resolvedUrl = matched.source?.takeIf { it.isNotBlank() }
+                         ?: repository.resolveVideoPlaybackUrl(matchedChannelId, matchedUuid, slug)
+                             .getOrNull()
+                             ?.takeIf { it.isNotBlank() }
+                     if (resolvedUrl != null) {
+                         resolvedVideo = matched.toChannelVideo().copy(source = resolvedUrl)
+                     }
+                 }
+             }
+
+             if (!isActive) return@launch
+             withContext(Dispatchers.Main) {
+                 val video = resolvedVideo
+                 if (video != null) {
+                     val targetChannel = buildVodChannelItem(video, clipDetails, fallbackChannel)
+                     // PlayVideo will clear and setup UI for VOD
+                     playVideo(video, fullChannel ?: targetChannel, offsetSeconds * 1000L)
+                 } else {
+                     activity.hideLoading()
+                     Toast.makeText(activity, activity.getString(R.string.video_load_failed), Toast.LENGTH_SHORT).show()
+                     // Ideally allow user to stay on clip
                  }
              }
          }

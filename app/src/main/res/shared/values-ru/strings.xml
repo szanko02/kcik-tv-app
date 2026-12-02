@@ -221,7 +221,7 @@
     <string name="setting_auto_update">Автоматическая проверка обновлений</string>
     <string name="setting_auto_update_desc">Автоматическая проверка наличия новых версий при запуске</string>
     <string name="setting_about">О приложении</string>
-    <string name="support_developer">Поддержка разработчика (Купи мне кофе)</string>
+    <string name="support_developer">Поддержать на Boosty</string>
     <string name="visit_github">Посетите GitHub</string>
     <string name="setting_background_audio">Фоновый звук</string>
     <string name="setting_auto_pip">Авто PIP (кнопка «Домой»)</string>
@@ -1118,7 +1118,7 @@
     <string name="about_developed_by">Разработано</string>
     <string name="about_repo_label">Исходный код</string>
     <string name="about_github_label">Мой GitHub</string>
-    <string name="about_coffee_label">Купи мне кофе</string>
+    <string name="about_coffee_label">Поддержать на Boosty</string>
 
     <!-- Gift Shop -->
     <string name="gift_shop_title">Магазин подарков</string>
@@ -1484,6 +1484,9 @@
     <string name="video_scale_zoom">Заполнение (без рамок)</string>
     <string name="video_scale_fill">Растянуть</string>
     <string name="video_scale_mode_toast">Масштабирование видео: %1$s</string>
+    <string name="setting_video_pinch_zoom">Свободный зум видео (щипок)</string>
+    <string name="setting_video_pinch_zoom_desc">Приближайте видео до 5x и двигайте кадр для чтения мелкого текста</string>
+    <string name="video_zoom_reset">Сброс</string>
 
     <!-- Transparent Chat Overlay -->
     <string name="setting_transparent_chat_overlay">Прозрачный чат поверх видео</string>
@@ -1591,4 +1594,15 @@
     <string name="diag_import_success">Импортировано настроек: %d. Перезапустите приложение для полного применения.</string>
     <string name="diag_import_failed">Ошибка импорта конфига: %s</string>
     <string name="diag_copied">Скопировано в буфер обмена</string>
+
+    <!-- Boosty & TV Exit Settings -->
+    <string name="tv_exit_show_mobile_ui">Кнопка моб. режима при выходе</string>
+    <string name="tv_boosty_qr_hint">Отсканируйте QR-код на телефоне, чтобы поддержать на Boosty</string>
+    <string name="tv_boosty_open_browser">Открыть в браузере</string>
+
+    <!-- Deep Links -->
+    <string name="setting_open_supported_links">Открывать ссылки Kick в приложении</string>
+    <string name="setting_open_supported_links_desc">Настроить открытие ссылок kick.com сразу в KCIK TV</string>
+    <string name="deeplink_opening">Открытие ссылки Kick...</string>
+    <string name="deeplink_unsupported">Не удалось открыть ссылку Kick</string>
 </resources>

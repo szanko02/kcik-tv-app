@@ -146,6 +146,7 @@ import dev.xacnio.kciktv.shared.data.api.RetrofitClient
 import dev.xacnio.kciktv.shared.data.api.UserResponse
 import dev.xacnio.kciktv.shared.data.model.ChannelDetailResponse
 import dev.xacnio.kciktv.shared.data.model.ListChannelVideo
+import dev.xacnio.kciktv.shared.data.model.ListChannelVideoDetail
 import dev.xacnio.kciktv.shared.data.repository.ChannelListData
 import dev.xacnio.kciktv.shared.data.repository.UpdateReleaseSelector
 import dev.xacnio.kciktv.shared.data.util.PreloadCache
@@ -155,6 +156,8 @@ import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.ui.tv.TvModeRoutingPolicy
 import dev.xacnio.kciktv.shared.util.DiagnosticExportManager
 import dev.xacnio.kciktv.shared.util.DiagnosticLogger
+import dev.xacnio.kciktv.shared.util.KickDeepLink
+import dev.xacnio.kciktv.shared.util.KickDeepLinkParser
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.BuildConfig
 
@@ -180,6 +183,8 @@ class PlayerActivity : FragmentActivity() {
     private lateinit var tvVodPlaybackController: TvVodPlaybackController
     private var pendingVodResumePos: Long = 0L
     private var vodLoadJob: Job? = null
+    private var initialChannelsJob: Job? = null
+    private var deepLinkJob: Job? = null
     private val revealVideoHandler = Handler(Looper.getMainLooper())
     private var revealVideoRunnable: Runnable? = null
 
@@ -910,9 +915,250 @@ class PlayerActivity : FragmentActivity() {
         setupMatureWarning()
         updateLanguageFilterButtonText()
         
-        loadInitialChannels()
+        if (!handleIncomingDeepLinkInternal(intent)) {
+            loadInitialChannels()
+        }
         
         checkForUpdates()
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingDeepLink(intent)
+    }
+
+    private fun handleIncomingDeepLink(intent: Intent?) {
+        handleIncomingDeepLinkInternal(intent)
+    }
+
+    private fun handleIncomingDeepLinkInternal(intent: Intent?): Boolean {
+        val rawUrl = extractAndConsumeDeepLinkUrl(intent) ?: return false
+        val deepLink = KickDeepLinkParser.parse(rawUrl) ?: return false
+
+        when (deepLink) {
+            is KickDeepLink.Home -> {
+                if (allChannels.isEmpty()) {
+                    return false
+                }
+                if (isVodPlaybackActive()) {
+                    stopVodPlaybackIfActive()
+                    playCurrentChannel(useZapDelay = false, showInfo = true)
+                }
+                hideAllOverlays()
+                return true
+            }
+            is KickDeepLink.Following -> {
+                deepLinkJob?.cancel()
+                initialChannelsJob?.cancel()
+                if (!prefs.isLoggedIn) {
+                    Toast.makeText(this, getString(R.string.not_logged_in), Toast.LENGTH_SHORT).show()
+                    if (allChannels.isEmpty()) {
+                        currentListMode = ListMode.GLOBAL
+                        return false
+                    }
+                    return true
+                }
+                stopVodPlaybackIfActive()
+                hideAllOverlays()
+                currentListMode = ListMode.FOLLOWING
+                prefs.lastListMode = ListMode.FOLLOWING.name
+                updateDrawerUserInfo()
+                allChannels.clear()
+                currentChannelIndex = 0
+                channelSidebarAdapter?.replaceChannels(allChannels, 0, nextCursor != null)
+                loadInitialChannels()
+                return true
+            }
+            is KickDeepLink.Channel -> {
+                deepLinkJob?.cancel()
+                initialChannelsJob?.cancel()
+                when (deepLink.tab) {
+                    KickDeepLink.ChannelTab.HOME,
+                    KickDeepLink.ChannelTab.ABOUT,
+                    KickDeepLink.ChannelTab.VIDEOS,
+                    KickDeepLink.ChannelTab.CLIPS -> {
+                        stopVodPlaybackIfActive()
+                        openChannelProfileBySlug(deepLink.slug)
+                    }
+                    KickDeepLink.ChannelTab.LIVE_OR_PROFILE -> {
+                        binding.sidebarLoadingBar.visibility = View.VISIBLE
+                        deepLinkJob = lifecycleScope.launch {
+                            val result = repository.getChannelDetails(deepLink.slug)
+                            if (isFinishing || isDestroyed) return@launch
+                            binding.sidebarLoadingBar.visibility = View.GONE
+                            result.onSuccess { detail ->
+                                val channelItem = ChannelItem.fromChannelDetailResponse(detail)
+                                stopVodPlaybackIfActive()
+                                if (channelItem.isLive) {
+                                    playLiveFromProfile(channelItem)
+                                } else {
+                                    openChannelProfileBySlug(
+                                        deepLink.slug,
+                                        channelItem.username.takeIf { it.isNotBlank() }
+                                    )
+                                }
+                            }.onFailure {
+                                stopVodPlaybackIfActive()
+                                openChannelProfileBySlug(deepLink.slug)
+                            }
+                        }
+                    }
+                }
+                return true
+            }
+            is KickDeepLink.Video -> {
+                deepLinkJob?.cancel()
+                initialChannelsJob?.cancel()
+                binding.sidebarLoadingBar.visibility = View.VISIBLE
+                deepLinkJob = lifecycleScope.launch {
+                    val resolvedVideo = repository.getVideo(deepLink.videoId, null, deepLink.channelSlug).getOrNull()
+                    if (isFinishing || isDestroyed) return@launch
+                    val playbackSource = resolvedVideo?.source?.takeIf { it.isNotBlank() }
+                        ?: resolvedVideo?.let { video ->
+                            val slug = deepLink.channelSlug?.takeIf { it.isNotBlank() }
+                                ?: video.livestream?.channel?.slug?.takeIf { it.isNotBlank() }
+                            val channelId = video.livestream?.channel?.id?.takeIf { it > 0L }
+                            val uuid = video.uuid?.takeIf { it.isNotBlank() } ?: deepLink.videoId
+                            if (channelId != null || slug != null) {
+                                repository.resolveVideoPlaybackUrl(channelId, uuid, slug)
+                                    .getOrNull()
+                                    ?.takeIf { it.isNotBlank() }
+                            } else {
+                                null
+                            }
+                        }
+                    binding.sidebarLoadingBar.visibility = View.GONE
+                    if (resolvedVideo != null && playbackSource != null) {
+                        val listVideo = buildListChannelVideoFromChannelVideo(
+                            video = resolvedVideo.copy(source = playbackSource),
+                            videoId = deepLink.videoId,
+                            channelSlug = deepLink.channelSlug
+                        )
+                        val channelItem = buildChannelItemFromChannelVideo(
+                            video = resolvedVideo,
+                            channelSlug = deepLink.channelSlug
+                        )
+                        playVodInTv(listVideo, channelItem, startTimeMs = deepLink.startTimeMs)
+                    } else {
+                        val fallbackSlug = deepLink.channelSlug?.takeIf { it.isNotBlank() }
+                            ?: resolvedVideo?.livestream?.channel?.slug?.takeIf { it.isNotBlank() }
+                        if (fallbackSlug != null) {
+                            stopVodPlaybackIfActive()
+                            openChannelProfileBySlug(fallbackSlug)
+                        } else {
+                            Toast.makeText(
+                                this@PlayerActivity,
+                                getString(R.string.deeplink_unsupported),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            if (allChannels.isEmpty()) {
+                                loadInitialChannels()
+                            }
+                        }
+                    }
+                }
+                return true
+            }
+            is KickDeepLink.Clip -> {
+                val slug = deepLink.channelSlug?.takeIf { it.isNotBlank() }
+                if (slug != null) {
+                    deepLinkJob?.cancel()
+                    initialChannelsJob?.cancel()
+                    stopVodPlaybackIfActive()
+                    openChannelProfileBySlug(slug)
+                    return true
+                }
+                Toast.makeText(this, getString(R.string.deeplink_unsupported), Toast.LENGTH_SHORT).show()
+                return allChannels.isNotEmpty()
+            }
+            is KickDeepLink.Browse,
+            is KickDeepLink.Category,
+            is KickDeepLink.Search,
+            is KickDeepLink.WebFallback -> {
+                Toast.makeText(this, getString(R.string.deeplink_unsupported), Toast.LENGTH_SHORT).show()
+                return allChannels.isNotEmpty()
+            }
+        }
+    }
+
+    private fun extractAndConsumeDeepLinkUrl(intent: Intent?): String? {
+        if (intent == null) return null
+        val extraUrl = intent.getStringExtra(KickDeepLinkParser.EXTRA_DEEP_LINK_URL)
+            ?.takeIf { it.isNotBlank() }
+        if (extraUrl != null) {
+            intent.removeExtra(KickDeepLinkParser.EXTRA_DEEP_LINK_URL)
+            intent.data = null
+            return extraUrl
+        }
+        if (intent.action == Intent.ACTION_VIEW) {
+            val dataUrl = intent.dataString?.takeIf { it.isNotBlank() }
+            if (dataUrl != null) {
+                intent.data = null
+                return dataUrl
+            }
+        }
+        return null
+    }
+
+    private fun buildListChannelVideoFromChannelVideo(
+        video: dev.xacnio.kciktv.shared.data.model.ChannelVideo,
+        videoId: String,
+        channelSlug: String?
+    ): ListChannelVideo {
+        val vChannel = video.livestream?.channel
+        return ListChannelVideo(
+            id = video.id ?: video.liveStreamId ?: 0L,
+            slug = video.livestream?.slug ?: channelSlug,
+            channelId = vChannel?.id,
+            createdAt = video.createdAt,
+            sessionTitle = video.sessionTitle,
+            isLive = video.isLive,
+            startTime = video.livestream?.startTime,
+            source = video.source,
+            duration = video.duration,
+            language = video.language,
+            viewerCount = video.viewerCount,
+            thumbnail = video.thumbnail,
+            views = video.views,
+            video = ListChannelVideoDetail(
+                id = video.id ?: 0L,
+                liveStreamId = video.liveStreamId,
+                slug = video.livestream?.slug,
+                uuid = video.uuid?.takeIf { it.isNotBlank() } ?: videoId,
+                createdAt = video.createdAt,
+                updatedAt = video.updatedAt
+            ),
+            channel = vChannel,
+            categories = video.categories
+        )
+    }
+
+    private fun buildChannelItemFromChannelVideo(
+        video: dev.xacnio.kciktv.shared.data.model.ChannelVideo,
+        channelSlug: String?
+    ): ChannelItem {
+        val vChannel = video.livestream?.channel
+        val resolvedSlug = vChannel?.slug?.takeIf { it.isNotBlank() }
+            ?: channelSlug?.takeIf { it.isNotBlank() }
+            ?: ""
+        val resolvedUsername = vChannel?.user?.username?.takeIf { it.isNotBlank() }
+            ?: resolvedSlug
+        val firstCategory = video.categories?.firstOrNull()
+        return ChannelItem(
+            id = vChannel?.id?.toString() ?: "",
+            slug = resolvedSlug,
+            username = resolvedUsername,
+            title = video.sessionTitle,
+            viewerCount = video.viewerCount ?: 0,
+            thumbnailUrl = video.thumbnail?.src,
+            profilePicUrl = vChannel?.user?.profilePic,
+            playbackUrl = null,
+            categoryName = firstCategory?.name,
+            categorySlug = firstCategory?.slug,
+            language = video.language,
+            isLive = false
+        )
     }
 
     private fun enableImmersiveMode() {
@@ -1463,6 +1709,9 @@ class PlayerActivity : FragmentActivity() {
         binding.btnDrawerSwitchMobile.setOnClickListener {
             switchToMobileUi()
         }
+        binding.btnDrawerBoosty.setOnClickListener {
+            showBoostySupportDialog()
+        }
         
         binding.drawerUserContainer.setOnClickListener {
             if (prefs.isLoggedIn) {
@@ -1628,17 +1877,29 @@ class PlayerActivity : FragmentActivity() {
         applyThemeToDynamicButton(binding.btnDrawerLanguageFilter, themeColor, sidebarContext == "LANGUAGE_FILTER")
         applyThemeToDynamicButton(binding.btnDrawerSettings, themeColor, false)
         applyThemeToDynamicButton(binding.btnDrawerSwitchMobile, themeColor, false)
+        applyThemeToDynamicButton(binding.btnDrawerBoosty, themeColor, false, preserveIconColors = true)
         applyThemeToDynamicButton(binding.drawerUserContainer, themeColor, false)
     }
 
-    private fun applyThemeToDynamicButton(view: View, color: Int, isActive: Boolean = false) {
+    private fun applyThemeToDynamicButton(
+        view: View,
+        color: Int,
+        isActive: Boolean = false,
+        preserveIconColors: Boolean = false
+    ) {
         view.setOnFocusChangeListener { v, hasFocus ->
-            updateButtonStyle(v, color, isActive, hasFocus)
+            updateButtonStyle(v, color, isActive, hasFocus, preserveIconColors)
         }
-        updateButtonStyle(view, color, isActive, view.hasFocus())
+        updateButtonStyle(view, color, isActive, view.hasFocus(), preserveIconColors)
     }
 
-    private fun updateButtonStyle(view: View, color: Int, isActive: Boolean, isFocused: Boolean) {
+    private fun updateButtonStyle(
+        view: View,
+        color: Int,
+        isActive: Boolean,
+        isFocused: Boolean,
+        preserveIconColors: Boolean = false
+    ) {
         val bg = GradientDrawable()
         val density = resources.displayMetrics.density
         bg.cornerRadius = 14f * density // Consistent with others
@@ -1650,7 +1911,11 @@ class PlayerActivity : FragmentActivity() {
             // Border: Solid theme color
             bg.setStroke((2.5f * density).toInt(), color)
             
-            view.setAllChildrenColor(Color.WHITE)
+            if (preserveIconColors) {
+                view.setAllTextChildrenColor(Color.WHITE)
+            } else {
+                view.setAllChildrenColor(Color.WHITE)
+            }
             // Bold text on focus if it's a menu item using children coloring
             (view as? ViewGroup)?.let { group ->
                 for (i in 0 until group.childCount) {
@@ -1664,10 +1929,19 @@ class PlayerActivity : FragmentActivity() {
                 // Subtle indicator for current selection (15% alpha)
                 val alphaColor = (color and 0x00FFFFFF) or 0x26000000 
                 bg.setColor(alphaColor)
-                view.setAllChildrenColor(color)
+                if (preserveIconColors) {
+                    view.setAllTextChildrenColor(color)
+                } else {
+                    view.setAllChildrenColor(color)
+                }
             } else {
                 bg.setColor(Color.TRANSPARENT)
-                view.setAllChildrenColor(Color.parseColor("#BBBBBB")) // greyColor
+                val unfocusedColor = Color.parseColor("#BBBBBB") // greyColor
+                if (preserveIconColors) {
+                    view.setAllTextChildrenColor(unfocusedColor)
+                } else {
+                    view.setAllChildrenColor(unfocusedColor)
+                }
             }
             
             // Normal weight text
@@ -1680,6 +1954,18 @@ class PlayerActivity : FragmentActivity() {
         }
         
         view.background = bg
+    }
+
+    private fun View.setAllTextChildrenColor(color: Int) {
+        if (this is ViewGroup) {
+            for (i in 0 until childCount) {
+                getChildAt(i).setAllTextChildrenColor(color)
+            }
+        } else if (this is TextView) {
+            this.setTextColor(color)
+        } else if (this is ImageView) {
+            this.clearColorFilter()
+        }
     }
 
     private fun showDrawer(focusType: String = "default") {
@@ -2680,7 +2966,19 @@ class PlayerActivity : FragmentActivity() {
             }
         }
         binding.btnQualityQuick.setOnClickListener { toggleQualityMenu() }
-        binding.btnRefreshQuick.setOnClickListener { hideAllOverlays(); playCurrentChannel() }
+        binding.btnRefreshQuick.setOnClickListener {
+            hideAllOverlays()
+            if (isVodPlaybackActive()) {
+                val activeVideo = tvVodPlaybackController.currentVideo
+                val activeChannel = tvVodPlaybackController.currentChannel
+                if (activeVideo != null && activeChannel != null) {
+                    tvVodPlaybackController.saveProgress()
+                    playVodInTv(activeVideo.copy(source = null), activeChannel)
+                }
+            } else {
+                playCurrentChannel()
+            }
+        }
         binding.btnStatsQuick.setOnClickListener { toggleStats() }
         binding.btnPipQuick.setOnClickListener {
             hideAllOverlays()
@@ -2721,6 +3019,9 @@ class PlayerActivity : FragmentActivity() {
                     binding.btnOfflineOpenChannel.requestFocus()
                 } else {
                     binding.focusSink.requestFocus()
+                }
+                if (allChannels.isEmpty() && !isVodPlaybackActive() && initialChannelsJob?.isActive != true) {
+                    loadInitialChannels()
                 }
             }
         )
@@ -2814,7 +3115,7 @@ class PlayerActivity : FragmentActivity() {
         }
     }
 
-    private fun playVodInTv(video: ListChannelVideo, channel: ChannelItem) {
+    private fun playVodInTv(video: ListChannelVideo, channel: ChannelItem, startTimeMs: Long = 0L) {
         DiagnosticLogger.i("TvPlayer", "playVodInTv: slug=${channel.slug} videoId=${video.id}")
         cancelRevealVideoRunnable()
         vodLoadJob?.cancel()
@@ -2854,19 +3155,21 @@ class PlayerActivity : FragmentActivity() {
             var resolvedVideo = video
             var source = video.source?.takeIf { it.isNotBlank() }
             if (source == null) {
-                val videoId = video.video?.uuid ?: video.id.toString()
-                val fetched = repository.getVideo(videoId).getOrNull()
-                val fetchedSource = fetched?.source?.takeIf { it.isNotBlank() }
+                val channelId = video.channelId?.takeIf { it > 0L }
+                    ?: channel.id.toLongOrNull()?.takeIf { it > 0L }
+                val videoUuid = video.video?.uuid?.takeIf { it.isNotBlank() } ?: video.id.toString()
+                val fetchedSource = repository
+                    .resolveVideoPlaybackUrl(channelId, videoUuid, channel.slug)
+                    .getOrNull()
+                    ?.takeIf { it.isNotBlank() }
                 if (fetchedSource != null) {
                     source = fetchedSource
-                    resolvedVideo = video.copy(
-                        source = fetchedSource,
-                        duration = video.duration ?: fetched.duration
-                    )
+                    resolvedVideo = video.copy(source = fetchedSource)
                 }
             }
 
-            if (source.isNullOrBlank()) {
+            val playbackSource = source?.takeIf { it.isNotBlank() }
+            if (playbackSource == null) {
                 DiagnosticLogger.w("TvPlayer", "playVodInTv: missing source for slug=${channel.slug} videoId=${video.id}")
                 binding.sidebarLoadingBar.visibility = View.GONE
                 Toast.makeText(
@@ -2884,7 +3187,8 @@ class PlayerActivity : FragmentActivity() {
             ivsPlayer?.setRebufferToLive(false)
             ivsPlayer?.playbackRate = 1.0f
 
-            pendingVodResumePos = tvVodPlaybackController.startVod(resolvedVideo, channel)
+            val savedResumePos = tvVodPlaybackController.startVod(resolvedVideo, channel)
+            pendingVodResumePos = if (startTimeMs > 0L) startTimeMs else savedResumePos
             currentState = if (tvVodPlaybackController.isControlsVisible) {
                 MenuState.VOD_CONTROLS
             } else {
@@ -2894,7 +3198,7 @@ class PlayerActivity : FragmentActivity() {
             awaitPlayerSurfaceReady()
             if (isFinishing || isDestroyed) return@launch
             DiagnosticLogger.i("TvPlayer", "playVodInTv: loading VOD slug=${channel.slug} videoId=${resolvedVideo.id} resumeMs=$pendingVodResumePos")
-            ivsPlayer?.load(Uri.parse(source))
+            ivsPlayer?.load(Uri.parse(playbackSource))
             ivsPlayer?.play()
         }
     }
@@ -3170,9 +3474,10 @@ class PlayerActivity : FragmentActivity() {
     private fun loadInitialChannels(cursor: String? = null, hopCount: Int = 0) {
         if (cursor == null) {
             nextCursor = null
+            initialChannelsJob?.cancel()
         }
         val languages = prefs.streamLanguages.toList().takeIf { it.isNotEmpty() }
-        lifecycleScope.launch {
+        initialChannelsJob = lifecycleScope.launch {
             val result: Result<ChannelListData> = if (currentListMode == ListMode.FOLLOWING && prefs.authToken != null) {
                 val preloadedFollowing = if (cursor == null && hopCount == 0) {
                     PreloadCache.followingStreams?.takeIf { it.isNotEmpty() }?.let { streams ->
@@ -4201,6 +4506,12 @@ class PlayerActivity : FragmentActivity() {
     private fun showGeneralSettings() {
         val items = mutableListOf(
             SelectionItem("switch_mobile", getString(R.string.switch_to_mobile_ui)),
+            SelectionItem(
+                "tv_exit_mobile_btn",
+                getString(R.string.tv_exit_show_mobile_ui),
+                isSelected = prefs.showMobileUiInTvExitDialog,
+                showCheckbox = true
+            ),
             SelectionItem("lang", getString(R.string.setting_language)),
             SelectionItem("filter", getString(R.string.setting_filter)),
             SelectionItem("refresh", getString(R.string.setting_refresh_interval)),
@@ -4210,6 +4521,10 @@ class PlayerActivity : FragmentActivity() {
         showSidebar(getString(R.string.settings_category_general), items, "settings_sub") { item ->
             when (item.id) {
                 "switch_mobile" -> switchToMobileUi()
+                "tv_exit_mobile_btn" -> {
+                    prefs.showMobileUiInTvExitDialog = !prefs.showMobileUiInTvExitDialog
+                    (binding.sidebarRecyclerView.adapter as? GenericSelectionAdapter)?.toggleItemSelection(item.id)
+                }
                 "lang" -> { lastSubSettingsFocusId = null; showLanguageSidebar() }
                 "filter" -> { lastSubSettingsFocusId = null; showFilterSidebar() }
                 "refresh" -> { lastSubSettingsFocusId = null; showRefreshIntervalSidebar() }
@@ -4521,17 +4836,112 @@ class PlayerActivity : FragmentActivity() {
                     Toast.makeText(this, getString(R.string.tv_no_browser_found), Toast.LENGTH_SHORT).show()
                 }
             } else if (item.id == "coffee") {
-                val url = getString(R.string.url_coffee)
-                val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                showBoostySupportDialog()
+            } else if (item.id == "version" || item.id == "check_update") {
+                checkForUpdates(manual = true)
+            }
+        }
+    }
+
+    private fun showBoostySupportDialog() {
+        if (isFinishing || isDestroyed) return
+        val url = getString(R.string.url_coffee)
+        val palette = ThemeEngine.resolve(this, prefs)
+        val density = resources.displayMetrics.density
+        val padH = (24f * density).toInt()
+        val padTop = (16f * density).toInt()
+        val padBottom = (8f * density).toInt()
+
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
+            setPadding(padH, padTop, padH, padBottom)
+        }
+
+        val qrBitmap = QRUtils.generateQRCode(url, 380)
+        if (qrBitmap != null) {
+            val qrPad = (12f * density).toInt()
+            val qrSize = (200f * density).toInt()
+            val qrContainer = FrameLayout(this).apply {
+                tag = "theme_ignore"
+                background = ThemeEngine.makeRoundedBg(Color.WHITE, 12f, density)
+                setPadding(qrPad, qrPad, qrPad, qrPad)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            }
+            val qrImage = ImageView(this).apply {
+                setImageBitmap(qrBitmap)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                contentDescription = getString(R.string.support_developer)
+                layoutParams = FrameLayout.LayoutParams(qrSize, qrSize)
+            }
+            qrContainer.addView(qrImage)
+            content.addView(qrContainer)
+        }
+
+        val hintText = TextView(this).apply {
+            text = getString(R.string.tv_boosty_qr_hint)
+            textSize = 14f
+            gravity = android.view.Gravity.CENTER
+            setTextColor(if (palette.isMaterialYou) palette.textPrimary else Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = (16f * density).toInt()
+            }
+        }
+        content.addView(hintText)
+
+        val urlText = TextView(this).apply {
+            text = url.removePrefix("https://").removePrefix("http://")
+            textSize = 15f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            gravity = android.view.Gravity.CENTER
+            setTextColor(palette.accent)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = (6f * density).toInt()
+            }
+        }
+        content.addView(urlText)
+
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setIcon(R.drawable.ic_boosty)
+            .setTitle(getString(R.string.support_developer))
+            .setView(content)
+            .setPositiveButton(getString(R.string.tv_boosty_open_browser)) { _, _ ->
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
                 try {
                     startActivity(intent)
                 } catch (_: android.content.ActivityNotFoundException) {
                     Toast.makeText(this, getString(R.string.tv_no_browser_found), Toast.LENGTH_SHORT).show()
                 }
-            } else if (item.id == "version" || item.id == "check_update") {
-                checkForUpdates(manual = true)
             }
+            .setNegativeButton(getString(R.string.close), null)
+            .create()
+
+        dialog.setOnDismissListener {
+            enableImmersiveMode()
         }
+        dialog.show()
+
+        listOf(
+            dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE),
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE)
+        ).forEach { btn ->
+            btn?.isFocusable = true
+            btn?.isFocusableInTouchMode = false
+        }
+        ThemeEngine.styleAlertDialog(dialog, palette)
+        val initialFocusBtn = dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)
+            ?: dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE)
+        initialFocusBtn?.requestFocus()
+        initialFocusBtn?.post { initialFocusBtn.requestFocus() }
     }
     private fun showRefreshIntervalSidebar() {
         val options = listOf(
@@ -5086,12 +5496,9 @@ class PlayerActivity : FragmentActivity() {
         if (isFinishing || isDestroyed) return
         if (exitConfirmDialog?.isShowing == true) return
 
-        val dialog = android.app.AlertDialog.Builder(this)
+        val builder = android.app.AlertDialog.Builder(this)
             .setTitle(getString(R.string.tv_exit_dialog_title))
             .setMessage(getString(R.string.tv_exit_dialog_message))
-            .setNeutralButton(getString(R.string.switch_to_mobile_ui)) { _, _ ->
-                switchToMobileUi()
-            }
             .setNegativeButton(getString(R.string.cancel)) { dlg, _ ->
                 dlg.dismiss()
             }
@@ -5099,7 +5506,12 @@ class PlayerActivity : FragmentActivity() {
                 cleanupBeforeExit()
                 finishAffinity()
             }
-            .create()
+        if (prefs.showMobileUiInTvExitDialog) {
+            builder.setNeutralButton(getString(R.string.switch_to_mobile_ui)) { _, _ ->
+                switchToMobileUi()
+            }
+        }
+        val dialog = builder.create()
 
         exitConfirmDialog = dialog
         dialog.setOnDismissListener {
@@ -5119,7 +5531,9 @@ class PlayerActivity : FragmentActivity() {
             btn?.isFocusableInTouchMode = false
         }
         ThemeEngine.styleAlertDialog(dialog, ThemeEngine.resolve(this, prefs))
-        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE)?.requestFocus()
+        val positiveBtn = dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE)
+        positiveBtn?.requestFocus()
+        positiveBtn?.post { positiveBtn.requestFocus() }
     }
 
     private fun handleBackNavigation() {

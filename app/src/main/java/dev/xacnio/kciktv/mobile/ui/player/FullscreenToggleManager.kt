@@ -824,6 +824,7 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         hideSideChatDivider()
         // Use early return guard for normal calls, but skip it if forcing reset
         if (!forceReset && !isSideChatVisible && binding.sideChatContainer.visibility != View.VISIBLE) return
+        activity.videoZoomController.resetZoom(animate = false)
         
         val chat = binding.chatContainer
         resetSideChatContainerToDefaultState(keepVisibility = false)
@@ -900,6 +901,8 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
             exitTheatreMode()
             return
         }
+
+        activity.videoZoomController.resetZoom(animate = false)
 
         // Clean up tablet side chat if active to avoid ClassCastException
         if (isSideChatVisible) {
@@ -1605,6 +1608,8 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
     fun exitTheatreMode() {
         if (!isTheatreMode) return
 
+        activity.videoZoomController.resetZoom(animate = false)
+
         // Cancel any pending chat collapse and detach scroll listener
         cancelChatCollapse()
         theatreChatScrollListener?.let {
@@ -2125,6 +2130,7 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
      * Enters fullscreen (landscape) mode.
      */
     fun enterFullscreen() {
+        activity.videoZoomController.resetZoom(animate = false)
         activity.chatSettingsSheetManager.dismissPanel()
         // Exit theatre mode first if active
         if (isTheatreMode) {
@@ -2203,6 +2209,7 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
      *                         Used during playChannel to ensure clean state before re-applying layout.
      */
     fun exitFullscreen(forceCleanReset: Boolean = false) {
+        activity.videoZoomController.resetZoom(animate = false)
         if (isTheatreMode) {
             exitTheatreMode()
             return
@@ -2509,6 +2516,7 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
     }
 
     fun setFullscreenResizeMode(mode: VideoScaleMode, showFeedback: Boolean = false) {
+        activity.videoZoomController.resetZoom(animate = false)
         prefs.fullscreenResizeMode = mode.prefValue
         applyEffectiveVideoResizeMode()
         if (showFeedback) {
@@ -2577,6 +2585,7 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         android.util.Log.d("FullscreenToggle", "showSideChat: isLandscape=$isLandscape, isSideChatVisible=$isSideChatVisible, isTheatreMode=$isTheatreMode, root=${checkWidth}x${checkHeight}")
         
         if (isSideChatVisible || !isLandscape || isTheatreMode) return
+        activity.videoZoomController.resetZoom(animate = false)
         activity.chatSettingsSheetManager.dismissPanel()
 
         activeSideChatAnimator?.cancel()
@@ -2848,6 +2857,7 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
     fun hideSideChat() {
         clearSideChatWidthPreview()
         if (!isSideChatVisible) return
+        activity.videoZoomController.resetZoom(animate = false)
         activity.chatSettingsSheetManager.dismissPanel()
         activeSideChatAnimator?.cancel()
         activeSideChatAnimator = null
@@ -2981,6 +2991,7 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
     fun onEnterPipMode() {
         if (isInPipLayout) return
         isInPipLayout = true
+        activity.videoZoomController.resetZoom(animate = false)
 
         // Synchronously collapse side chat (and cancel any in-flight hide animation)
         // before snapshotting/mutating videoContainer for PiP.
