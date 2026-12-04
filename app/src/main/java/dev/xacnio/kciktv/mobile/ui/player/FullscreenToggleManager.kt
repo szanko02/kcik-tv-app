@@ -677,22 +677,10 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         }
     }
 
-    internal fun resolveFullscreenOrientation(): Int {
-        return if (prefs.fullscreenSensorRotation || activity.isRotationAllowed()) {
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-        }
-    }
+    private var pendingPortraitExitFallback: Runnable? = null
 
     fun applyFullscreenOrientationSetting() {
-        if (!activity.isFullscreen || isTheatreMode) return
-        val isTablet = activity.isTabletOrLargeWindow()
-        if (isTablet && activity.isRotationAllowed()) {
-            activity.setAllowedOrientation()
-        } else {
-            activity.requestedOrientation = resolveFullscreenOrientation()
-        }
+        activity.setAllowedOrientation()
     }
 
     // For Tablet Split View - tracking if ActionBar was moved to side
@@ -1643,14 +1631,10 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         // in landscape (SENSOR would leave the window in landscape, breaking the layout).
         activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
 
-        // After layout settles, restore USER so the user can freely rotate again.
+        // After layout settles, reconcile orientation via the unified policy.
         binding.root.postDelayed({
-            if (isTheatreMode) return@postDelayed
-            if (activity.isRotationAllowed()) {
-                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER
-            } else {
-                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            }
+            if (isTheatreMode || activity.isFullscreen) return@postDelayed
+            activity.setAllowedOrientation()
         }, 1000)
         // activity.window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
 
@@ -2128,8 +2112,13 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
 
     /**
      * Enters fullscreen (landscape) mode.
+     * @param fromConfigChange True when triggered by an OS orientation configuration change
+     *                         (physical tilt), false when triggered manually by button/gesture.
      */
-    fun enterFullscreen() {
+    fun enterFullscreen(fromConfigChange: Boolean = false) {
+        pendingPortraitExitFallback?.let { binding.root.removeCallbacks(it) }
+        pendingPortraitExitFallback = null
+
         activity.videoZoomController.resetZoom(animate = false)
         activity.chatSettingsSheetManager.dismissPanel()
         // Exit theatre mode first if active
@@ -2137,28 +2126,30 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
             exitTheatreMode()
         }
 
-
         val isTablet = activity.isTabletOrLargeWindow()
-
-
         val isCurrentlyLandscape = activity.resources.configuration.orientation ==
                 android.content.res.Configuration.ORIENTATION_LANDSCAPE
         if (isTablet || isCurrentlyLandscape) {
             runFullscreenLayoutTransition(entering = true)
         }
 
-        // For phones: allow 180° landscape flip if fullscreenSensorRotation or system auto-rotate is ON
-        // For tablets: allow full sensor rotation when system auto-rotate is ON, or 180° landscape flip when fullscreenSensorRotation is ON
-        if (isTablet) {
-            if (activity.isRotationAllowed()) {
-                activity.setAllowedOrientation() // Tablets use full sensor
-            } else if (prefs.fullscreenSensorRotation) {
-                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            } else {
-                activity.setAllowedOrientation()
-            }
+        // Mark fullscreen BEFORE resolving orientation so PlayerOrientationPolicy sees isFullscreen = true.
+        fullscreenManager.isFullscreen = true
+
+        if (!isTablet && !fromConfigChange &&
+            PlayerOrientationPolicy.isAutoRotateEffective(
+                mode = prefs.playerRotationMode,
+                systemAutoRotate = activity.isRotationAllowed(),
+                isPlayerVisible = true
+            )
+        ) {
+            activity.setOrientationLockMode(
+                PlayerOrientationPolicy.OrientationLockMode.MANUAL_LANDSCAPE_UNTIL_ALIGNED
+            )
+        } else if (fromConfigChange) {
+            activity.setOrientationLockMode(PlayerOrientationPolicy.OrientationLockMode.FOLLOW_SYSTEM)
         } else {
-            activity.requestedOrientation = resolveFullscreenOrientation()
+            activity.setOrientationLockMode(PlayerOrientationPolicy.OrientationLockMode.FOLLOW_SYSTEM)
         }
         // FULLSCREEN is handled by WindowInsetsControllerCompat below
 
@@ -2189,7 +2180,6 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         params.verticalBias = 0.5f
         binding.videoContainer.layoutParams = params
 
-        fullscreenManager.isFullscreen = true
         updateFullscreenButtonState()
 
         // In fullscreen mode, hide side chat if visible (tablet landscape)
@@ -2207,8 +2197,13 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
      * Exits fullscreen mode back to portrait.
      * @param forceCleanReset If true, always reset to portrait mode without auto-applying split screen.
      *                         Used during playChannel to ensure clean state before re-applying layout.
+     * @param fromConfigChange True when triggered by onConfigurationChanged(PORTRAIT) so Pass 2
+     *                         portrait restoration runs immediately without re-requesting rotation.
      */
-    fun exitFullscreen(forceCleanReset: Boolean = false) {
+    fun exitFullscreen(forceCleanReset: Boolean = false, fromConfigChange: Boolean = false) {
+        pendingPortraitExitFallback?.let { binding.root.removeCallbacks(it) }
+        pendingPortraitExitFallback = null
+
         activity.videoZoomController.resetZoom(animate = false)
         if (isTheatreMode) {
             exitTheatreMode()
@@ -2218,28 +2213,48 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         clearSideChatWidthPreview()
         hideSideChatDivider()
 
-        val isTablet = activity.resources.configuration.smallestScreenWidthDp >= 720
-        
-        val isVisuallyLandscape = binding.root.width > binding.root.height
-        val needsPhysicalRotation = !isTablet && isVisuallyLandscape && !forceCleanReset
+        val isTablet = activity.isTabletOrLargeWindow()
+        val isConfigLandscape = activity.resources.configuration.orientation ==
+                android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        val isInMultiWindow = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity.isInMultiWindowMode
+        val needsPhysicalRotation =
+            !isTablet && !fromConfigChange && !forceCleanReset && isConfigLandscape && !isInMultiWindow
 
         if (needsPhysicalRotation) {
-            WindowInsetsControllerCompat(activity.window, activity.window.decorView).show(WindowInsetsCompat.Type.systemBars())
-            
-            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-
-            if (activity.isRotationAllowed()) {
-                binding.root.postDelayed({
-                    activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER
-                }, 2000)
+            if (PlayerOrientationPolicy.isAutoRotateEffective(
+                    mode = prefs.playerRotationMode,
+                    systemAutoRotate = activity.isRotationAllowed(),
+                    isPlayerVisible = true
+                )
+            ) {
+                activity.setOrientationLockMode(
+                    PlayerOrientationPolicy.OrientationLockMode.MANUAL_PORTRAIT_UNTIL_ALIGNED
+                )
+            } else {
+                activity.setOrientationLockMode(
+                    PlayerOrientationPolicy.OrientationLockMode.FOLLOW_SYSTEM,
+                    applyOrientation = false
+                )
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             }
-            return // EARLY RETURN: Let onConfigurationChanged trigger the second pass for layout!
+
+            val fallback = Runnable {
+                pendingPortraitExitFallback = null
+                val isNowPortrait = activity.resources.configuration.orientation ==
+                        android.content.res.Configuration.ORIENTATION_PORTRAIT
+                if (isNowPortrait && activity.isFullscreen && !isTheatreMode) {
+                    exitFullscreen(forceCleanReset = false, fromConfigChange = true)
+                }
+            }
+            pendingPortraitExitFallback = fallback
+            binding.root.postDelayed(fallback, 450L)
+            return // Let onConfigurationChanged(PORTRAIT) run Pass 2 cleanly!
         } else if (isTablet) {
-            activity.setAllowedOrientation()
-            if (isVisuallyLandscape && !isSideChatVisible && !isTheatreMode) {
+            fullscreenManager.isFullscreen = false
+            activity.setOrientationLockMode(PlayerOrientationPolicy.OrientationLockMode.FOLLOW_SYSTEM)
+            if (isConfigLandscape && !isSideChatVisible && !isTheatreMode && !forceCleanReset) {
                 showSideChat(skipAnimation = true)
             }
-            fullscreenManager.isFullscreen = false
             updateFullscreenButtonState()
             applyDisplayCutoutMode()
             applyEffectiveVideoResizeMode()
@@ -2247,6 +2262,7 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
             return // EARLY RETURN FOR TABLETS!
         }
 
+        // Pass 2: Portrait restoration
         val transitionTargets = listOf(
             binding.root,
             binding.playerScreenContainer,
@@ -2257,18 +2273,30 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         val savedTransitions = transitionTargets.map { it.layoutTransition }
         transitionTargets.forEach { it.layoutTransition = null }
 
+        // CRITICAL ORDER: Mark non-fullscreen FIRST so inset/cutout callbacks always apply
+        // sys.top / sys.bottom padding and controls never hide behind the Android navigation bar.
+        fullscreenManager.isFullscreen = false
+
+        if (forceCleanReset || !fromConfigChange ||
+            activity.orientationLockMode == PlayerOrientationPolicy.OrientationLockMode.MANUAL_LANDSCAPE_UNTIL_ALIGNED
+        ) {
+            activity.setOrientationLockMode(PlayerOrientationPolicy.OrientationLockMode.FOLLOW_SYSTEM)
+        } else {
+            activity.setAllowedOrientation()
+        }
+
         applyPortraitLayout()
         cleanupSideChat()
         WindowInsetsControllerCompat(activity.window, activity.window.decorView).show(WindowInsetsCompat.Type.systemBars())
-        ViewCompat.requestApplyInsets(binding.playerScreenContainer)
         binding.chatContainer.visibility = View.VISIBLE
         binding.actionBar.visibility = if (vodManager.currentPlaybackMode != dev.xacnio.kciktv.mobile.ui.player.VodManager.PlaybackMode.LIVE) View.GONE else View.VISIBLE
         binding.infoPanel.visibility = View.VISIBLE
         binding.theatreModeButton.visibility = View.VISIBLE
         activity.channelUiManager.updateChatPaddingForPanels(false)
-        fullscreenManager.isFullscreen = false
         updateFullscreenButtonState()
         applyDisplayCutoutMode()
+        refreshPlayerWindowInsets()
+        ViewCompat.requestApplyInsets(binding.playerScreenContainer)
         applyEffectiveVideoResizeMode()
         activity.playerManager.updateAudioOnlyVisual(activity.playerManager.isAudioOnlyActive)
 

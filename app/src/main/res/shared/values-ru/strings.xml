@@ -1472,6 +1472,14 @@
     <string name="side_chat_width_reset_toast">Ширина бокового чата сброшена до значения по умолчанию</string>
     <string name="setting_fullscreen_sensor_rotation">Поворот в полноэкранном режиме</string>
     <string name="setting_fullscreen_sensor_rotation_desc">Поворачивать экран в полноэкранном режиме даже при выключенном автоповороте</string>
+    <string name="setting_player_rotation_mode">Поворот экрана в плеере</string>
+    <string name="setting_player_rotation_mode_desc">Как плеер поворачивается при выключенном автоповороте</string>
+    <string name="rotation_mode_off">Только системный автоповорот</string>
+    <string name="rotation_mode_off_desc">При выключенном автоповороте — только по кнопке</string>
+    <string name="rotation_mode_landscape_flip">Переворот 180° в полном экране</string>
+    <string name="rotation_mode_landscape_flip_desc">Переворачивать влево/вправо в полном экране без выхода в портрет</string>
+    <string name="rotation_mode_full_sensor">Полный автоповорот по датчику</string>
+    <string name="rotation_mode_full_sensor_desc">Переключать портрет с чатом и полный экран даже при выключенном автоповороте</string>
 
     <!-- Updates -->
     <string name="whats_new_empty">Релизов пока нет.</string>

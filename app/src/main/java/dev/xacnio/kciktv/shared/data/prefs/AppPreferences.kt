@@ -17,6 +17,7 @@ import dev.xacnio.kciktv.shared.util.CryptoManager
 import dev.xacnio.kciktv.shared.util.SupportedLanguages
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
 import dev.xacnio.kciktv.R
+import dev.xacnio.kciktv.mobile.ui.player.PlayerOrientationPolicy
 import dev.xacnio.kciktv.mobile.ui.player.VideoCutoutScalingPolicy
 import dev.xacnio.kciktv.shared.ui.adapter.ChatSizingMath
 import dev.xacnio.kciktv.shared.ui.chat.ChatFlushPolicy
@@ -1111,6 +1112,27 @@ class AppPreferences(private val context: Context) {
         get() = prefs.getBoolean("fullscreen_sensor_rotation", true)
         set(value) = prefs.edit().putBoolean("fullscreen_sensor_rotation", value).apply()
 
+    var playerRotationMode: String
+        get() {
+            val stored = prefs.getString("player_rotation_mode", null)
+            return if (stored != null) {
+                PlayerOrientationPolicy.normalizeMode(stored)
+            } else {
+                if (fullscreenSensorRotation) {
+                    PlayerOrientationPolicy.MODE_LANDSCAPE_FLIP
+                } else {
+                    PlayerOrientationPolicy.MODE_OFF
+                }
+            }
+        }
+        set(value) {
+            val normalized = PlayerOrientationPolicy.normalizeMode(value)
+            prefs.edit()
+                .putString("player_rotation_mode", normalized)
+                .putBoolean("fullscreen_sensor_rotation", normalized != PlayerOrientationPolicy.MODE_OFF)
+                .apply()
+        }
+
     var drawUnderCutout: Boolean
         get() = prefs.getBoolean("draw_under_cutout", true)
         set(value) = prefs.edit().putBoolean("draw_under_cutout", value).apply()
@@ -1229,6 +1251,7 @@ class AppPreferences(private val context: Context) {
         out["background_audio_enabled"] = backgroundAudioEnabled
         out["auto_pip_enabled"] = autoPipEnabled
         out["fullscreen_sensor_rotation"] = fullscreenSensorRotation
+        out["player_rotation_mode"] = playerRotationMode
         out["draw_under_cutout"] = drawUnderCutout
         out["fullscreen_resize_mode"] = fullscreenResizeMode
         out["video_pinch_to_zoom_enabled"] = videoPinchToZoomEnabled
@@ -1410,6 +1433,7 @@ class AppPreferences(private val context: Context) {
                 "background_audio_enabled" -> asBool(rawValue)?.let { backgroundAudioEnabled = it; applied++ }
                 "auto_pip_enabled" -> asBool(rawValue)?.let { autoPipEnabled = it; applied++ }
                 "fullscreen_sensor_rotation" -> asBool(rawValue)?.let { fullscreenSensorRotation = it; applied++ }
+                "player_rotation_mode" -> asStr(rawValue)?.takeIf { it.isNotBlank() }?.let { playerRotationMode = it; applied++ }
                 "draw_under_cutout" -> asBool(rawValue)?.let { drawUnderCutout = it; applied++ }
                 "fullscreen_resize_mode" -> asStr(rawValue)?.let { fullscreenResizeMode = it; applied++ }
                 "video_pinch_to_zoom_enabled" -> asBool(rawValue)?.let { videoPinchToZoomEnabled = it; applied++ }

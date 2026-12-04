@@ -28,6 +28,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.RadioButton
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
@@ -38,6 +39,7 @@ import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import dev.xacnio.kciktv.BuildConfig
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
+import dev.xacnio.kciktv.mobile.ui.player.PlayerOrientationPolicy
 import dev.xacnio.kciktv.mobile.ui.player.VideoCutoutScalingPolicy
 import dev.xacnio.kciktv.mobile.ui.player.VideoScaleMode
 import dev.xacnio.kciktv.R
@@ -54,6 +56,7 @@ import dev.xacnio.kciktv.mobile.InternalBrowserSheet
 import dev.xacnio.kciktv.shared.data.api.RetrofitClient
 import dev.xacnio.kciktv.shared.data.util.PreloadCache
 import dev.xacnio.kciktv.shared.ui.font.FontManager
+import dev.xacnio.kciktv.shared.ui.theme.MaterialYouPalette
 import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.worker.NotificationWorkScheduler
 import java.util.Locale
@@ -250,13 +253,11 @@ class SettingsPanelManager(
                 prefs.streamFeedEnabled = isEnabled
             }
 
-            // Fullscreen Sensor Rotation Toggle
-            addToggleSetting(container, R.drawable.ic_fullscreen,
-                activity.getString(R.string.setting_fullscreen_sensor_rotation),
-                activity.getString(R.string.setting_fullscreen_sensor_rotation_desc),
-                prefs.fullscreenSensorRotation) { isEnabled ->
-                prefs.fullscreenSensorRotation = isEnabled
-                activity.fullscreenToggleManager.applyFullscreenOrientationSetting()
+            // Player Screen Rotation Mode
+            addSettingItem(container, R.drawable.ic_fullscreen,
+                activity.getString(R.string.setting_player_rotation_mode),
+                getPlayerRotationModeValue()) {
+                showPlayerRotationModeDialog()
             }
 
             // Draw Under Camera Cutout Toggle
@@ -1913,6 +1914,138 @@ class SettingsPanelManager(
                     detailDialog?.dismiss()
                     showPlayerSettings()
                 }
+                .setNegativeButton(R.string.cancel, null)
+        )
+    }
+
+    private fun getPlayerRotationModeValue(): String {
+        return when (PlayerOrientationPolicy.normalizeMode(prefs.playerRotationMode)) {
+            PlayerOrientationPolicy.MODE_OFF -> activity.getString(R.string.rotation_mode_off)
+            PlayerOrientationPolicy.MODE_FULL_SENSOR -> activity.getString(R.string.rotation_mode_full_sensor)
+            else -> activity.getString(R.string.rotation_mode_landscape_flip)
+        }
+    }
+
+    private fun showPlayerRotationModeDialog() {
+        val options = listOf(
+            Triple(
+                PlayerOrientationPolicy.MODE_OFF,
+                R.string.rotation_mode_off,
+                R.string.rotation_mode_off_desc
+            ),
+            Triple(
+                PlayerOrientationPolicy.MODE_LANDSCAPE_FLIP,
+                R.string.rotation_mode_landscape_flip,
+                R.string.rotation_mode_landscape_flip_desc
+            ),
+            Triple(
+                PlayerOrientationPolicy.MODE_FULL_SENSOR,
+                R.string.rotation_mode_full_sensor,
+                R.string.rotation_mode_full_sensor_desc
+            )
+        )
+        val currentMode = PlayerOrientationPolicy.normalizeMode(prefs.playerRotationMode)
+        val palette = ThemeEngine.resolve(activity, prefs)
+        val density = activity.resources.displayMetrics.density
+
+        val scrollView = ScrollView(activity)
+        val container = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            val hPad = (16 * density).toInt()
+            val vPad = (8 * density).toInt()
+            setPadding(hPad, vPad, hPad, vPad)
+        }
+        scrollView.addView(container)
+
+        val introView = TextView(activity).apply {
+            text = activity.getString(R.string.setting_player_rotation_mode_desc)
+            textSize = 13f
+            setTextColor(palette.textSecondary)
+            setPadding((8 * density).toInt(), (4 * density).toInt(), (8 * density).toInt(), (12 * density).toInt())
+        }
+        container.addView(introView)
+
+        var dialog: AlertDialog? = null
+        val radioTint = ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(palette.accent, palette.textSecondary)
+        )
+
+        options.forEach { (mode, titleRes, descRes) ->
+            val isSelected = mode == currentMode
+            val row = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                val rowH = (12 * density).toInt()
+                val rowV = (12 * density).toInt()
+                setPadding(rowH, rowV, rowH, rowV)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    bottomMargin = (6 * density).toInt()
+                }
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                    cornerRadius = 12f * density
+                    if (isSelected) {
+                        setColor(MaterialYouPalette.withAlpha(palette.accent, 0.14f))
+                        setStroke((1f * density).toInt().coerceAtLeast(1), MaterialYouPalette.withAlpha(palette.accent, 0.45f))
+                    } else {
+                        setColor(MaterialYouPalette.withAlpha(palette.textPrimary, 0.04f))
+                    }
+                }
+                isClickable = true
+                isFocusable = true
+            }
+
+            val radio = RadioButton(activity).apply {
+                isChecked = isSelected
+                isClickable = false
+                isFocusable = false
+                buttonTintList = radioTint
+            }
+
+            val textCol = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = (10 * density).toInt()
+                }
+            }
+
+            val titleView = TextView(activity).apply {
+                text = activity.getString(titleRes)
+                textSize = 15f
+                setTextColor(if (isSelected) palette.accent else palette.textPrimary)
+                setTypeface(null, if (isSelected) Typeface.BOLD else Typeface.NORMAL)
+            }
+            val descView = TextView(activity).apply {
+                text = activity.getString(descRes)
+                textSize = 12f
+                setTextColor(palette.textSecondary)
+                setPadding(0, (2 * density).toInt(), 0, 0)
+            }
+            textCol.addView(titleView)
+            textCol.addView(descView)
+
+            row.addView(radio)
+            row.addView(textCol)
+            row.setOnClickListener {
+                prefs.playerRotationMode = mode
+                activity.setOrientationLockMode(PlayerOrientationPolicy.OrientationLockMode.FOLLOW_SYSTEM)
+                dialog?.dismiss()
+                detailDialog?.dismiss()
+                showPlayerSettings()
+            }
+            container.addView(row)
+        }
+
+        activity.currentAppTypeface?.let { FontManager.applyToView(scrollView, it) }
+
+        dialog = showThemedAlertDialog(
+            AlertDialog.Builder(activity)
+                .setTitle(R.string.setting_player_rotation_mode)
+                .setView(scrollView)
                 .setNegativeButton(R.string.cancel, null)
         )
     }

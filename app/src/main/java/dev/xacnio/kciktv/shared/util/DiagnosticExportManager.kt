@@ -18,6 +18,8 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
+import androidx.core.content.pm.PackageInfoCompat
+import androidx.webkit.WebViewCompat
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
@@ -81,6 +83,18 @@ object DiagnosticExportManager {
             false
         }
 
+        val webViewInfo = try {
+            val pkg = WebViewCompat.getCurrentWebViewPackage(context)
+            if (pkg != null) {
+                val versionCode = PackageInfoCompat.getLongVersionCode(pkg)
+                "${pkg.packageName} ${pkg.versionName ?: "unknown"} ($versionCode)"
+            } else {
+                "unavailable"
+            }
+        } catch (_: Throwable) {
+            "unavailable"
+        }
+
         val sanitizedSettingsJson = prettyGson.toJson(prefs.exportSafeSettingsMap())
         val lastCrash = DiagnosticLogger.getLastCrashReport()
         val ringLogs = DiagnosticLogger.getRecentLogs(600)
@@ -95,6 +109,7 @@ object DiagnosticExportManager {
             appendLine("Package: ${context.packageName}")
             appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} (device=${Build.DEVICE}, display=${Build.DISPLAY})")
             appendLine("Android: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
+            appendLine("WebView: $webViewInfo")
             appendLine("Supported ABIs: ${Build.SUPPORTED_ABIS.joinToString(", ")}")
             appendLine("Memory: $memLine")
             appendLine("UI Mode: pref=${prefs.uiMode}, systemTvMode=$tvMode")

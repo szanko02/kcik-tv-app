@@ -187,6 +187,7 @@ import dev.xacnio.kciktv.mobile.ui.player.PlaybackStatusManager
 import dev.xacnio.kciktv.mobile.ui.player.PlayerControlsManager
 import dev.xacnio.kciktv.mobile.ui.player.PlayerGestureManager
 import dev.xacnio.kciktv.mobile.ui.player.PlayerManager
+import dev.xacnio.kciktv.mobile.ui.player.PlayerOrientationPolicy
 import dev.xacnio.kciktv.mobile.ui.player.PlayerStatsSheetManager
 import dev.xacnio.kciktv.mobile.ui.player.ScreenshotManager
 import dev.xacnio.kciktv.mobile.ui.player.VideoSettingsDialogManager
@@ -604,31 +605,138 @@ class MobilePlayerActivity : FragmentActivity() {
         return autoRotateEnabled
     }
     
-    /**
-     * Set orientation to sensor mode only if rotation is allowed.
-     * Otherwise sets to portrait for phones, user preference for tablets.
-     */
-    internal fun setAllowedOrientation() {
-        if (isTvDevice()) {
-            // Never force portrait on HDMI TV boxes; allow natural landscape so mouse & D-pad work cleanly.
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            return
+    internal var orientationLockMode: PlayerOrientationPolicy.OrientationLockMode =
+        PlayerOrientationPolicy.OrientationLockMode.FOLLOW_SYSTEM
+        private set
+
+    private var orientationUnlockCandidateSinceMs: Long = 0L
+    private var isActivityResumed: Boolean = false
+    private var orientationEventListener: android.view.OrientationEventListener? = null
+    private var systemAutoRotateObserver: android.database.ContentObserver? = null
+
+    private fun isPlayerScreenVisibleForOrientation(): Boolean {
+        val isMiniPlayer = ::miniPlayerManager.isInitialized && miniPlayerManager.isMiniPlayerMode
+        return ::binding.isInitialized &&
+            binding.playerScreenContainer.visibility == View.VISIBLE &&
+            !isMiniPlayer
+    }
+
+    internal fun setOrientationLockMode(
+        mode: PlayerOrientationPolicy.OrientationLockMode,
+        applyOrientation: Boolean = true
+    ) {
+        orientationLockMode = mode
+        orientationUnlockCandidateSinceMs = 0L
+        syncOrientationEventListener()
+        if (applyOrientation) {
+            setAllowedOrientation()
         }
-        if (isFullscreen && ::fullscreenToggleManager.isInitialized &&
-            !fullscreenToggleManager.isTheatreMode && prefs.fullscreenSensorRotation
-        ) {
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            return
-        }
-        if (isRotationAllowed()) {
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER
-        } else {
-            // Rotation lock is on - use portrait for phones, keep current for tablets
-            if (!isTabletOrLargeWindow()) {
-                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    }
+
+    private fun initOrientationControllers() {
+        if (orientationEventListener == null) {
+            orientationEventListener = object : android.view.OrientationEventListener(this) {
+                override fun onOrientationChanged(orientation: Int) {
+                    val lockMode = orientationLockMode
+                    if (lockMode == PlayerOrientationPolicy.OrientationLockMode.FOLLOW_SYSTEM) {
+                        orientationUnlockCandidateSinceMs = 0L
+                        disable()
+                        return
+                    }
+                    if (orientation == ORIENTATION_UNKNOWN) {
+                        orientationUnlockCandidateSinceMs = 0L
+                        return
+                    }
+                    if (PlayerOrientationPolicy.shouldUnlock(lockMode, orientation)) {
+                        val now = android.os.SystemClock.uptimeMillis()
+                        if (orientationUnlockCandidateSinceMs == 0L) {
+                            orientationUnlockCandidateSinceMs = now
+                        } else if (now - orientationUnlockCandidateSinceMs >= 250L) {
+                            setOrientationLockMode(PlayerOrientationPolicy.OrientationLockMode.FOLLOW_SYSTEM)
+                        }
+                    } else {
+                        orientationUnlockCandidateSinceMs = 0L
+                    }
+                }
             }
         }
-        // For tablets with rotation lock, don't change orientation
+
+        if (systemAutoRotateObserver == null) {
+            val observer = object : android.database.ContentObserver(mainHandler) {
+                override fun onChange(selfChange: Boolean) {
+                    super.onChange(selfChange)
+                    if (isFinishing || isDestroyed) return
+                    val autoRotateEffective = PlayerOrientationPolicy.isAutoRotateEffective(
+                        mode = prefs.playerRotationMode,
+                        systemAutoRotate = isRotationAllowed(),
+                        isPlayerVisible = isPlayerScreenVisibleForOrientation()
+                    )
+                    if (!autoRotateEffective &&
+                        orientationLockMode != PlayerOrientationPolicy.OrientationLockMode.FOLLOW_SYSTEM
+                    ) {
+                        setOrientationLockMode(PlayerOrientationPolicy.OrientationLockMode.FOLLOW_SYSTEM)
+                    } else {
+                        setAllowedOrientation()
+                    }
+                }
+            }
+            systemAutoRotateObserver = observer
+            try {
+                contentResolver.registerContentObserver(
+                    android.provider.Settings.System.getUriFor(
+                        android.provider.Settings.System.ACCELEROMETER_ROTATION
+                    ),
+                    false,
+                    observer
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to register ACCELEROMETER_ROTATION observer: ${e.message}")
+                systemAutoRotateObserver = null
+            }
+        }
+    }
+
+    private fun syncOrientationEventListener() {
+        val listener = orientationEventListener ?: return
+        val inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
+        val shouldEnable = isActivityResumed &&
+            !inPip &&
+            orientationLockMode != PlayerOrientationPolicy.OrientationLockMode.FOLLOW_SYSTEM
+        if (shouldEnable) {
+            if (listener.canDetectOrientation()) {
+                listener.enable()
+            }
+        } else {
+            orientationUnlockCandidateSinceMs = 0L
+            listener.disable()
+        }
+    }
+
+    /**
+     * Unified orientation resolution via [PlayerOrientationPolicy].
+     */
+    internal fun setAllowedOrientation() {
+        val isTv = isTvDevice()
+        val isTheatre = ::fullscreenToggleManager.isInitialized && fullscreenToggleManager.isTheatreMode
+        if (isTheatre && !isTv) {
+            if (requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_PORTRAIT) {
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
+            return
+        }
+        val targetOrientation = PlayerOrientationPolicy.resolveRequestedOrientation(
+            mode = prefs.playerRotationMode,
+            systemAutoRotate = isRotationAllowed(),
+            isFullscreen = isFullscreen,
+            isTheatreMode = isTheatre,
+            isPlayerVisible = isPlayerScreenVisibleForOrientation(),
+            isTablet = isTabletOrLargeWindow(),
+            isTv = isTv,
+            lockMode = orientationLockMode
+        )
+        if (requestedOrientation != targetOrientation) {
+            requestedOrientation = targetOrientation
+        }
     }
 
     internal fun updateTimeoutOverlayContent() {
@@ -1246,7 +1354,8 @@ class MobilePlayerActivity : FragmentActivity() {
         // Initialize Firebase Analytics (Privacy-focused - no personal data collected)
         analytics.initialize()
         
-        // Allow auto-rotation on tablets (if system rotation lock is off)
+        // Initialize orientation controllers & apply policy
+        initOrientationControllers()
         setAllowedOrientation()
         analytics.setAnalyticsEnabled(prefs.analyticsEnabled)
         analytics.logAppOpen()
@@ -1473,6 +1582,7 @@ class MobilePlayerActivity : FragmentActivity() {
         // MiniPlayer Controls
         binding.miniPlayerCloseButton.setOnClickListener {
             miniPlayerManager.closeMiniPlayer()
+            setOrientationLockMode(PlayerOrientationPolicy.OrientationLockMode.FOLLOW_SYSTEM)
 
             // If profile is visible, keep profile state - user is still on profile page
             // If profile is NOT visible (e.g. on home screen), reset everything
@@ -1596,6 +1706,7 @@ class MobilePlayerActivity : FragmentActivity() {
 
     internal fun enterMiniPlayerMode() {
         miniPlayerManager.enterMiniPlayerMode()
+        setOrientationLockMode(PlayerOrientationPolicy.OrientationLockMode.FOLLOW_SYSTEM)
         homeScreenManager.enterThumbnailMode()
 
         // If low battery mode is enabled, disconnect chat first so the "Chat paused"
@@ -1642,6 +1753,7 @@ class MobilePlayerActivity : FragmentActivity() {
         }
         
         miniPlayerManager.exitMiniPlayerMode()
+        setAllowedOrientation()
         
         // Resume Chat UI
         chatUiManager.resumeChatUi()
@@ -1783,9 +1895,10 @@ class MobilePlayerActivity : FragmentActivity() {
                 Log.d(TAG, "onConfigurationChanged POST: Suppressing auto-fullscreen after PiP exit")
                 pipStateManager.exitedPipMode = false
             } else {
+                val isMiniPlayer = ::miniPlayerManager.isInitialized && miniPlayerManager.isMiniPlayerMode
                 if (configIsLandscape) {
-                    // Only auto-switch for player-related modes if the player screen is visible
-                    if (binding.playerScreenContainer.visibility == View.VISIBLE) {
+                    // Only auto-switch for player-related modes if the player screen is visible and not in mini-player
+                    if (binding.playerScreenContainer.visibility == View.VISIBLE && !isMiniPlayer) {
                         if (isTabletLike) {
                             // Tablet: Auto split-screen
                             if (::fullscreenToggleManager.isInitialized && !fullscreenToggleManager.isSideChatVisible && !fullscreenToggleManager.isTheatreMode) {
@@ -1794,18 +1907,18 @@ class MobilePlayerActivity : FragmentActivity() {
                         } else {
                             // Phone: Auto full-screen
                             if (::fullscreenToggleManager.isInitialized && !isFullscreen && !fullscreenToggleManager.isTheatreMode) {
-                                fullscreenToggleManager.enterFullscreen()
+                                fullscreenToggleManager.enterFullscreen(fromConfigChange = true)
                             }
+                            // If already fullscreen with MANUAL_LANDSCAPE_UNTIL_ALIGNED, keep the lock
+                            // until OrientationEventListener confirms physical landscape alignment.
                         }
                     }
                 } else {
                     // Portrait mode
                     if (::fullscreenToggleManager.isInitialized) {
-
                         val isSideChatPhysicallyVisible = binding.sideChatContainer.visibility == View.VISIBLE
                         if (fullscreenToggleManager.isSideChatVisible || isSideChatPhysicallyVisible || isFullscreen || fullscreenToggleManager.isTheatreMode) {
-                            fullscreenToggleManager.exitFullscreen()
-
+                            fullscreenToggleManager.exitFullscreen(fromConfigChange = true)
 
                             if (isSideChatPhysicallyVisible) {
                                 fullscreenToggleManager.cleanupSideChat()
@@ -1855,6 +1968,7 @@ class MobilePlayerActivity : FragmentActivity() {
             }
             pipStateManager.onPictureInPictureModeChanged(isInPictureInPictureMode)
         }
+        syncOrientationEventListener()
     }
 
     private fun restoreUiFromPip() {
@@ -1863,6 +1977,8 @@ class MobilePlayerActivity : FragmentActivity() {
     
     override fun onPause() {
         super.onPause()
+        isActivityResumed = false
+        syncOrientationEventListener()
         homeScreenManager.onPause()
         // Pause feed videos when app goes to background
         if (::clipFeedManager.isInitialized) {
@@ -2427,7 +2543,7 @@ class MobilePlayerActivity : FragmentActivity() {
         if (::fullscreenToggleManager.isInitialized) {
              if (preserveLandscapeFullscreen) {
                  if (!preserveSideChatInFullscreen) {
-                     fullscreenToggleManager.enterFullscreen()
+                     fullscreenToggleManager.enterFullscreen(fromConfigChange = true)
                  } else {
                      applyFullscreenCutoutAndResizeModeIfReady()
                      fullscreenToggleManager.applyChatOverlayAppearance()
@@ -2484,6 +2600,7 @@ class MobilePlayerActivity : FragmentActivity() {
         
         val wasPlayerVisible = binding.playerScreenContainer.visibility == View.VISIBLE
         binding.playerScreenContainer.visibility = View.VISIBLE
+        setAllowedOrientation()
         // Cover the video area the instant the container appears — no gap for a stale frame.
         binding.loadingOverlay.visibility = View.VISIBLE
         binding.loadingOverlay.bringToFront()
@@ -2733,7 +2850,7 @@ class MobilePlayerActivity : FragmentActivity() {
             }
         } else {
             if (!isFullscreen) {
-                fullscreenToggleManager.enterFullscreen()
+                fullscreenToggleManager.enterFullscreen(fromConfigChange = true)
             }
         }
     }
@@ -3472,6 +3589,7 @@ class MobilePlayerActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        isActivityResumed = true
         homeScreenManager.onResume()
 
         if (::settingsPanelManager.isInitialized) {
@@ -3496,18 +3614,28 @@ class MobilePlayerActivity : FragmentActivity() {
         //    after PIP exit, after which normal rotation handling resumes.
         val justExitedPipInFullscreen = ::pipStateManager.isInitialized &&
             pipStateManager.suppressAutoFullscreen && isFullscreen
-        
 
-        if (!justExitedPipInFullscreen && !isFullscreen) {
+        if (!justExitedPipInFullscreen) {
             setAllowedOrientation()
         }
+        syncOrientationEventListener()
 
-        // 2. Cleanup split-screen artifacts if we are physically in portrait
+        // 2. Cleanup split-screen / portrait-fullscreen artifacts if we are physically in portrait
         if (!isLandscape && ::fullscreenToggleManager.isInitialized) {
-             if (fullscreenToggleManager.isSideChatVisible || binding.sideChatContainer.visibility == View.VISIBLE) {
-                  fullscreenToggleManager.cleanupSideChat()
-                  fullscreenToggleManager.exitFullscreen()
-             }
+            val stuckPhoneFullscreen = !isTabletOrLargeWindow() &&
+                !justExitedPipInFullscreen &&
+                isFullscreen &&
+                !fullscreenToggleManager.isTheatreMode &&
+                orientationLockMode != PlayerOrientationPolicy.OrientationLockMode.MANUAL_LANDSCAPE_UNTIL_ALIGNED
+            if (fullscreenToggleManager.isSideChatVisible ||
+                binding.sideChatContainer.visibility == View.VISIBLE ||
+                stuckPhoneFullscreen
+            ) {
+                if (fullscreenToggleManager.isSideChatVisible || binding.sideChatContainer.visibility == View.VISIBLE) {
+                    fullscreenToggleManager.cleanupSideChat()
+                }
+                fullscreenToggleManager.exitFullscreen(fromConfigChange = true)
+            }
         }
         if (::fullscreenToggleManager.isInitialized) {
             fullscreenToggleManager.applyDisplayCutoutMode()
@@ -3581,6 +3709,13 @@ class MobilePlayerActivity : FragmentActivity() {
     }
 
     override fun onDestroy() {
+        isActivityResumed = false
+        orientationEventListener?.disable()
+        orientationEventListener = null
+        systemAutoRotateObserver?.let { observer ->
+            runCatching { contentResolver.unregisterContentObserver(observer) }
+        }
+        systemAutoRotateObserver = null
         if (::chatUiManager.isInitialized) chatUiManager.stopFlushing()
         if (::binding.isInitialized) {
             rootKeyboardGlobalLayoutListener?.let { listener ->
@@ -3734,6 +3869,7 @@ class MobilePlayerActivity : FragmentActivity() {
         binding.homeScreenContainer.root.visibility = View.VISIBLE
         binding.playerScreenContainer.visibility = View.GONE
         isHomeScreenVisible = true
+        setAllowedOrientation()
         
         // Setup back button handling
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
@@ -3983,6 +4119,7 @@ class MobilePlayerActivity : FragmentActivity() {
                 hideNotification()
                 binding.playerScreenContainer.visibility = View.GONE
             }
+            setOrientationLockMode(PlayerOrientationPolicy.OrientationLockMode.FOLLOW_SYSTEM)
             if (isStreamFeedActive) {
                 Log.d(TAG, "  isFeedActive=true -> returning to StreamFeed")
                 streamFeedManager.resumeFeed()
@@ -4002,6 +4139,7 @@ class MobilePlayerActivity : FragmentActivity() {
                 // Definitively offline — fully close the player and stop chat
                 Log.d(TAG, "  stream offline, closing player screen")
                 binding.playerScreenContainer.visibility = View.GONE
+                setOrientationLockMode(PlayerOrientationPolicy.OrientationLockMode.FOLLOW_SYSTEM)
                 ivsPlayer?.pause()
                 stopChatWebSocket()
                 hideNotification()
@@ -4166,6 +4304,7 @@ class MobilePlayerActivity : FragmentActivity() {
 
         if (!miniPlayerManager.isMiniPlayerMode) {
             binding.playerScreenContainer.visibility = View.GONE
+            setOrientationLockMode(PlayerOrientationPolicy.OrientationLockMode.FOLLOW_SYSTEM)
             updateNavigationBarColor(false) // Set navigation bar to transparent for home screen
         }
         isHomeScreenVisible = true

@@ -1472,6 +1472,14 @@
     <string name="side_chat_width_reset_toast">Side chat width reset to default</string>
     <string name="setting_fullscreen_sensor_rotation">Rotate in Fullscreen</string>
     <string name="setting_fullscreen_sensor_rotation_desc">Allow flipping the screen in fullscreen even when system auto-rotate is off</string>
+    <string name="setting_player_rotation_mode">Player screen rotation</string>
+    <string name="setting_player_rotation_mode_desc">How the player rotates when system auto-rotate is off</string>
+    <string name="rotation_mode_off">System auto-rotate only</string>
+    <string name="rotation_mode_off_desc">Manual button only when system auto-rotate is off</string>
+    <string name="rotation_mode_landscape_flip">Flip 180° in fullscreen</string>
+    <string name="rotation_mode_landscape_flip_desc">Flip left/right in fullscreen without exiting to portrait</string>
+    <string name="rotation_mode_full_sensor">Full sensor auto-rotate</string>
+    <string name="rotation_mode_full_sensor_desc">Rotate between portrait with chat and fullscreen even when system auto-rotate is off</string>
 
     <!-- Updates -->
     <string name="whats_new_empty">No releases published yet.</string>
