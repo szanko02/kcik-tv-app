@@ -578,7 +578,7 @@ class RewardQueueManager(
 
     private fun formatTimeAgo(createdAt: String?): String {
         if (createdAt.isNullOrBlank()) return ""
-        val ts = try { java.time.Instant.parse(createdAt).toEpochMilli() } catch (_: Exception) { return "" }
+        val ts = dev.xacnio.kciktv.shared.util.IsoTimeUtils.parseIsoToEpochMillis(createdAt) ?: return ""
         val diffMs = (System.currentTimeMillis() - ts).coerceAtLeast(0)
         val minutes = diffMs / 60_000; val hours = minutes / 60; val days = hours / 24
         val res = activity.resources

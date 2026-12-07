@@ -2028,15 +2028,9 @@ class MobilePlayerActivity : FragmentActivity() {
         val isFollowing = chatStateManager.isFollowingCurrentChannel
         val followingSince = chatStateManager.followingSince
         
-        // Calculate follow duration in minutes
+        // Calculate follow duration in minutes (API-23-safe; uses java.time on API 26+)
         val followDurationMinutes: Long = if (isFollowing && followingSince != null) {
-            try {
-                val followDate = java.time.ZonedDateTime.parse(followingSince)
-                val now = java.time.ZonedDateTime.now()
-                java.time.Duration.between(followDate, now).toMinutes()
-            } catch (e: Exception) {
-                0L
-            }
+            dev.xacnio.kciktv.shared.util.IsoTimeUtils.minutesSinceIso(followingSince)
         } else {
             0L
         }

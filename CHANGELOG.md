@@ -6,6 +6,12 @@
 
 ## [Unreleased]
 
+## [2.6.6] - 2026-12-07
+
+### Исправлено
+- **Краш `NoClassDefFoundError: java.time.ZonedDateTime` на Android 6–7 (API < 26) при открытии отслеживаемых каналов:** Добавлен общий хелпер `IsoTimeUtils` (на Android 8+ сохраняется штатный путь через `java.time.ZonedDateTime`, на Android 6–7 используется детерминированный ISO-8601 парсер с корректным расчётом часового пояса + юнит-тесты `IsoTimeUtilsTest`). Исправлены все 4 точки вызова `java.time.*` (`MobilePlayerActivity.updateChatroomHint`, `ChatInputStateManager`, `ChatUiManager`, `RewardQueueManager`).
+- **HTTP 429 при обычном (нативном) входе на Android 6–7 (API < 26):** На устройствах с `Build.VERSION.SDK_INT < Build.VERSION_CODES.O` нативный вход в `LoginActivity` теперь выполняет `/sanctum/csrf` и `POST /mobile/login` напрямую через сетевой/TLS-стек Chromium WebView (`onDirectNativeLoginResponse`) вместо перехвата и переотправки через системный OkHttp TLS 1.2 (который Kasada отклоняла с HTTP 429). На Android 8+ поведение входа не изменено.
+
 ## [2.6.5] - 2026-12-04
 
 ### Добавлено

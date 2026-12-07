@@ -71,6 +71,8 @@ class LoginActivity : ComponentActivity() {
     private var capturedLoginBody: String? = null
     @Volatile
     private var isPureWebViewLoginMode = false
+    @Volatile
+    private var isDirectWebViewNativeRequestPending = false
     private var is2FaMode = false
     @Volatile
     private var isLoginCompleted = false
@@ -79,8 +81,17 @@ class LoginActivity : ComponentActivity() {
     private var pureWebViewCookiePollJob: Job? = null
     private var browserProfile: LoginBrowserProfile = LoginUserAgentHelper.buildProfile(null)
 
+    /**
+     * On Android 6-7 (API < 26), platform OkHttp lacks modern TLS 1.3 / BoringSSL cipher suites,
+     * causing Kasada to reject OkHttp-replayed /mobile/login requests with HTTP 429 even when
+     * the device's own Chromium WebView succeeds. Route native login requests directly through
+     * WebView's Chromium stack on API < 26 while leaving Android 8+ completely unchanged.
+     */
+    private val useDirectWebViewNativeTransport: Boolean
+        get() = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O
+
     private fun currentLoginModeName(): String =
-        if (isPureWebViewLoginMode) "pure_webview" else "native"
+        if (isPureWebViewLoginMode) "pure_webview" else if (useDirectWebViewNativeTransport) "native_webview_direct" else "native"
     
     inner class LoginJsInterface {
         @android.webkit.JavascriptInterface
@@ -92,6 +103,40 @@ class LoginActivity : ComponentActivity() {
                     binding.loginSubmitText.text = getString(R.string.login_button_label)
                     binding.loginLoadingSpinner.visibility = View.GONE
                 }
+            }
+        }
+
+        @android.webkit.JavascriptInterface
+        fun onDirectNativeLoginResponse(statusCode: Int, responseBody: String) {
+            if (isPureWebViewLoginMode || !isDirectWebViewNativeRequestPending) return
+            isDirectWebViewNativeRequestPending = false
+            lifecycleScope.launch(Dispatchers.IO) {
+                try {
+                    handleNativeLoginResponse(
+                        responseCode = statusCode,
+                        responseBodyString = responseBody,
+                        responseCookies = emptyList(),
+                        transportLabel = "webview_direct"
+                    )
+                } finally {
+                    capturedLoginBody = null
+                }
+            }
+        }
+
+        @android.webkit.JavascriptInterface
+        fun onDirectNativeLoginError(errorMessage: String) {
+            if (isPureWebViewLoginMode || !isDirectWebViewNativeRequestPending) return
+            isDirectWebViewNativeRequestPending = false
+            capturedLoginBody = null
+            DiagnosticLogger.w(TAG, "POST /mobile/login (mode=webview_direct) JS fetch error: ${errorMessage.take(80)}")
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                binding.loginSubmitButton.isEnabled = true
+                binding.loginSubmitText.text = getString(R.string.login_button_label)
+                binding.loginLoadingSpinner.visibility = View.GONE
+                binding.loginErrorText.text = getString(R.string.login_failed_code, 0)
+                binding.loginErrorText.visibility = View.VISIBLE
             }
         }
     }
@@ -297,8 +342,9 @@ class LoginActivity : ComponentActivity() {
                 if (request.method == "POST" &&
                     isKickLoginEndpoint(uri.scheme, validatedWebHost(uri), uri.path, uri.port)
                 ) {
-                    if (isPureWebViewLoginMode) {
-                        DiagnosticLogger.i(TAG, "POST /mobile/login bypassed (mode=pure_webview)")
+                    if (isPureWebViewLoginMode || isDirectWebViewNativeRequestPending) {
+                        val bypassMode = if (isPureWebViewLoginMode) "pure_webview" else "webview_direct"
+                        DiagnosticLogger.i(TAG, "POST /mobile/login bypassed (mode=$bypassMode)")
                         return null
                     }
 
@@ -428,171 +474,12 @@ class LoginActivity : ComponentActivity() {
                         
                         val responseBodyString = String(responseBodyBytes)
 
-                        // If successful login, save token immediately
-                        if (responseCode in 200..299) {
-                            
-                            // 2FA Check
-                            if (responseBodyString.contains("\"2fa_required\":true") || responseBodyString.contains("\"otp_required\":true")) {
-                                Log.d(TAG, "🚨 2FA/OTP Required!")
-                                val isOtp = responseBodyString.contains("\"otp_required\":true")
-                                DiagnosticLogger.i(TAG, "Native login requires ${if (isOtp) "OTP" else "2FA"}")
-                                runOnUiThread {
-                                    show2FAInput(isOtp)
-                                }
-                            } else {
-                                // Successful Login (No 2FA or 2FA Passed)
-                                try {
-                                    val json = org.json.JSONObject(responseBodyString)
-                                    
-                                    if (json.has("token")) {
-                                        val token = json.getString("token")
-                                        var userApiStatus = -1
-                                        
-                                        // Extract User Info from Login Response (Fallback)
-                                        var username = "Kick User"
-                                        var profilePic: String? = null
-                                        var userId = 0L
-                                        var slug: String? = null
-                                        
-                                            if (json.has("user")) {
-                                            val userObj = json.getJSONObject("user")
-                                            username = userObj.optString("username", username)
-                                            profilePic = userObj.optString("profile_pic").takeIf { it.isNotEmpty() } 
-                                                ?: userObj.optString("profile_picture").takeIf { it.isNotEmpty() }
-                                            userId = userObj.optLong("id", 0L)
-                                        }
-                                        
-                                        // --- FETCH FULL USER DETAILS (api/v1/user) ---
-                                        try {
-                                            Log.d(TAG, "🔍 Fetching Full User Details...")
-                                            val userReq = Request.Builder()
-                                                .url("https://kick.com/api/v1/user")
-                                                .header("Authorization", "Bearer $token")
-                                                .header("Accept", "application/json")
-                                                .header("User-Agent", browserProfile.userAgent)
-                                                .header("Sec-Ch-Ua", browserProfile.secChUa)
-                                                .header("Sec-Ch-Ua-Mobile", "?1")
-                                                .header("Sec-Ch-Ua-Platform", "\"Android\"")
-                                                .header("Cookie", cookieStr ?: "") 
-                                                .build()
-                                                
-                                            client.newCall(userReq).execute().use { userRes ->
-                                                userApiStatus = userRes.code
-                                                if (userRes.isSuccessful) {
-                                                    val userBody = userRes.body?.string() ?: "{}"
-                                                    val userJson = org.json.JSONObject(userBody)
-                                                    
-                                                    username = userJson.optString("username", username)
-                                                    userId = userJson.optLong("id", userId)
-                                                    profilePic = if (userJson.has("profilepic") && !userJson.isNull("profilepic")) {
-                                                        userJson.getString("profilepic")
-                                                    } else {
-                                                        profilePic
-                                                    }
-                                                    val chatColor = userJson.optString("chat_color").takeIf { it.isNotEmpty() }
-                                                    
-                                                    val streamerChannel = userJson.optJSONObject("streamer_channel")
-                                                    slug = streamerChannel?.optString("slug")
-                                                    if (slug.isNullOrEmpty()) slug = username
-                                                    
-                                                    Log.d(TAG, "✅ User Details Fetched: $username (ID: $userId, Slug: $slug, Color: $chatColor)")
-                                                    
-                                                    // Save Auth with color
-                                                    prefs.saveAuth(token, username, profilePic, userId, slug, chatColor)
-                                                } else {
-                                                    Log.w(TAG, "⚠️ Failed to fetch user details: ${userRes.code}")
-                                                    prefs.saveAuth(token, username, profilePic, userId, slug)
-                                                }
-                                            }
-                                        } catch (e: Exception) {
-                                            Log.e(TAG, "Error fetching user details", e)
-                                        }
-
-                                        // Sync Set-Cookie from login response into the WebView cookie store first,
-                                        // so the snapshot we take next includes anything fresh from this response
-                                        // (XSRF-TOKEN rotation, kick_session, etc.) plus everything KPSDK accumulated
-                                        // during page navigation. getCookie() returns HttpOnly cookies as well.
-                                        for (c in responseCookies) {
-                                            cookieManager.setCookie("https://kick.com", c)
-                                        }
-                                        cookieManager.flush()
-
-                                        // Persist the COMPLETE cookie state (not just Set-Cookie headers from this
-                                        // response). /follow and other authenticated calls go through the
-                                        // WebView+KPSDK bridge, which needs the full session — without XSRF-TOKEN
-                                        // and the navigation cookies the bridge gets rate-limited (429).
-                                        val fullCookieSnapshot = cookieManager.getCookie("https://kick.com")
-                                        if (!fullCookieSnapshot.isNullOrEmpty()) {
-                                            prefs.savedCookies = fullCookieSnapshot
-                                            Log.d(TAG, "🍪 Saved full cookie snapshot (${fullCookieSnapshot.length} chars)")
-                                        }
-
-                                        isLoginCompleted = true
-                                        DiagnosticLogger.i(TAG, "Native login succeeded (userApiHttp=$userApiStatus)")
-
-                                        // Finish Activity
-                                        runOnUiThread {
-                                            // SECURITY: Clear WebView cookies now that they are saved to encrypted prefs.
-                                            // This prevents plain-text storage in app_webview/Cookies database.
-                                            cookieManager.removeAllCookies(null)
-                                            cookieManager.flush()
-                                            Log.d(TAG, "🧹 WebView Cookies cleared for security after login")
-
-                                            capturedLoginBody = null
-                                            pureWebViewCookiePollJob?.cancel()
-                                            prefs.notifiedLiveSessions = emptySet()
-                                            prefs.commitActiveAccountToList()
-                                            NotificationWorkScheduler.syncLiveStreamCheck(this@LoginActivity, prefs)
-                                            Toast.makeText(this@LoginActivity, getString(R.string.login_success_welcome, username), Toast.LENGTH_LONG).show()
-                                            setResult(android.app.Activity.RESULT_OK)
-                                            finish()
-                                        }
-                                    } else {
-                                        capturedLoginBody = null
-                                        DiagnosticLogger.w(TAG, "Native login 2xx response missing token")
-                                        resetSubmitButtonUi()
-                                    }
-                                } catch (e: Exception) {
-                                    capturedLoginBody = null
-                                    Log.e(TAG, "Failed to parse successful login json", e)
-                                    DiagnosticLogger.w(TAG, "Native login response parse error: ${e.javaClass.simpleName}")
-                                    resetSubmitButtonUi()
-                                }
-                            }
-                        } else {
-                            // LOGIN FAILED (429, 422, 401, 5xx, etc)
-                            capturedLoginBody = null
-                            Log.e(TAG, "❌ Login Failed ($responseCode)")
-                            DiagnosticLogger.w(
-                                TAG,
-                                "Native login failed: HTTP $responseCode (is2Fa=$is2FaMode)"
-                            )
-                            
-                            runOnUiThread {
-                                binding.loginSubmitButton.isEnabled = true
-                                binding.loginSubmitText.text = getString(R.string.login_button_label)
-                                binding.loginLoadingSpinner.visibility = View.GONE
-                                
-                                var errorMsg = getString(R.string.login_failed_code, responseCode)
-                                try {
-                                    val json = org.json.JSONObject(responseBodyString)
-                                    if (json.has("message")) errorMsg = json.getString("message")
-                                    else if (json.has("error")) errorMsg = json.getString("error")
-                                    else if (json.has("errors")) {
-                                        val errors = json.getJSONObject("errors")
-                                        val keys = errors.keys()
-                                        if (keys.hasNext()) errorMsg = errors.getJSONArray(keys.next()).getString(0)
-                                    }
-                                } catch (e: Exception) {}
-                                
-                                binding.loginErrorText.text = errorMsg
-                                binding.loginErrorText.visibility = View.VISIBLE
-                                
-                                if (is2FaMode) {
-                                     Toast.makeText(this@LoginActivity, errorMsg, Toast.LENGTH_LONG).show()
-                                }
-                            }
-                        }
+                        handleNativeLoginResponse(
+                            responseCode = responseCode,
+                            responseBodyString = responseBodyString,
+                            responseCookies = responseCookies,
+                            transportLabel = "native"
+                        )
                         
                         // Return the actual response to WebView
                         return android.webkit.WebResourceResponse(
@@ -762,6 +649,7 @@ class LoginActivity : ComponentActivity() {
         // Setup close button (return from pure WebView mode to native login form)
         binding.webViewCloseButton.setOnClickListener {
             isPureWebViewLoginMode = false
+            isDirectWebViewNativeRequestPending = false
             capturedLoginBody = null
             pureWebViewCookiePollJob?.cancel()
             pureWebViewCookiePollJob = null
@@ -782,6 +670,7 @@ class LoginActivity : ComponentActivity() {
         
         binding.btnSwitchToWebView.setOnClickListener {
             isPureWebViewLoginMode = true
+            isDirectWebViewNativeRequestPending = false
             capturedLoginBody = null
             is2FaMode = false
             binding.loginOtpContainer.visibility = View.GONE
@@ -843,13 +732,183 @@ class LoginActivity : ComponentActivity() {
         }
     }
 
+    private fun handleNativeLoginResponse(
+        responseCode: Int,
+        responseBodyString: String,
+        responseCookies: List<String>,
+        transportLabel: String
+    ) {
+        val cookieManager = CookieManager.getInstance()
+        DiagnosticLogger.i(
+            TAG,
+            "POST /mobile/login (mode=$transportLabel, is2Fa=$is2FaMode) -> HTTP $responseCode"
+        )
+
+        if (responseCode in 200..299) {
+            if (responseBodyString.contains("\"2fa_required\":true") || responseBodyString.contains("\"otp_required\":true")) {
+                Log.d(TAG, "🚨 2FA/OTP Required!")
+                val isOtp = responseBodyString.contains("\"otp_required\":true")
+                DiagnosticLogger.i(TAG, "Native login requires ${if (isOtp) "OTP" else "2FA"} (mode=$transportLabel)")
+                runOnUiThread {
+                    show2FAInput(isOtp)
+                }
+                return
+            }
+
+            try {
+                val json = org.json.JSONObject(responseBodyString)
+                if (json.has("token")) {
+                    val token = json.getString("token")
+                    var userApiStatus = -1
+
+                    var username = "Kick User"
+                    var profilePic: String? = null
+                    var userId = 0L
+                    var slug: String? = null
+
+                    if (json.has("user")) {
+                        val userObj = json.getJSONObject("user")
+                        username = userObj.optString("username", username)
+                        profilePic = userObj.optString("profile_pic").takeIf { it.isNotEmpty() }
+                            ?: userObj.optString("profile_picture").takeIf { it.isNotEmpty() }
+                        userId = userObj.optLong("id", 0L)
+                    }
+
+                    for (c in responseCookies) {
+                        cookieManager.setCookie("https://kick.com", c)
+                    }
+                    cookieManager.flush()
+                    val cookieStr = cookieManager.getCookie("https://kick.com")
+
+                    var savedAuth = false
+                    try {
+                        Log.d(TAG, "🔍 Fetching Full User Details...")
+                        val client = buildLoginHttpClient()
+                        val userReq = Request.Builder()
+                            .url("https://kick.com/api/v1/user")
+                            .header("Authorization", "Bearer $token")
+                            .header("Accept", "application/json")
+                            .header("User-Agent", browserProfile.userAgent)
+                            .header("Sec-Ch-Ua", browserProfile.secChUa)
+                            .header("Sec-Ch-Ua-Mobile", "?1")
+                            .header("Sec-Ch-Ua-Platform", "\"Android\"")
+                            .header("Cookie", cookieStr ?: "")
+                            .build()
+
+                        client.newCall(userReq).execute().use { userRes ->
+                            userApiStatus = userRes.code
+                            if (userRes.isSuccessful) {
+                                val userBody = userRes.body?.string() ?: "{}"
+                                val userJson = org.json.JSONObject(userBody)
+
+                                username = userJson.optString("username", username)
+                                userId = userJson.optLong("id", userId)
+                                profilePic = if (userJson.has("profilepic") && !userJson.isNull("profilepic")) {
+                                    userJson.getString("profilepic")
+                                } else {
+                                    profilePic
+                                }
+                                val chatColor = userJson.optString("chat_color").takeIf { it.isNotEmpty() }
+
+                                val streamerChannel = userJson.optJSONObject("streamer_channel")
+                                slug = streamerChannel?.optString("slug")
+                                if (slug.isNullOrEmpty()) slug = username
+
+                                Log.d(TAG, "✅ User Details Fetched: $username (ID: $userId, Slug: $slug, Color: $chatColor)")
+                                prefs.saveAuth(token, username, profilePic, userId, slug, chatColor)
+                                savedAuth = true
+                            } else {
+                                Log.w(TAG, "⚠️ Failed to fetch user details: ${userRes.code}")
+                                prefs.saveAuth(token, username, profilePic, userId, slug)
+                                savedAuth = true
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Error fetching user details", e)
+                    }
+                    if (!savedAuth) {
+                        prefs.saveAuth(token, username, profilePic, userId, slug)
+                    }
+
+                    val fullCookieSnapshot = cookieManager.getCookie("https://kick.com")
+                    if (!fullCookieSnapshot.isNullOrEmpty()) {
+                        prefs.savedCookies = fullCookieSnapshot
+                        Log.d(TAG, "🍪 Saved full cookie snapshot (${fullCookieSnapshot.length} chars)")
+                    }
+
+                    isLoginCompleted = true
+                    DiagnosticLogger.i(TAG, "Native login succeeded (mode=$transportLabel, userApiHttp=$userApiStatus)")
+
+                    runOnUiThread {
+                        cookieManager.removeAllCookies(null)
+                        cookieManager.flush()
+                        Log.d(TAG, "🧹 WebView Cookies cleared for security after login")
+
+                        capturedLoginBody = null
+                        pureWebViewCookiePollJob?.cancel()
+                        prefs.notifiedLiveSessions = emptySet()
+                        prefs.commitActiveAccountToList()
+                        NotificationWorkScheduler.syncLiveStreamCheck(this@LoginActivity, prefs)
+                        Toast.makeText(this@LoginActivity, getString(R.string.login_success_welcome, username), Toast.LENGTH_LONG).show()
+                        setResult(android.app.Activity.RESULT_OK)
+                        finish()
+                    }
+                } else {
+                    capturedLoginBody = null
+                    DiagnosticLogger.w(TAG, "Native login 2xx response missing token (mode=$transportLabel)")
+                    resetSubmitButtonUi()
+                }
+            } catch (e: Exception) {
+                capturedLoginBody = null
+                Log.e(TAG, "Failed to parse successful login json", e)
+                DiagnosticLogger.w(TAG, "Native login response parse error (mode=$transportLabel): ${e.javaClass.simpleName}")
+                resetSubmitButtonUi()
+            }
+        } else {
+            capturedLoginBody = null
+            Log.e(TAG, "❌ Login Failed ($responseCode)")
+            DiagnosticLogger.w(
+                TAG,
+                "Native login failed: HTTP $responseCode (mode=$transportLabel, is2Fa=$is2FaMode)"
+            )
+
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                binding.loginSubmitButton.isEnabled = true
+                binding.loginSubmitText.text = getString(R.string.login_button_label)
+                binding.loginLoadingSpinner.visibility = View.GONE
+
+                var errorMsg = getString(R.string.login_failed_code, responseCode)
+                try {
+                    val json = org.json.JSONObject(responseBodyString)
+                    if (json.has("message")) errorMsg = json.getString("message")
+                    else if (json.has("error")) errorMsg = json.getString("error")
+                    else if (json.has("errors")) {
+                        val errors = json.getJSONObject("errors")
+                        val keys = errors.keys()
+                        if (keys.hasNext()) errorMsg = errors.getJSONArray(keys.next()).getString(0)
+                    }
+                } catch (_: Exception) {}
+
+                binding.loginErrorText.text = errorMsg
+                binding.loginErrorText.visibility = View.VISIBLE
+
+                if (is2FaMode) {
+                    Toast.makeText(this@LoginActivity, errorMsg, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
     private fun submitLoginPayload(webView: WebView, bodyJson: String) {
         if (isPureWebViewLoginMode) {
             capturedLoginBody = null
+            isDirectWebViewNativeRequestPending = false
             return
         }
         val uri = webView.url?.let(Uri::parse) ?: run {
             capturedLoginBody = null
+            isDirectWebViewNativeRequestPending = false
             resetSubmitButtonUi()
             return
         }
@@ -857,12 +916,66 @@ class LoginActivity : ComponentActivity() {
             (uri.port != -1 && uri.port != 443)
         ) {
             capturedLoginBody = null
+            isDirectWebViewNativeRequestPending = false
             resetSubmitButtonUi()
             return
         }
 
         capturedLoginBody = bodyJson
-        // KPSDK needs the real payload to compute its request headers.
+        if (useDirectWebViewNativeTransport) {
+            // Android 6-7 (API < 26): execute CSRF + /mobile/login directly inside Chromium's
+            // TLS/network stack so Kasada does not reject OkHttp's older TLS 1.2 handshake with 429.
+            isDirectWebViewNativeRequestPending = true
+            webView.evaluateJavascript("""
+                (function() {
+                    if (location.origin !== '$KICK_URL') {
+                        if (window.KCIKTVLogin) window.KCIKTVLogin.onDirectNativeLoginError('bad_origin');
+                        return;
+                    }
+                    var readXsrf = function() {
+                        try {
+                            var parts = (document.cookie || '').split(';');
+                            for (var i = 0; i < parts.length; i++) {
+                                var p = parts[i].trim();
+                                if (p.indexOf('XSRF-TOKEN=') === 0) {
+                                    return decodeURIComponent(p.substring('XSRF-TOKEN='.length));
+                                }
+                            }
+                        } catch (e) {}
+                        return '';
+                    };
+                    var doLogin = function() {
+                        var headers = {
+                            'Content-Type': 'application/json',
+                            'Accept': 'application/json, text/plain, */*'
+                        };
+                        var xsrf = readXsrf();
+                        if (xsrf) headers['X-XSRF-TOKEN'] = xsrf;
+                        fetch('$KICK_URL$LOGIN_ENDPOINT', {
+                            method: 'POST',
+                            credentials: 'include',
+                            headers: headers,
+                            body: JSON.stringify($bodyJson)
+                        }).then(function(resp) {
+                            return resp.text().then(function(txt) {
+                                if (window.KCIKTVLogin) window.KCIKTVLogin.onDirectNativeLoginResponse(resp.status, txt || '');
+                            });
+                        }).catch(function(err) {
+                            if (window.KCIKTVLogin) window.KCIKTVLogin.onDirectNativeLoginError(String(err || 'fetch_error'));
+                        });
+                    };
+                    fetch('$KICK_URL/sanctum/csrf', {
+                        method: 'GET',
+                        credentials: 'include',
+                        headers: { 'Accept': 'application/json' }
+                    }).then(doLogin, doLogin);
+                })();
+            """.trimIndent(), null)
+            return
+        }
+
+        // Android 8+ (API >= 26): KPSDK needs the real payload to compute its request headers,
+        // and shouldInterceptRequest replays it via OkHttp.
         webView.evaluateJavascript("""
             (function() {
                 if (location.origin !== '$KICK_URL') return;
@@ -901,6 +1014,24 @@ class LoginActivity : ComponentActivity() {
     }
 
     private fun fetchInitialTokens(webView: WebView) {
+        if (useDirectWebViewNativeTransport) {
+            // Android 6-7 (API < 26): load kick.com directly in Chromium WebView without hitting
+            // /kick-token-provider via platform OkHttp TLS 1.2 first.
+            DiagnosticLogger.i(TAG, "Skipping OkHttp /kick-token-provider on API ${android.os.Build.VERSION.SDK_INT}; loading WebView directly")
+            webView.loadUrl("https://kick.com")
+            if (!isPureWebViewLoginMode) {
+                binding.webViewContainer.visibility = View.VISIBLE
+                binding.webViewContainer.alpha = 0.01f
+                binding.webViewContainer.translationZ = -100f
+                binding.loginWebView.visibility = View.VISIBLE
+                binding.loginWebView.alpha = 0.01f
+                binding.webViewContainer.isClickable = false
+                binding.webViewContainer.isFocusable = false
+                binding.loginWebView.isClickable = false
+                binding.loginWebView.isFocusable = false
+            }
+            return
+        }
         lifecycleScope.launch(Dispatchers.IO) {
             try {
                 Log.d(TAG, "🚀 Fetching initial tokens from provider...")
@@ -1029,6 +1160,23 @@ class LoginActivity : ComponentActivity() {
             binding.loginSubmitText.text = getString(R.string.logging_in)
             binding.loginLoadingSpinner.visibility = View.VISIBLE
             
+            if (useDirectWebViewNativeTransport) {
+                val bodyJson = org.json.JSONObject().apply {
+                    put("email", email)
+                    put("password", password)
+                    put("isMobileRequest", true)
+                }.toString()
+                try {
+                    submitLoginPayload(webView, bodyJson)
+                } catch (t: Throwable) {
+                    capturedLoginBody = null
+                    isDirectWebViewNativeRequestPending = false
+                    Log.e(TAG, "Failed to inject direct WebView login script", t)
+                    resetSubmitButtonUi()
+                }
+                return@setOnClickListener
+            }
+
             // Launch background task to hit sanctum/csrf FIRST
             lifecycleScope.launch(Dispatchers.IO) {
                 try {
@@ -1413,6 +1561,7 @@ class LoginActivity : ComponentActivity() {
     override fun onDestroy() {
         pureWebViewCookiePollJob?.cancel()
         pureWebViewCookiePollJob = null
+        isDirectWebViewNativeRequestPending = false
         capturedLoginBody = null
         try {
             binding.loginWebView.apply {

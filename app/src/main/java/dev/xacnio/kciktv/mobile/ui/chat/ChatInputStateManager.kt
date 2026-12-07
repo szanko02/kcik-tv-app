@@ -66,13 +66,8 @@ class ChatInputStateManager(private val activity: MobilePlayerActivity) {
             
             if (!isFollowing || followingSince == null || followersMinDuration == 0) return
             
-            val followDurationMinutes: Long = try {
-                val followDate = java.time.ZonedDateTime.parse(followingSince)
-                val now = java.time.ZonedDateTime.now()
-                java.time.Duration.between(followDate, now).toMinutes()
-            } catch (e: Exception) {
-                0L
-            }
+            val followDurationMinutes: Long =
+                dev.xacnio.kciktv.shared.util.IsoTimeUtils.minutesSinceIso(followingSince)
             
             if (followDurationMinutes < followersMinDuration) {
                 // Still waiting - update hint and schedule next check
