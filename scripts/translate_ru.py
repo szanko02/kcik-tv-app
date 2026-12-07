@@ -524,6 +524,26 @@ GLOSSARY_BY_KEY: dict[str, str] = {
     "setting_open_supported_links_desc": "Настроить открытие ссылок kick.com сразу в KCIK TV",
     "deeplink_opening": "Открытие ссылки Kick...",
     "deeplink_unsupported": "Не удалось открыть ссылку Kick",
+    # Fullscreen Swipe-Down Mode
+    "setting_fullscreen_swipe_down_mode": "Свайп вниз в полном экране",
+    "setting_fullscreen_swipe_down_mode_desc": "Как свайп вниз сворачивает полноэкранный режим",
+    "swipe_down_mode_all": "Включён везде",
+    "swipe_down_mode_all_desc": "Свайп вниз из любой области ниже строки состояния сворачивает плеер",
+    "swipe_down_mode_ignore_top": "Не сворачивать с верхней части экрана",
+    "swipe_down_mode_ignore_top_desc": "Свайп вниз из верхней трети экрана не сворачивает полноэкранный режим",
+    "swipe_down_mode_off": "Отключён",
+    "swipe_down_mode_off_desc": "Не сворачивать полноэкранный режим свайпом вниз (только кнопкой или Назад)",
+    # Channel Profile Options
+    "profile_options_title": "Действия с каналом",
+    "profile_open_in_browser": "Открыть в браузере",
+    "profile_open_in_webview": "Открыть на Kick (WebView)",
+    "profile_refresh": "Обновить профиль",
+    "profile_mute_live_notifications": "Отключить уведомления о стримах",
+    "profile_unmute_live_notifications": "Включить уведомления о стримах",
+    "profile_live_notifications_muted_toast": "Уведомления о стримах для %1$s отключены",
+    "profile_live_notifications_unmuted_toast": "Уведомления о стримах для %1$s включены",
+    "profile_link_copied": "Ссылка на канал скопирована",
+    "profile_share_text": "Смотрите %1$s на Kick!\n%2$s",
 }
 
 # Idiomatic Russian overrides for <string-array> items keyed by (array_name, 0-based index).

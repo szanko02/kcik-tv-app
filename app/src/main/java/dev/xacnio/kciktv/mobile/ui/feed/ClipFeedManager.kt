@@ -881,6 +881,7 @@ class ClipFeedManager(private val activity: MobilePlayerActivity) {
         binding.channelProfileContainer.root.visibility = View.GONE
         binding.mobileHeader.visibility = View.GONE
         binding.playerScreenContainer.visibility = View.GONE
+        activity.updatePiPUi()
     }
     
     fun closeFeed() {

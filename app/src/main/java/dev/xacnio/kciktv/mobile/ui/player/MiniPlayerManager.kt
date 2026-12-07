@@ -26,8 +26,22 @@ class MiniPlayerManager(private val activity: MobilePlayerActivity) {
 
     // Keeping track of state
     var isMiniPlayerMode = false
+    var isDraggingMiniPlayer = false
+        private set
     var miniPlayerTranslationX = 0f
     var miniPlayerTranslationY = 0f
+
+    private var pendingHidePanelsRunnable: Runnable? = null
+    private var pendingBringToFrontRunnable: Runnable? = null
+
+    fun cancelPendingRunnables() {
+        pendingHidePanelsRunnable?.let { binding.root.removeCallbacks(it) }
+        pendingHidePanelsRunnable = null
+        pendingBringToFrontRunnable?.let { binding.root.removeCallbacks(it) }
+        pendingBringToFrontRunnable = null
+        isDraggingMiniPlayer = false
+        binding.videoContainer.animate().cancel()
+    }
 
     /**
      * Refreshes mini player interactions. Called to ensure touch listeners work after PiP.
@@ -96,6 +110,7 @@ class MiniPlayerManager(private val activity: MobilePlayerActivity) {
      * Closes the mini player and stops playback.
      */
     fun closeMiniPlayer() {
+        cancelPendingRunnables()
         activity.homeScreenManager.exitThumbnailMode()
         activity.stopPlayer()
         
@@ -224,11 +239,17 @@ class MiniPlayerManager(private val activity: MobilePlayerActivity) {
         binding.miniPlayerContainer.visibility = View.GONE
 
         // Hide external UI elements
-        binding.root.post {
-            binding.actionBar.visibility = View.GONE
-            binding.chatContainer.visibility = View.GONE
-            binding.pinnedGiftsBlur.visibility = View.GONE
+        cancelPendingRunnables()
+        val hidePanels = Runnable {
+            pendingHidePanelsRunnable = null
+            if (isMiniPlayerMode) {
+                binding.actionBar.visibility = View.GONE
+                binding.chatContainer.visibility = View.GONE
+                binding.pinnedGiftsBlur.visibility = View.GONE
+            }
         }
+        pendingHidePanelsRunnable = hidePanels
+        binding.root.post(hidePanels)
             
         // LOGIC MOVED OUTSIDE POST TO AVOID RACE CONDITION WITH resumeFeed()
         // Only show home header if we are NOT going to channel profile AND NOT returning to a Feed
@@ -278,13 +299,20 @@ class MiniPlayerManager(private val activity: MobilePlayerActivity) {
         activity.dismissAllBottomSheets()
         
         // Final Z-order enforcement in a post to ensure it happens after layout settles
-        binding.root.postDelayed({
+        val bringToFrontTask = Runnable {
+            pendingBringToFrontRunnable = null
             if (isMiniPlayerMode) {
                 binding.playerScreenContainer.bringToFront()
                 binding.miniPlayerControls.bringToFront()
                 binding.miniPlayerCloseButton.bringToFront()
+                activity.updatePiPUi()
             }
-        }, 300)
+        }
+        pendingBringToFrontRunnable = bringToFrontTask
+        binding.root.postDelayed(bringToFrontTask, 300)
+
+        // Update PiP params as soon as mini-player bounds settle
+        binding.videoContainer.post { activity.updatePiPUi() }
 
         // Stop unnecessary UI updaters while in mini player mode
         activity.playbackStatusManager.stopUptimeUpdater()
@@ -296,6 +324,7 @@ class MiniPlayerManager(private val activity: MobilePlayerActivity) {
      * Exits MiniPlayer mode by restoring video container to full width and restoring UI visibility.
      */
     fun exitMiniPlayerMode() {
+        cancelPendingRunnables()
         if (!isMiniPlayerMode) return
         
         // Remove enforced limit (return to user preference)
@@ -380,6 +409,7 @@ class MiniPlayerManager(private val activity: MobilePlayerActivity) {
 
         // Re-apply the audio-only placeholder/shrink — the 16:9 restore above resets it.
         activity.playerManager.updateAudioOnlyVisual(activity.playerManager.isAudioOnlyActive)
+        binding.videoContainer.post { activity.updatePiPUi() }
     }
 
     /**
@@ -416,6 +446,8 @@ class MiniPlayerManager(private val activity: MobilePlayerActivity) {
 
                     if (!isDragging && (kotlin.math.abs(deltaX) > dragThreshold || kotlin.math.abs(deltaY) > dragThreshold)) {
                         isDragging = true
+                        isDraggingMiniPlayer = true
+                        activity.updatePiPUi()
                         videoContainer.parent.requestDisallowInterceptTouchEvent(true)
                     }
 
@@ -474,12 +506,15 @@ class MiniPlayerManager(private val activity: MobilePlayerActivity) {
                             .translationY(targetTranslationY)
                             .setDuration(200)
                             .withEndAction {
+                                isDraggingMiniPlayer = false
                                 miniPlayerTranslationX = targetTranslationX
                                 miniPlayerTranslationY = targetTranslationY
+                                activity.updatePiPUi()
                             }
                             .start()
                         true
                     } else {
+                        isDraggingMiniPlayer = false
                         // If it wasn't a drag, handle it as a click on maximize area
                         if (event.action == MotionEvent.ACTION_UP) {
                             v.performClick()

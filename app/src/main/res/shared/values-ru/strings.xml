@@ -1480,6 +1480,14 @@
     <string name="rotation_mode_landscape_flip_desc">Переворачивать влево/вправо в полном экране без выхода в портрет</string>
     <string name="rotation_mode_full_sensor">Полный автоповорот по датчику</string>
     <string name="rotation_mode_full_sensor_desc">Переключать портрет с чатом и полный экран даже при выключенном автоповороте</string>
+    <string name="setting_fullscreen_swipe_down_mode">Свайп вниз в полном экране</string>
+    <string name="setting_fullscreen_swipe_down_mode_desc">Как свайп вниз сворачивает полноэкранный режим</string>
+    <string name="swipe_down_mode_all">Включён везде</string>
+    <string name="swipe_down_mode_all_desc">Свайп вниз из любой области ниже строки состояния сворачивает плеер</string>
+    <string name="swipe_down_mode_ignore_top">Не сворачивать с верхней части экрана</string>
+    <string name="swipe_down_mode_ignore_top_desc">Свайп вниз из верхней трети экрана не сворачивает полноэкранный режим</string>
+    <string name="swipe_down_mode_off">Отключён</string>
+    <string name="swipe_down_mode_off_desc">Не сворачивать полноэкранный режим свайпом вниз (только кнопкой или Назад)</string>
 
     <!-- Updates -->
     <string name="whats_new_empty">Релизов пока нет.</string>
@@ -1613,4 +1621,16 @@
     <string name="setting_open_supported_links_desc">Настроить открытие ссылок kick.com сразу в KCIK TV</string>
     <string name="deeplink_opening">Открытие ссылки Kick...</string>
     <string name="deeplink_unsupported">Не удалось открыть ссылку Kick</string>
+
+    <!-- Channel Profile Options -->
+    <string name="profile_options_title">Действия с каналом</string>
+    <string name="profile_open_in_browser">Открыть в браузере</string>
+    <string name="profile_open_in_webview">Открыть на Kick (WebView)</string>
+    <string name="profile_refresh">Обновить профиль</string>
+    <string name="profile_mute_live_notifications">Отключить уведомления о стримах</string>
+    <string name="profile_unmute_live_notifications">Включить уведомления о стримах</string>
+    <string name="profile_live_notifications_muted_toast">Уведомления о стримах для %1$s отключены</string>
+    <string name="profile_live_notifications_unmuted_toast">Уведомления о стримах для %1$s включены</string>
+    <string name="profile_link_copied">Ссылка на канал скопирована</string>
+    <string name="profile_share_text">Смотрите %1$s на Kick!\n%2$s</string>
 </resources>

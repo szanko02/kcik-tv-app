@@ -128,6 +128,9 @@ class PlayerControlsManager(private val activity: MobilePlayerActivity) {
             // Reset DVR state
             activity.dvrPlaybackUrl = null
             activity.dvrVideoUuid = null
+
+            // Disarm auto-PiP immediately now that playerView is detached
+            activity.updatePiPUi()
         } catch (e: Exception) {
             Log.e(TAG, "Error stopping player", e)
         }

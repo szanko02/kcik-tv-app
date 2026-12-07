@@ -150,7 +150,7 @@ object DialogUtils {
         }
     }
 
-    private fun openInBrowser(context: Context, url: String) {
+    internal fun openInBrowser(context: Context, url: String) {
         try {
             val uri = Uri.parse(url)
             val intent = Intent(Intent.ACTION_VIEW, uri)

@@ -2,22 +2,30 @@
  * File: PipStateManager.kt
  *
  * Description: Manages the robust state transitions for Picture-in-Picture mode.
- * It saves the app's UI state (e.g., active profile, visible bottom sheets) before entering PiP
- * and reliably restores that state when the user expands the player back to full screen.
+ * It saves the app's UI state (e.g., active profile, visible bottom sheets, side chat,
+ * fullscreen/theatre/mini-player modes) before entering PiP and reliably restores that
+ * state when the user expands the player back to full screen or reopens the app.
  *
  * Author: Xacnio
  *
  */
 package dev.xacnio.kciktv.mobile.ui.player
 
+import android.content.res.Configuration
+import android.graphics.Color
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.view.View
-import androidx.constraintlayout.widget.ConstraintLayout
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import com.amazonaws.ivs.player.Player
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.mobile.ui.nav.BottomNavVisibilityPolicy
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 
 /**
  * Manages Picture-in-Picture mode state and UI transitions.
@@ -26,7 +34,13 @@ class PipStateManager(private val activity: MobilePlayerActivity) {
 
     private companion object {
         const val TAG = "PipStateManager"
+        const val SUPPRESS_AUTO_FULLSCREEN_MS = 600L
+        const val SIDE_CHAT_RESTORE_DELAY_MS = 120L
     }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var clearSuppressRunnable: Runnable? = null
+    private var pendingSideChatRestoreRunnable: Runnable? = null
 
     // State preservation flags
     private var wasProfileVisibleBeforePip = false
@@ -39,21 +53,32 @@ class PipStateManager(private val activity: MobilePlayerActivity) {
     private var wasFloatingEmoteVisibleBeforePip = false
     private var wasFullscreenBeforePip = false
     private var wasTheatreModeBeforePip = false
+    private var wasSideChatVisibleBeforePip = false
+    private var wasStreamPausedBeforePip = false
+
+    /**
+     * When PiP exits while the Activity is stopped/backgrounded (dismissed via X or
+     * switched to background Audio-Only), defer full UI/window/dialog restoration until
+     * `onStart()` brings the Activity back to the foreground.
+     */
+    private var pendingPipUiRestore = false
 
     /**
      * Flag to temporarily suppress auto-fullscreen in onConfigurationChanged.
-     * Set to true when exiting PiP to prevent automatic fullscreen entry.
+     * Set to true when exiting PiP to prevent automatic fullscreen entry from overriding
+     * the restored state.
      */
     var suppressAutoFullscreen = false
         private set
 
-    /**
-     * Allows external components to set the suppress flag.
-     * Called from onPictureInPictureModeChanged before any UI restoration.
-     */
     fun setSuppressAutoFullscreen(value: Boolean) {
+        if (!value) {
+            clearSuppressRunnable?.let { mainHandler.removeCallbacks(it) }
+            clearSuppressRunnable = null
+        }
         suppressAutoFullscreen = value
     }
+
     private var screenBeforePip = MobilePlayerActivity.AppScreen.HOME
 
     var exitedPipMode = false
@@ -65,8 +90,11 @@ class PipStateManager(private val activity: MobilePlayerActivity) {
      */
     private var isCurrentlyInPipMode = false
 
+    val isInPipMode: Boolean
+        get() = isCurrentlyInPipMode
+
     /**
-     * Allows external components (like PipManager) to signal mini player state 
+     * Allows external components (like PipManager) to signal mini player state
      * before it gets reset by navigation transitions.
      */
     fun setWasMiniPlayerModeBeforePip(wasMini: Boolean) {
@@ -74,37 +102,90 @@ class PipStateManager(private val activity: MobilePlayerActivity) {
         Log.d(TAG, "setWasMiniPlayerModeBeforePip: $wasMini")
     }
 
-    fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean) {
+    fun cleanup() {
+        clearSuppressRunnable?.let { mainHandler.removeCallbacks(it) }
+        clearSuppressRunnable = null
+        pendingSideChatRestoreRunnable?.let { activity.binding.root.removeCallbacks(it) }
+        pendingSideChatRestoreRunnable = null
+        runCatching { activity.fullscreenToggleManager.cleanupPipSurfaceSync() }
+    }
+
+    fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration? = null
+    ) {
         if (isInPictureInPictureMode) {
-            // Only enter if not already in PiP (prevents duplicate state saving)
             if (!isCurrentlyInPipMode) {
                 enterPipMode()
+            } else {
+                // Manual pre-entry already ran before enterPictureInPictureMode(); re-sync cutout,
+                // insets, and resize mode now that activity.isInPictureInPictureMode is truly true.
+                activity.fullscreenToggleManager.onEnterPipMode()
             }
         } else {
-            // Only exit if currently in PiP
             if (isCurrentlyInPipMode) {
-                exitPipMode()
+                exitPipMode(newConfig)
             }
         }
     }
 
+    /**
+     * Called from `MobilePlayerActivity.onStart()` when returning to foreground after PiP was
+     * dismissed in background or switched to background Audio-Only.
+     */
+    fun restorePendingUiIfNeeded() {
+        if (!pendingPipUiRestore) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity.isInPictureInPictureMode) return
+        pendingPipUiRestore = false
+        Log.d(TAG, "restorePendingUiIfNeeded: applying deferred PiP UI restoration in onStart()")
+        restorePipUiAndChat(activity.resources.configuration)
+    }
+
+    private fun cancelScheduledRunnables() {
+        clearSuppressRunnable?.let { mainHandler.removeCallbacks(it) }
+        clearSuppressRunnable = null
+        pendingSideChatRestoreRunnable?.let { activity.binding.root.removeCallbacks(it) }
+        pendingSideChatRestoreRunnable = null
+    }
+
+    private fun scheduleSuppressAutoFullscreen() {
+        clearSuppressRunnable?.let { mainHandler.removeCallbacks(it) }
+        suppressAutoFullscreen = true
+        val task = Runnable {
+            clearSuppressRunnable = null
+            suppressAutoFullscreen = false
+        }
+        clearSuppressRunnable = task
+        mainHandler.postDelayed(task, SUPPRESS_AUTO_FULLSCREEN_MS)
+    }
+
     private fun enterPipMode() {
+        cancelScheduledRunnables()
+        suppressAutoFullscreen = false
+        pendingPipUiRestore = false
         isCurrentlyInPipMode = true
+
         val binding = activity.binding
 
-        // Save current state before entering PiP
+        // Cancel any in-flight mini-player delayed tasks, overlay auto-hide, or slide-in animations
+        activity.miniPlayerManager.cancelPendingRunnables()
+        activity.mainHandler.removeCallbacks(activity.getHideOverlayRunnable())
+        binding.playerScreenContainer.animate().cancel()
+        binding.videoContainer.animate().cancel()
+
+        // Save current state BEFORE any layout mutations
         wasProfileVisibleBeforePip = activity.channelProfileManager.isChannelProfileVisible
-        // Only update if not already set by PipManager (manual hint)
         if (!wasMiniPlayerModeBeforePip) {
             wasMiniPlayerModeBeforePip = activity.miniPlayerManager.isMiniPlayerMode
         }
         wasSettingsVisibleBeforePip = activity.isSettingsVisible
         wasFullscreenBeforePip = activity.isFullscreen
         wasTheatreModeBeforePip = activity.fullscreenToggleManager.isTheatreMode
+        wasSideChatVisibleBeforePip = activity.fullscreenToggleManager.isSideChatVisible
+        wasStreamPausedBeforePip = activity.ivsPlayer?.state == Player.State.IDLE
         screenBeforePip = activity.currentScreen
 
-        // Capture overlay visibilities before hiding (account for Theatre Mode if
-        // FullscreenToggleManager.onEnterPipMode() already ran first in system auto-PiP)
+        // Capture overlay visibilities before hiding
         wasPredictionVisibleBeforePip = binding.predictionContainer.visibility == View.VISIBLE ||
             (wasTheatreModeBeforePip && activity.chatStateManager.currentPrediction != null)
         wasPollVisibleBeforePip = binding.pollContainer.visibility == View.VISIBLE ||
@@ -116,10 +197,13 @@ class PipStateManager(private val activity: MobilePlayerActivity) {
         wasFloatingEmoteVisibleBeforePip = binding.floatingEmoteContainer.visibility == View.VISIBLE ||
             wasTheatreModeBeforePip
 
-        Log.d(TAG, "enterPipMode: wasMini=$wasMiniPlayerModeBeforePip, wasFullscreen=$wasFullscreenBeforePip, wasTheatre=$wasTheatreModeBeforePip, screen=$screenBeforePip")
+        Log.d(
+            TAG,
+            "enterPipMode: wasMini=$wasMiniPlayerModeBeforePip, wasFullscreen=$wasFullscreenBeforePip, " +
+                "wasSideChat=$wasSideChatVisibleBeforePip, wasTheatre=$wasTheatreModeBeforePip, screen=$screenBeforePip"
+        )
 
-        // Ensure FullscreenToggleManager snapshots pre-PiP layout params BEFORE PipStateManager
-        // mutates videoContainer (guarded idempotently inside FullscreenToggleManager).
+        // Ensure FullscreenToggleManager snapshots pre-PiP layout params and resets zoom / collapses side chat
         activity.fullscreenToggleManager.onEnterPipMode()
 
         // Dismiss all open bottom sheets and custom video/chat settings panels
@@ -128,19 +212,15 @@ class PipStateManager(private val activity: MobilePlayerActivity) {
         if (activity.chatSettingsSheetManager.isPanelShowing()) {
             activity.chatSettingsSheetManager.dismissPanel()
         }
-
-        // Hide settings bottom sheet if visible
         if (activity.isSettingsVisible) {
             activity.settingsPanelManager.hideSettingsPanel()
         }
 
-        // Hide UI elements
+        // Hide non-player UI and overlays so nothing leaks into or covers the PiP window
         binding.mobileHeader.visibility = View.GONE
         binding.bottomNavContainer.visibility = View.GONE
         binding.bottomNavGradient.visibility = View.GONE
         binding.chatContainer.visibility = View.GONE
-        
-        // Hide chat rules if visible
         activity.chatRulesManager.dismiss()
         binding.actionBar.visibility = View.GONE
         binding.channelProfileContainer.root.visibility = View.GONE
@@ -164,41 +244,75 @@ class PipStateManager(private val activity: MobilePlayerActivity) {
         binding.pollContainer.visibility = View.GONE
         binding.errorOverlay.visibility = View.GONE
         binding.loadingIndicator.visibility = View.GONE
-
-        // Hide MiniPlayer controls if they were visible
+        binding.loadingOverlay.visibility = View.GONE
+        binding.bufferingLogo.visibility = View.GONE
+        binding.offlineBanner.visibility = View.GONE
+        binding.audioOnlyPlaceholder.visibility = View.GONE
+        binding.miniPlayerContainer.visibility = View.GONE
         binding.miniPlayerControls.visibility = View.GONE
+        binding.sideChatContainer.visibility = View.GONE
+        binding.settingsPanel.visibility = View.GONE
+        runCatching { activity.streamFeedManager.feedRootView?.visibility = View.GONE }
+        runCatching { activity.clipFeedManager.feedRootView?.visibility = View.GONE }
 
-        // Ensure video container fills the PiP window instead of being fixed to 16:9
-        val videoParams = binding.videoContainer.layoutParams as? ConstraintLayout.LayoutParams
-        videoParams?.let {
-            it.height = 0
-            it.width = 0
-            it.bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID
-            it.topToTop = ConstraintLayout.LayoutParams.PARENT_ID
-            it.startToStart = ConstraintLayout.LayoutParams.PARENT_ID
-            it.endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
-            it.endToStart = ConstraintLayout.LayoutParams.UNSET
-            it.dimensionRatio = null
-            it.verticalBias = 0.5f
-            it.horizontalBias = 0.5f
-            // Clear all margins that mini player mode might have set
-            it.setMargins(0, 0, 0, 0)
-            binding.videoContainer.layoutParams = it
-        }
+        // Clear mini-player active flag while inside PiP (saved in wasMiniPlayerModeBeforePip)
+        activity.miniPlayerManager.isMiniPlayerMode = false
 
+        // Guarantee an opaque, full-window, un-transformed player container (prevents transparent PiP).
+        // Do NOT call bringToFront() here: all sibling root containers are already GONE above, and
+        // mutating root's child array for a SurfaceView ancestor mid-PiP-transition can disrupt
+        // SurfaceFlinger layer composition.
+        binding.playerScreenContainer.visibility = View.VISIBLE
+        binding.playerScreenContainer.alpha = 1f
+        binding.playerScreenContainer.translationX = 0f
+        binding.playerScreenContainer.translationY = 0f
+        binding.playerScreenContainer.translationZ = 0f
+        binding.playerScreenContainer.elevation = 0f
+        binding.playerScreenContainer.isClickable = true
+        binding.playerScreenContainer.isFocusable = true
+        binding.playerScreenContainer.setBackgroundColor(Color.BLACK)
+        binding.playerScreenContainer.setPadding(0, 0, 0, 0)
+
+        binding.videoContainer.visibility = View.VISIBLE
+        binding.videoContainer.clipToOutline = false
+        binding.videoContainer.scaleX = 1f
+        binding.videoContainer.scaleY = 1f
+        binding.videoContainer.alpha = 1f
         binding.videoContainer.translationX = 0f
         binding.videoContainer.translationY = 0f
+        binding.videoContainer.elevation = 0f
 
-        if (activity.ivsPlayer?.state != Player.State.PLAYING) {
+        activity.playerManager.ensurePlayerViewAttached()
+        binding.playerView.alpha = 1f
+        binding.playerView.scaleX = 1f
+        binding.playerView.scaleY = 1f
+        binding.playerView.translationX = 0f
+        binding.playerView.translationY = 0f
+        if (!activity.playerManager.isAudioOnlyActive && !activity.isErrorStateActive) {
+            binding.playerView.visibility = View.VISIBLE
+        }
+        activity.fullscreenToggleManager.syncIvsSurfaceViewForPip()
+        activity.fullscreenToggleManager.forcePipHardwareUiBufferFlush()
+        binding.videoContainer.requestLayout()
+        binding.playerView.requestLayout()
+
+        // Only resume playback if stream wasn't intentionally paused and has a valid source
+        if (!wasStreamPausedBeforePip &&
+            !activity.isErrorStateActive &&
+            activity.currentStreamUrl != null &&
+            activity.ivsPlayer?.state != Player.State.PLAYING
+        ) {
             activity.ivsPlayer?.play()
         }
+
+        // Seed in-PiP dedup key BEFORE enforcing the 360p ABR cap so post-entry 1080p -> 360p
+        // transitions with unchanged 16:9 ratio/actions do not re-fire setPictureInPictureParams.
+        activity.pipManager.onEnteredPipMode()
 
         // Enforce 360p limit for PiP/Background
         activity.setForcedQualityLimit("360p")
 
-        // Battery Saver: disconnect chat (shows a "Chat paused" divider) BEFORE pauseChatUi
-        // so its background-messages divider is suppressed. This covers every PiP entry
-        // path (button and system-initiated), since they all funnel through here.
+        // Battery Saver: disconnect chat BEFORE pauseChatUi so its background-messages divider is suppressed.
         if (activity.prefs.lowBatteryModeEnabled && activity.prefs.batterySaverPauseChatInPip) {
             activity.pauseChatForLowBatteryMode()
         }
@@ -208,76 +322,132 @@ class PipStateManager(private val activity: MobilePlayerActivity) {
     }
 
     fun rollbackPipEntry() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity.isInPictureInPictureMode) {
+            Log.d(TAG, "rollbackPipEntry skipped: activity is already in PiP mode")
+            return
+        }
+        cancelScheduledRunnables()
+        suppressAutoFullscreen = false
+        pendingPipUiRestore = false
         if (!isCurrentlyInPipMode) {
             if (wasMiniPlayerModeBeforePip && !activity.miniPlayerManager.isMiniPlayerMode) {
                 activity.enterMiniPlayerMode()
             }
-            wasMiniPlayerModeBeforePip = false
+            resetSavedPipFlags()
+            activity.updatePiPUi()
             return
         }
-        restorePipUiUpdates()
-        restoreUiFromPip()
-        activity.setForcedQualityLimit(null)
+        isCurrentlyInPipMode = false
+        activity.pipManager.resetDedupCache()
+        restorePipUiAndChat(activity.resources.configuration)
     }
 
-    private fun restorePipUiUpdates() {
-        isCurrentlyInPipMode = false
-        activity.fullscreenToggleManager.onExitPipMode()
-        
+    private fun restorePipUiAndChat(newConfig: Configuration?) {
+        activity.fullscreenToggleManager.onExitPipMode(
+            restoreSavedVideoParams = wasTheatreModeBeforePip
+        )
+
         // Resume UI updates and flush buffer.
-        // resumeChatUi() may return early if onStart() already cleared isChatUiPaused while
-        // the activity was still technically in PIP (screen unlock before PIP exit). In that
-        // case the flush runnable stopped itself (isPip guard) and was never rescheduled, so
-        // we call startFlushing() unconditionally to restart it.
         activity.chatUiManager.resumeChatUi()
         activity.chatUiManager.startFlushing()
+
+        restoreUiFromPip(newConfig)
+
+        // Restore quality to user preference and re-sync display refresh policy now that PiP ended
+        activity.setForcedQualityLimit(null)
+        val playerState = activity.ivsPlayer?.state
+        if (playerState == Player.State.PLAYING || playerState == Player.State.BUFFERING) {
+            activity.playerManager.reapplyPlaybackRefreshCap()
+        } else {
+            activity.playerManager.releasePlaybackRefreshCap()
+        }
+
+        // Re-apply IVS aspect-fitted SurfaceView bounds at the restored container size and
+        // re-arm PiP params with the freshly restored on-screen video bounds.
+        activity.binding.root.post {
+            if (!activity.isDestroyed && !activity.isFinishing &&
+                (Build.VERSION.SDK_INT < Build.VERSION_CODES.N || !activity.isInPictureInPictureMode) &&
+                !isCurrentlyInPipMode
+            ) {
+                activity.fullscreenToggleManager.applyEffectiveVideoResizeMode()
+                val mode = activity.binding.playerView.resizeMode
+                activity.binding.playerView.resizeMode = mode
+                activity.updatePiPUi()
+            }
+        }
     }
 
-    private fun exitPipMode() {
-        restorePipUiUpdates()
-        if (isExplicitAudioSwitch) {
-            exitedPipMode = false
-            isExplicitAudioSwitch = false
-            // Do NOT restore UI here - we remain in "background/audio" mode state
-        } else {
-            exitedPipMode = true
+    private fun exitPipMode(newConfig: Configuration?) {
+        isCurrentlyInPipMode = false
+        activity.pipManager.resetDedupCache()
 
-            // Handle race condition on some devices
-            if (activity.lifecycle.currentState == Lifecycle.State.CREATED) {
-                Log.d(TAG, "PiP exited in CREATED state - stopping delayed playback")
+        val exitAction = PipTransitionPolicy.resolvePipExitAction(
+            isExplicitAudioSwitch = isExplicitAudioSwitch,
+            isLifecycleCreatedOrLower = !activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
+            isFinishing = activity.isFinishing
+        )
+
+        Log.d(TAG, "exitPipMode: action=$exitAction, lifecycle=${activity.lifecycle.currentState}")
+
+        when (exitAction) {
+            PipTransitionPolicy.PipExitAction.EXPLICIT_AUDIO_SWITCH -> {
+                exitedPipMode = false
+                isExplicitAudioSwitch = false
+                // Remain in background audio; defer UI restoration until onStart() when user returns
+                pendingPipUiRestore = true
+            }
+            PipTransitionPolicy.PipExitAction.DISMISSED_TO_BACKGROUND -> {
+                exitedPipMode = true
                 activity.ivsPlayer?.pause()
                 activity.isBackgroundAudioEnabled = false
                 activity.hideNotification()
+                activity.setForcedQualityLimit(null)
+                // Do NOT mutate orientation/system bars/dialogs or resume chat while Activity is STOPPED.
+                // Defer clean foreground UI restoration to onStart().
+                pendingPipUiRestore = true
             }
-
-            // Set flag to suppress auto-fullscreen in onConfigurationChanged
-            // This prevents the configuration change from overriding the restored state
-            suppressAutoFullscreen = true
-
-            restoreUiFromPip()
-
-            // Restore quality to user preference
-            activity.setForcedQualityLimit(null)
-
-            // Clear the suppress flag after a short delay to allow configuration change to complete
-            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                suppressAutoFullscreen = false
-            }, 500)
+            PipTransitionPolicy.PipExitAction.EXPANDED_TO_FOREGROUND -> {
+                exitedPipMode = true
+                scheduleSuppressAutoFullscreen()
+                restorePipUiAndChat(newConfig)
+            }
         }
     }
 
-    private fun restoreUiFromPip() {
+    private fun restoreUiFromPip(newConfig: Configuration?) {
         val binding = activity.binding
-        Log.d(TAG, "restoreUiFromPip: wasMini=$wasMiniPlayerModeBeforePip, screen=$screenBeforePip")
+        val effectiveConfig = newConfig ?: activity.resources.configuration
+        val isConfigLandscape = effectiveConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val isTablet = activity.isTabletOrLargeWindow()
+        val isFeedScreenBeforePip = screenBeforePip == MobilePlayerActivity.AppScreen.STREAM_FEED ||
+            screenBeforePip == MobilePlayerActivity.AppScreen.CLIP_FEED
 
-        // screenBeforePip holds whatever screen was behind the player, since the player is not an
-        // AppScreen of its own. That screen only belongs on top of a mini player — bringing it back
-        // under a full player would leave it covering the player, so keep it hidden in that case.
-        // Closing the player later runs returnToPreviousScreen(), which restores it properly.
-        val restoringFullPlayer = !wasMiniPlayerModeBeforePip && activity.currentChannel != null
+        val restoreMode = PipTransitionPolicy.resolveRestoreMode(
+            wasMiniPlayer = wasMiniPlayerModeBeforePip,
+            hasCurrentChannel = activity.currentChannel != null,
+            isStreamActive = activity.isStreamActive,
+            isFeedScreenBeforePip = isFeedScreenBeforePip,
+            wasTheatreMode = wasTheatreModeBeforePip,
+            wasFullscreen = wasFullscreenBeforePip,
+            wasSideChatVisible = wasSideChatVisibleBeforePip,
+            isTablet = isTablet,
+            isConfigLandscape = isConfigLandscape
+        )
 
-        // Restore bottom navigation visibility based on the screen context
-        val shouldShowNav = !restoringFullPlayer &&
+        Log.d(
+            TAG,
+            "restoreUiFromPip: mode=$restoreMode, wasMini=$wasMiniPlayerModeBeforePip, " +
+                "wasFullscreen=$wasFullscreenBeforePip, wasSideChat=$wasSideChatVisibleBeforePip, " +
+                "wasTheatre=$wasTheatreModeBeforePip, isLandscape=$isConfigLandscape, screen=$screenBeforePip"
+        )
+
+        val restoringBackgroundScreen = restoreMode == PipTransitionPolicy.PipRestoreMode.MINI_PLAYER ||
+            restoreMode == PipTransitionPolicy.PipRestoreMode.CLOSE_MINI_PLAYER ||
+            restoreMode == PipTransitionPolicy.PipRestoreMode.BACKGROUND_SCREEN_ONLY
+
+        // Restore bottom navigation visibility based on screen context
+        val shouldShowNav = restoringBackgroundScreen &&
+            !wasProfileVisibleBeforePip &&
             BottomNavVisibilityPolicy.shouldShowBottomNav(screenBeforePip.name)
         if (shouldShowNav) {
             activity.showBottomNav(animated = false)
@@ -286,157 +456,222 @@ class PipStateManager(private val activity: MobilePlayerActivity) {
             binding.bottomNavGradient.visibility = View.GONE
         }
 
-        // Restore overlays that were visible before PiP
-        if (wasPredictionVisibleBeforePip) {
-            binding.predictionContainer.visibility = View.VISIBLE
-        }
-        if (wasPollVisibleBeforePip) {
-            binding.pollContainer.visibility = View.VISIBLE
-        }
-        if (wasPinnedMessageVisibleBeforePip) {
-            binding.pinnedMessageContainer.visibility = View.VISIBLE
-        }
-        if (wasEmoteComboVisibleBeforePip) {
-            binding.emoteComboContainer.visibility = View.VISIBLE
-        }
-        if (wasFloatingEmoteVisibleBeforePip) {
-            binding.floatingEmoteContainer.visibility = View.VISIBLE
+        // 1. Restore background screen if we are returning to mini-player / non-player screen
+        if (restoringBackgroundScreen) {
+            restoreBackgroundScreen()
         }
 
-        // 1. First, restore the background screen based on original context
-        if (!restoringFullPlayer) {
-            when (screenBeforePip) {
-                MobilePlayerActivity.AppScreen.HOME -> {
-                    binding.homeScreenContainer.root.visibility = View.VISIBLE
-                    binding.mobileHeader.visibility = View.VISIBLE
-                }
-                MobilePlayerActivity.AppScreen.BROWSE -> {
-                    binding.browseScreenContainer.root.visibility = View.VISIBLE
-                    binding.mobileHeader.visibility = View.VISIBLE
-                }
-                MobilePlayerActivity.AppScreen.FOLLOWING -> {
-                    binding.followingScreenContainer.root.visibility = View.VISIBLE
-                    binding.mobileHeader.visibility = View.VISIBLE
-                }
-                MobilePlayerActivity.AppScreen.CHANNEL_PROFILE -> {
-                    binding.channelProfileContainer.root.visibility = View.VISIBLE
-                    binding.mobileHeader.visibility = View.VISIBLE
-                }
-                MobilePlayerActivity.AppScreen.CATEGORY_DETAILS -> {
-                    binding.categoryDetailsContainer.root.visibility = View.VISIBLE
-                    binding.mobileHeader.visibility = View.GONE
-                }
-                MobilePlayerActivity.AppScreen.STREAM_FEED -> {
-                    activity.streamFeedManager.restoreVisibility()
-                    binding.mobileHeader.visibility = View.GONE
-                }
-                MobilePlayerActivity.AppScreen.CLIP_FEED -> {
-                    activity.clipFeedManager.restoreVisibility()
-                    binding.mobileHeader.visibility = View.GONE
-                }
-                MobilePlayerActivity.AppScreen.COLLECTIBLES -> {
-                    binding.collectiblesContainer.root.visibility = View.VISIBLE
-                    binding.mobileHeader.visibility = View.GONE
-                }
-                MobilePlayerActivity.AppScreen.DROPS -> {
-                    binding.dropsContainer.root.visibility = View.VISIBLE
-                    binding.mobileHeader.visibility = View.GONE
-                }
+        // 2. Restore overlays that were visible before PiP (only for full/theatre/tablet player modes)
+        val restoringPlayerOverlays = restoreMode == PipTransitionPolicy.PipRestoreMode.PORTRAIT_PLAYER ||
+            restoreMode == PipTransitionPolicy.PipRestoreMode.THEATRE ||
+            restoreMode == PipTransitionPolicy.PipRestoreMode.TABLET_SPLIT_SIDE_CHAT
+        if (restoringPlayerOverlays) {
+            if (wasPredictionVisibleBeforePip) binding.predictionContainer.visibility = View.VISIBLE
+            if (wasPollVisibleBeforePip) binding.pollContainer.visibility = View.VISIBLE
+            if (wasPinnedMessageVisibleBeforePip) binding.pinnedMessageContainer.visibility = View.VISIBLE
+            if (wasEmoteComboVisibleBeforePip) binding.emoteComboContainer.visibility = View.VISIBLE
+            if (wasFloatingEmoteVisibleBeforePip) binding.floatingEmoteContainer.visibility = View.VISIBLE
+        }
+
+        val palette = ThemeEngine.resolve(activity, activity.prefs)
+
+        // 3. Apply the resolved player mode cleanly
+        when (restoreMode) {
+            PipTransitionPolicy.PipRestoreMode.CLOSE_MINI_PLAYER -> {
+                activity.miniPlayerManager.closeMiniPlayer()
             }
-        }
-
-        // 2. Then restore the Player state (Mini or Full)
-        if (wasMiniPlayerModeBeforePip) {
-            // Reset translation values before entering mini player mode
-            // This ensures touch area matches visual position after PiP restoration
-            activity.miniPlayerTranslationX = 0f
-            activity.miniPlayerTranslationY = 0f
-            binding.videoContainer.translationX = 0f
-            binding.videoContainer.translationY = 0f
-            
-            // CRITICAL: Reset isMiniPlayerMode to false so enterMiniPlayerMode() 
-            // fully runs and sets up all touch listeners
-            activity.miniPlayerManager.isMiniPlayerMode = false
-            
-            // Restore as Mini Player on top of the restored background screen
-            activity.enterMiniPlayerMode()
-            
-            // Refresh interactions after a delay to ensure layout is settled
-            binding.root.postDelayed({
-                activity.miniPlayerManager.refreshInteractions()
-            }, 100)
-        } else if (restoringFullPlayer) {
-            // Restore as Full Player
-            binding.mobileHeader.visibility = View.GONE
-            binding.playerScreenContainer.visibility = View.VISIBLE
-            // Nothing may draw over the player — screens opened earlier were brought to front
-            binding.playerScreenContainer.bringToFront()
-            binding.chatContainer.visibility = View.VISIBLE
-            binding.bottomSheetCoordinator.visibility = View.VISIBLE
-            
-            // Hide bottom navigation when in full player mode
-            binding.bottomNavContainer.visibility = View.GONE
-            binding.bottomNavGradient.visibility = View.GONE
-
-            // If was Theatre Mode before PiP, restore it
-            if (wasTheatreModeBeforePip) {
-                val toggleManager = activity.fullscreenToggleManager
-                binding.root.post {
-                    if (toggleManager.isTheatreMode) {
-                        toggleManager.exitTheatreMode()
+            PipTransitionPolicy.PipRestoreMode.MINI_PLAYER -> {
+                activity.miniPlayerTranslationX = 0f
+                activity.miniPlayerTranslationY = 0f
+                binding.videoContainer.translationX = 0f
+                binding.videoContainer.translationY = 0f
+                activity.miniPlayerManager.isMiniPlayerMode = false
+                activity.enterMiniPlayerMode()
+                binding.root.postDelayed({
+                    if (activity.miniPlayerManager.isMiniPlayerMode) {
+                        activity.miniPlayerManager.refreshInteractions()
                     }
-                    toggleManager.enterTheatreMode()
+                }, 100)
+            }
+            PipTransitionPolicy.PipRestoreMode.BACKGROUND_SCREEN_ONLY -> {
+                binding.playerScreenContainer.visibility = View.GONE
+                binding.playerScreenContainer.setBackgroundColor(palette.background)
+                binding.playerScreenContainer.elevation = 0f
+                WindowInsetsControllerCompat(activity.window, activity.window.decorView)
+                    .show(WindowInsetsCompat.Type.systemBars())
+            }
+            PipTransitionPolicy.PipRestoreMode.THEATRE -> {
+                prepareFullPlayerContainer(Color.BLACK)
+                // FullscreenToggleManager.onExitPipMode() already restored theatre views,
+                // savedVideoParams, orientation, and status bar hiding in-place.
+                restoreFullPlayerChatAndAudioState()
+            }
+            PipTransitionPolicy.PipRestoreMode.FULLSCREEN_LANDSCAPE,
+            PipTransitionPolicy.PipRestoreMode.FULLSCREEN_WITH_SIDE_CHAT -> {
+                prepareFullPlayerContainer(palette.background)
+                val fromConfig = !wasFullscreenBeforePip && isConfigLandscape
+                activity.fullscreenToggleManager.enterFullscreen(
+                    fromConfigChange = fromConfig,
+                    animate = false
+                )
+                if (restoreMode == PipTransitionPolicy.PipRestoreMode.FULLSCREEN_WITH_SIDE_CHAT) {
+                    scheduleSideChatRestore()
                 }
+                restoreFullPlayerChatAndAudioState()
             }
-            // If was fullscreen before PiP (and NOT in theatre mode), restore fullscreen
-            else if (wasFullscreenBeforePip) {
-                activity.fullscreenToggleManager.enterFullscreen()
-                // Don't restore 16:9 layout - enterFullscreen() sets its own layout
-            } else {
-                // Restore video container to default 16:9 layout (portrait mode)
-                val videoParams = binding.videoContainer.layoutParams as? ConstraintLayout.LayoutParams
-                videoParams?.let {
-                    it.height = 0
-                    it.width = 0
-                    it.dimensionRatio = "H,16:9"
-                    it.topToTop = ConstraintLayout.LayoutParams.PARENT_ID
-                    it.startToStart = ConstraintLayout.LayoutParams.PARENT_ID
-                    it.endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
-                    it.endToStart = ConstraintLayout.LayoutParams.UNSET
-                    it.bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID
-                    it.verticalBias = 0.0f
-                    it.horizontalBias = 0.5f
-                    it.setMargins(0, 0, 0, 0)
-                    binding.videoContainer.layoutParams = it
-                }
+            PipTransitionPolicy.PipRestoreMode.TABLET_SPLIT_SIDE_CHAT -> {
+                prepareFullPlayerContainer(palette.background)
+                binding.chatContainer.visibility = View.VISIBLE
+                activity.fullscreenManager.isFullscreen = false
+                activity.setAllowedOrientation()
+                WindowInsetsControllerCompat(activity.window, activity.window.decorView)
+                    .show(WindowInsetsCompat.Type.systemBars())
+                activity.fullscreenToggleManager.applyPortraitLayout()
+                ViewCompat.requestApplyInsets(binding.playerScreenContainer)
+                scheduleSideChatRestore()
+                restoreFullPlayerChatAndAudioState()
             }
-
-            // Resume chat if it was paused for low battery mode
-            if (activity.prefs.lowBatteryModeEnabled && activity.isChatPausedForLowBattery) {
-                activity.resumeChatForLowBatteryMode()
+            PipTransitionPolicy.PipRestoreMode.PORTRAIT_PLAYER -> {
+                prepareFullPlayerContainer(palette.background)
+                binding.chatContainer.visibility = View.VISIBLE
+                binding.infoPanel.visibility = View.VISIBLE
+                binding.actionBar.visibility =
+                    if (activity.vodManager.currentPlaybackMode != VodManager.PlaybackMode.LIVE) {
+                        View.GONE
+                    } else {
+                        View.VISIBLE
+                    }
+                binding.theatreModeButton.visibility = View.VISIBLE
+                activity.fullscreenManager.isFullscreen = false
+                activity.setAllowedOrientation()
+                WindowInsetsControllerCompat(activity.window, activity.window.decorView)
+                    .show(WindowInsetsCompat.Type.systemBars())
+                activity.fullscreenToggleManager.applyPortraitLayout()
+                ViewCompat.requestApplyInsets(binding.playerScreenContainer)
+                restoreFullPlayerChatAndAudioState()
             }
-
-            // Restore chat error message if it was showing before PIP
-            activity.currentChatErrorMessage?.let { errorMsg ->
-                binding.chatErrorText.text = errorMsg
-                binding.chatErrorContainer.visibility = View.VISIBLE
-            }
-
-            // Restore chatroom hint
-            activity.updateChatroomHint(activity.currentChatroom)
-
-            // Re-apply the audio-only placeholder/shrink — the branches above reset the video
-            // container to their own layout (16:9, fullscreen, or mini-player) regardless of it.
-            activity.playerManager.updateAudioOnlyVisual(activity.playerManager.isAudioOnlyActive)
         }
 
-        // 3. Restore settings panel if it was visible
-        if (wasSettingsVisibleBeforePip) {
+        // 4. Restore settings panel if it was visible (only while foregrounded)
+        if (wasSettingsVisibleBeforePip &&
+            activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
+            !activity.isFinishing
+        ) {
             activity.settingsPanelManager.showSettingsPanel()
             binding.mobileHeader.visibility = View.GONE
         }
 
-        // Reset PiP state flags
+        // Reset all saved PiP state flags cleanly
+        resetSavedPipFlags()
+
+        // Update chat padding to account for restored panels
+        activity.channelUiManager.updateChatPaddingForPanels(false)
+    }
+
+    private fun prepareFullPlayerContainer(backgroundColor: Int) {
+        val binding = activity.binding
+        binding.mobileHeader.visibility = View.GONE
+        binding.bottomNavContainer.visibility = View.GONE
+        binding.bottomNavGradient.visibility = View.GONE
+        binding.miniPlayerControls.visibility = View.GONE
+        binding.playerScreenContainer.visibility = View.VISIBLE
+        binding.playerScreenContainer.alpha = 1f
+        binding.playerScreenContainer.translationX = 0f
+        binding.playerScreenContainer.translationY = 0f
+        binding.playerScreenContainer.translationZ = 0f
+        binding.playerScreenContainer.elevation = 0f
+        binding.playerScreenContainer.isClickable = true
+        binding.playerScreenContainer.isFocusable = true
+        binding.playerScreenContainer.setBackgroundColor(backgroundColor)
+        binding.playerScreenContainer.bringToFront()
+        binding.bottomSheetCoordinator.visibility = View.VISIBLE
+    }
+
+    private fun restoreFullPlayerChatAndAudioState() {
+        val binding = activity.binding
+        if (activity.prefs.lowBatteryModeEnabled && activity.isChatPausedForLowBattery) {
+            activity.resumeChatForLowBatteryMode()
+        }
+        activity.currentChatErrorMessage?.let { errorMsg ->
+            binding.chatErrorText.text = errorMsg
+            binding.chatErrorContainer.visibility = View.VISIBLE
+        }
+        activity.updateChatroomHint(activity.currentChatroom)
+        activity.playerManager.updateAudioOnlyVisual(activity.playerManager.isAudioOnlyActive)
+    }
+
+    private fun scheduleSideChatRestore(attemptsRemaining: Int = 5) {
+        pendingSideChatRestoreRunnable?.let { activity.binding.root.removeCallbacks(it) }
+        val restoreTask = Runnable {
+            pendingSideChatRestoreRunnable = null
+            if (activity.isDestroyed || activity.isFinishing) return@Runnable
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity.isInPictureInPictureMode) return@Runnable
+            val toggleManager = activity.fullscreenToggleManager
+            if (toggleManager.isSideChatVisible || toggleManager.isTheatreMode) return@Runnable
+            val root = activity.binding.root
+            val isLandscapeNow = if (root.width > 0 && root.height > 0) {
+                root.width > root.height
+            } else {
+                activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            }
+            if (isLandscapeNow) {
+                toggleManager.showSideChat(skipAnimation = true)
+            } else if (attemptsRemaining > 1) {
+                scheduleSideChatRestore(attemptsRemaining - 1)
+            }
+        }
+        pendingSideChatRestoreRunnable = restoreTask
+        activity.binding.root.postDelayed(restoreTask, SIDE_CHAT_RESTORE_DELAY_MS)
+    }
+
+    private fun restoreBackgroundScreen() {
+        val binding = activity.binding
+        if (wasProfileVisibleBeforePip && activity.channelProfileManager.isChannelProfileVisible) {
+            binding.channelProfileContainer.root.visibility = View.VISIBLE
+            binding.mobileHeader.visibility = View.GONE
+            return
+        }
+        when (screenBeforePip) {
+            MobilePlayerActivity.AppScreen.HOME -> {
+                binding.homeScreenContainer.root.visibility = View.VISIBLE
+                binding.mobileHeader.visibility = View.VISIBLE
+            }
+            MobilePlayerActivity.AppScreen.BROWSE -> {
+                binding.browseScreenContainer.root.visibility = View.VISIBLE
+                binding.mobileHeader.visibility = View.VISIBLE
+            }
+            MobilePlayerActivity.AppScreen.FOLLOWING -> {
+                binding.followingScreenContainer.root.visibility = View.VISIBLE
+                binding.mobileHeader.visibility = View.VISIBLE
+            }
+            MobilePlayerActivity.AppScreen.CHANNEL_PROFILE -> {
+                binding.channelProfileContainer.root.visibility = View.VISIBLE
+                binding.mobileHeader.visibility = View.GONE
+            }
+            MobilePlayerActivity.AppScreen.CATEGORY_DETAILS -> {
+                binding.categoryDetailsContainer.root.visibility = View.VISIBLE
+                binding.mobileHeader.visibility = View.GONE
+            }
+            MobilePlayerActivity.AppScreen.STREAM_FEED -> {
+                activity.streamFeedManager.restoreVisibility()
+                binding.mobileHeader.visibility = View.GONE
+            }
+            MobilePlayerActivity.AppScreen.CLIP_FEED -> {
+                activity.clipFeedManager.restoreVisibility()
+                binding.mobileHeader.visibility = View.GONE
+            }
+            MobilePlayerActivity.AppScreen.COLLECTIBLES -> {
+                binding.collectiblesContainer.root.visibility = View.VISIBLE
+                binding.mobileHeader.visibility = View.GONE
+            }
+            MobilePlayerActivity.AppScreen.DROPS -> {
+                binding.dropsContainer.root.visibility = View.VISIBLE
+                binding.mobileHeader.visibility = View.GONE
+            }
+        }
+    }
+
+    private fun resetSavedPipFlags() {
         wasProfileVisibleBeforePip = false
         wasMiniPlayerModeBeforePip = false
         wasSettingsVisibleBeforePip = false
@@ -447,8 +682,7 @@ class PipStateManager(private val activity: MobilePlayerActivity) {
         wasFloatingEmoteVisibleBeforePip = false
         wasFullscreenBeforePip = false
         wasTheatreModeBeforePip = false
-
-        // Update chat padding to account for restored panels
-        activity.channelUiManager.updateChatPaddingForPanels(false)
+        wasSideChatVisibleBeforePip = false
+        wasStreamPausedBeforePip = false
     }
 }

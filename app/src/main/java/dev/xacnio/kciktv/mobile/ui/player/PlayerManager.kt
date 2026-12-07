@@ -212,6 +212,7 @@ class PlayerManager(
                     binding.loadingIndicator.visibility = View.GONE
                     binding.playerView.visibility = View.INVISIBLE
                     activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    activity.updatePiPUi()
 
                     // errorText is capped at 2 lines — offer the full message via a dialog instead.
                     binding.errorDetailsButton.visibility = View.VISIBLE
@@ -235,6 +236,7 @@ class PlayerManager(
                     applyPlaybackRefreshForCurrentState()
                 }
                 activity.applyEffectiveVideoResizeModeIfReady()
+                activity.updatePiPUi()
             }
         }
         override fun onCue(cue: com.amazonaws.ivs.player.Cue) {}
@@ -245,6 +247,7 @@ class PlayerManager(
         override fun onVideoSizeChanged(width: Int, height: Int) {
             if (width <= 0 || height <= 0) return
             activity.runOnUiThread {
+                activity.pipManager.updateVideoDimensions(width, height)
                 activity.fullscreenToggleManager.updateVideoSize(width, height)
                 
                 // Auto-enter Theatre Mode for Portrait (Only once per session)
@@ -256,6 +259,7 @@ class PlayerManager(
                     }
                 }
                 activity.applyEffectiveVideoResizeModeIfReady()
+                activity.updatePiPUi()
             }
         }
     }
@@ -307,12 +311,25 @@ class PlayerManager(
         }
     }
 
+    private fun isInPipModeSafe(): Boolean {
+        val sysPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity.isInPictureInPictureMode
+        val statePip = try {
+            activity.pipStateManager.isInPipMode
+        } catch (_: Exception) {
+            false
+        }
+        return sysPip || statePip
+    }
+
     /**
      * Applies the refresh policy for the current state: released (system default, high Hz) while
      * in mini-player mode — the home feed is what's on screen there — otherwise capped to the
      * stream's frame rate. Centralised so a quality change in mini-player mode can't re-pin the cap.
+     * Skipped completely while in PiP so 360p ABR never mutates Surface.setFrameRate or
+     * window.attributes.preferredDisplayModeId inside PiP.
      */
     private fun applyPlaybackRefreshForCurrentState() {
+        if (isInPipModeSafe()) return
         val mini = try { activity.miniPlayerManager.isMiniPlayerMode } catch (e: Exception) { false }
         applyDisplayFrameRate(if (mini) 0f else refreshRateForFps(ivsPlayer?.quality?.framerate ?: 0f))
     }
@@ -324,6 +341,7 @@ class PlayerManager(
     }
 
     private fun applyDisplayFrameRate(rate: Float) {
+        if (isInPipModeSafe()) return
         // 1) Surface-level hint (API 31+): tells the compositor the video's content rate so a
         // 120 Hz panel can seamlessly drop to a matching mode. ONLY_IF_SEAMLESS avoids a black
         // flicker, but is silently ignored by panels that can't switch seamlessly.
@@ -353,6 +371,7 @@ class PlayerManager(
      */
     private fun applyWindowRefreshCap(rate: Float) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        if (isInPipModeSafe()) return
         try {
             val window = activity.window
             val lp = window.attributes
@@ -587,9 +606,9 @@ class PlayerManager(
 
     fun updateAudioOnlyVisual(active: Boolean) {
         isAudioOnlyActive = active
-        activity.updatePipButtonVisibility()
         binding.playerView.visibility = if (active) View.INVISIBLE else View.VISIBLE
         binding.audioOnlyPlaceholder.visibility = if (active) View.VISIBLE else View.GONE
+        activity.updatePiPUi()
         if (active) {
             Glide.with(activity)
                 .load(activity.currentChannel?.getEffectiveProfilePicUrl())
@@ -962,6 +981,7 @@ class PlayerManager(
             Glide.with(activity).load(finalUrl).into(binding.offlineBanner)
             binding.playerView.visibility = View.GONE
             ivsPlayer?.pause()
+            activity.updatePiPUi()
         }
     }
 

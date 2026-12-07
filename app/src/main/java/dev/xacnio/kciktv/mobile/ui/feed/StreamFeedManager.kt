@@ -1086,6 +1086,7 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
         binding.playerScreenContainer.visibility = View.GONE
         binding.bottomNavContainer.visibility = View.GONE
         binding.bottomNavGradient.visibility = View.GONE
+        activity.updatePiPUi()
     }
     
     fun closeFeed() {

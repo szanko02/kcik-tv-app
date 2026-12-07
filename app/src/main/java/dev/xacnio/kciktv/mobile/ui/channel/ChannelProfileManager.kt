@@ -10,9 +10,14 @@
  */
 package dev.xacnio.kciktv.mobile.ui.channel
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.os.Build
+import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
@@ -25,7 +30,11 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.LifecycleCoroutineScope
 import com.bumptech.glide.Glide
+import com.google.android.material.bottomsheet.BottomSheetBehavior
+import com.google.android.material.bottomsheet.BottomSheetDialog
+import dev.xacnio.kciktv.mobile.InternalBrowserSheet
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
+import dev.xacnio.kciktv.mobile.util.DialogUtils
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.model.*
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
@@ -62,10 +71,12 @@ class ChannelProfileManager(
 ) {
     var isChannelProfileVisible = false
     private var loadedProfileSlug: String? = null
+    private var requestedProfileSlug: String? = null
     /** Public accessor for the currently loaded channel profile slug */
     val currentProfileSlug: String? get() = loadedProfileSlug
     private var lastFilterSlug: String? = null
     private var loadedChannel: ChannelDetailResponse? = null  // Store loaded channel for clips/vods
+    private var currentProfileIsFollowing: Boolean = false
 
     private var previousContainerId: Int = R.id.homeScreenContainer
     
@@ -165,6 +176,7 @@ class ChannelProfileManager(
         } else {
             binding.playerScreenContainer.visibility = View.GONE
         }
+        activity.updatePiPUi()
         
         // Hide other containers (override enterMiniPlayerMode defaults)
         binding.mobileHeader.visibility = View.GONE
@@ -184,9 +196,12 @@ class ChannelProfileManager(
             binding.playerScreenContainer.bringToFront()
         }
         
-        // Setup back button (using binding)
+        // Setup back and more options buttons (using binding)
         binding.channelProfileContainer.btnBack.setOnClickListener {
             closeChannelProfile()
+        }
+        binding.channelProfileContainer.btnMore.setOnClickListener {
+            showProfileOptionsSheet()
         }
 
         // Push banner buttons below the status bar
@@ -262,6 +277,7 @@ class ChannelProfileManager(
     }
     
     fun loadChannelProfile(channelSlug: String, forceRefresh: Boolean = false, initialTab: Int = 0) {
+        requestedProfileSlug = channelSlug
         val requestedTab = initialTab.coerceIn(0, 3)
         val swipeRefreshLayout = binding.channelProfileContainer.root
         
@@ -277,6 +293,8 @@ class ChannelProfileManager(
         
         // Reset scroll position to top when loading a new profile
         if (channelSlug != loadedProfileSlug) {
+            loadedChannel = null
+            currentProfileIsFollowing = false
             layout.scrollView.scrollTo(0, 0)
             // Select requested tab immediately if tabs are already attached
             selectProfileTab(requestedTab)
@@ -671,10 +689,12 @@ class ChannelProfileManager(
         // Follow Button State
         val isSelf = channel.slug == prefs.userSlug
         if (isSelf) {
+            currentProfileIsFollowing = false
             binding.channelProfileContainer.root.findViewById<View>(R.id.btnFollow)?.visibility = View.GONE
         } else {
             binding.channelProfileContainer.root.findViewById<View>(R.id.btnFollow)?.visibility = View.VISIBLE
             val isFollowing = userMe?.isFollowing ?: (channel.following == true)
+            currentProfileIsFollowing = isFollowing
             activity.currentIsFollowing = isFollowing // Update global state
             updateChannelProfileFollowButton(isFollowing)
         }
@@ -721,6 +741,7 @@ class ChannelProfileManager(
     }
 
     fun updateChannelProfileFollowButton(isFollowing: Boolean) {
+        currentProfileIsFollowing = isFollowing
         // Access via root view to ensure we find the newly added elements
         val container = binding.channelProfileContainer.root
         val btnFollowIcon = container.findViewById<ImageView>(R.id.btnFollowIcon)
@@ -1252,6 +1273,131 @@ class ChannelProfileManager(
         setupResponsiveGrid(layout.aboutLinksRecyclerView, config)
         setupResponsiveGrid(layout.allVideosRecyclerView, config) // Videos Tab
         setupResponsiveGrid(layout.allClipsRecyclerView, config)   // Clips Tab
+    }
+
+    /**
+     * Opens the top-right 3-dots options bottom sheet for the currently viewed channel profile.
+     */
+    private fun showProfileOptionsSheet() {
+        val slug = loadedChannel?.slug?.takeIf { it.isNotBlank() }
+            ?: loadedProfileSlug?.takeIf { it.isNotBlank() }
+            ?: requestedProfileSlug?.takeIf { it.isNotBlank() }
+            ?: return
+
+        val matchingChannel = loadedChannel?.takeIf { it.slug.equals(slug, ignoreCase = true) }
+        val displayName = matchingChannel?.user?.username?.takeIf { it.isNotBlank() } ?: slug
+        val channelUrl = "https://kick.com/$slug"
+        val isSelf = !prefs.userSlug.isNullOrBlank() && slug.equals(prefs.userSlug, ignoreCase = true)
+        val isFollowing = matchingChannel != null && !isSelf && currentProfileIsFollowing
+
+        val dialog = BottomSheetDialog(activity)
+        val view = LayoutInflater.from(activity)
+            .inflate(R.layout.bottom_sheet_channel_profile_options, null, false)
+        dialog.setContentView(view)
+        dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
+        dialog.behavior.skipCollapsed = true
+
+        view.findViewById<TextView>(R.id.profileOptionsTitle)?.text = displayName
+        view.findViewById<TextView>(R.id.profileOptionsSubtitle)?.text = channelUrl
+
+        // 1. Share channel
+        view.findViewById<View>(R.id.optionShareChannel)?.setOnClickListener {
+            dialog.dismiss()
+            val shareText = activity.getString(R.string.profile_share_text, displayName, channelUrl)
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, displayName)
+                putExtra(Intent.EXTRA_TEXT, shareText)
+            }
+            activity.startActivity(
+                Intent.createChooser(shareIntent, activity.getString(R.string.share_via))
+            )
+        }
+
+        // 2. Copy link
+        view.findViewById<View>(R.id.optionCopyLink)?.setOnClickListener {
+            dialog.dismiss()
+            val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("Channel URL", channelUrl))
+            if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2) {
+                Toast.makeText(
+                    activity,
+                    activity.getString(R.string.profile_link_copied),
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+
+        // 3. Open in external browser (target browser package explicitly to avoid App Links loop)
+        view.findViewById<View>(R.id.optionOpenInBrowser)?.setOnClickListener {
+            dialog.dismiss()
+            if (binding.playerScreenContainer.visibility == View.VISIBLE) {
+                activity.enterPiPNow()
+            }
+            DialogUtils.openInBrowser(activity, channelUrl)
+        }
+
+        // 4. Open on Kick (WebView)
+        view.findViewById<View>(R.id.optionOpenInWebView)?.setOnClickListener {
+            dialog.dismiss()
+            InternalBrowserSheet.newInstance(channelUrl)
+                .show(activity.supportFragmentManager, "InternalBrowserSheet")
+        }
+
+        // 5. Mute / Enable live notifications (for followed channels when logged in)
+        val optionNotif = view.findViewById<View>(R.id.optionToggleLiveNotifications)
+        if (prefs.isLoggedIn && isFollowing) {
+            optionNotif?.visibility = View.VISIBLE
+            val normalizedSlug = slug.trim().lowercase(java.util.Locale.ROOT)
+            val isMuted = prefs.liveNotificationsMutedSlugs.contains(normalizedSlug)
+
+            view.findViewById<ImageView>(R.id.iconToggleLiveNotifications)?.setImageResource(
+                if (isMuted) R.drawable.ic_notifications else R.drawable.ic_volume_off
+            )
+            view.findViewById<TextView>(R.id.textToggleLiveNotifications)?.setText(
+                if (isMuted) R.string.profile_unmute_live_notifications
+                else R.string.profile_mute_live_notifications
+            )
+            view.findViewById<TextView>(R.id.subtextToggleLiveNotifications)?.visibility =
+                if (prefs.liveNotificationsEnabled) View.GONE else View.VISIBLE
+
+            optionNotif?.setOnClickListener {
+                val updated = prefs.liveNotificationsMutedSlugs.toMutableSet()
+                val nowMuted = if (isMuted) {
+                    updated.remove(normalizedSlug)
+                    false
+                } else {
+                    updated.add(normalizedSlug)
+                    true
+                }
+                prefs.liveNotificationsMutedSlugs = updated
+                dialog.dismiss()
+
+                val toastRes = if (nowMuted) {
+                    R.string.profile_live_notifications_muted_toast
+                } else {
+                    R.string.profile_live_notifications_unmuted_toast
+                }
+                Toast.makeText(activity, activity.getString(toastRes, displayName), Toast.LENGTH_SHORT).show()
+                if (!prefs.liveNotificationsEnabled) {
+                    Toast.makeText(activity, R.string.live_notifications_enable_first, Toast.LENGTH_SHORT).show()
+                }
+            }
+        } else {
+            optionNotif?.visibility = View.GONE
+        }
+
+        // 6. Refresh profile
+        view.findViewById<View>(R.id.optionRefreshProfile)?.setOnClickListener {
+            dialog.dismiss()
+            val activeTab = binding.channelProfileContainer.channelTabs.selectedTabPosition.coerceIn(0, 3)
+            loadChannelProfile(slug, forceRefresh = true, initialTab = activeTab)
+        }
+
+        val palette = ThemeEngine.resolve(activity, prefs)
+        ThemeEngine.applyToViewTree(view, palette)
+        ThemeEngine.styleBottomSheet(dialog, palette)
+        dialog.show()
     }
 
     fun handleBack(): Boolean {

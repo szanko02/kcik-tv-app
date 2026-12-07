@@ -61,6 +61,7 @@
                         android:layout_gravity="end"
                         android:layout_margin="12dp"
                         android:background="@drawable/circle_bg_translucent"
+                        android:contentDescription="@string/profile_options_title"
                         android:padding="8dp"
                         android:src="@drawable/ic_more_vert"
                         app:tint="#FFFFFF" />

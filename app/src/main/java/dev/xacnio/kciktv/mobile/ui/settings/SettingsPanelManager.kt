@@ -39,6 +39,7 @@ import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import dev.xacnio.kciktv.BuildConfig
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
+import dev.xacnio.kciktv.mobile.ui.player.FullscreenSwipeGesturePolicy
 import dev.xacnio.kciktv.mobile.ui.player.PlayerOrientationPolicy
 import dev.xacnio.kciktv.mobile.ui.player.VideoCutoutScalingPolicy
 import dev.xacnio.kciktv.mobile.ui.player.VideoScaleMode
@@ -258,6 +259,13 @@ class SettingsPanelManager(
                 activity.getString(R.string.setting_player_rotation_mode),
                 getPlayerRotationModeValue()) {
                 showPlayerRotationModeDialog()
+            }
+
+            // Fullscreen Swipe-Down Exit Mode
+            addSettingItem(container, R.drawable.ic_fullscreen,
+                activity.getString(R.string.setting_fullscreen_swipe_down_mode),
+                getFullscreenSwipeDownModeValue()) {
+                showFullscreenSwipeDownModeDialog()
             }
 
             // Draw Under Camera Cutout Toggle
@@ -1926,6 +1934,14 @@ class SettingsPanelManager(
         }
     }
 
+    private fun getFullscreenSwipeDownModeValue(): String {
+        return when (FullscreenSwipeGesturePolicy.normalizeMode(prefs.fullscreenSwipeDownMode)) {
+            FullscreenSwipeGesturePolicy.MODE_IGNORE_TOP -> activity.getString(R.string.swipe_down_mode_ignore_top)
+            FullscreenSwipeGesturePolicy.MODE_OFF -> activity.getString(R.string.swipe_down_mode_off)
+            else -> activity.getString(R.string.swipe_down_mode_all)
+        }
+    }
+
     private fun showPlayerRotationModeDialog() {
         val options = listOf(
             Triple(
@@ -1944,7 +1960,52 @@ class SettingsPanelManager(
                 R.string.rotation_mode_full_sensor_desc
             )
         )
-        val currentMode = PlayerOrientationPolicy.normalizeMode(prefs.playerRotationMode)
+        showModeSelectionDialog(
+            titleRes = R.string.setting_player_rotation_mode,
+            introRes = R.string.setting_player_rotation_mode_desc,
+            options = options,
+            currentMode = PlayerOrientationPolicy.normalizeMode(prefs.playerRotationMode)
+        ) { mode ->
+            prefs.playerRotationMode = mode
+            activity.setOrientationLockMode(PlayerOrientationPolicy.OrientationLockMode.FOLLOW_SYSTEM)
+        }
+    }
+
+    private fun showFullscreenSwipeDownModeDialog() {
+        val options = listOf(
+            Triple(
+                FullscreenSwipeGesturePolicy.MODE_ALL,
+                R.string.swipe_down_mode_all,
+                R.string.swipe_down_mode_all_desc
+            ),
+            Triple(
+                FullscreenSwipeGesturePolicy.MODE_IGNORE_TOP,
+                R.string.swipe_down_mode_ignore_top,
+                R.string.swipe_down_mode_ignore_top_desc
+            ),
+            Triple(
+                FullscreenSwipeGesturePolicy.MODE_OFF,
+                R.string.swipe_down_mode_off,
+                R.string.swipe_down_mode_off_desc
+            )
+        )
+        showModeSelectionDialog(
+            titleRes = R.string.setting_fullscreen_swipe_down_mode,
+            introRes = R.string.setting_fullscreen_swipe_down_mode_desc,
+            options = options,
+            currentMode = FullscreenSwipeGesturePolicy.normalizeMode(prefs.fullscreenSwipeDownMode)
+        ) { mode ->
+            prefs.fullscreenSwipeDownMode = mode
+        }
+    }
+
+    private fun showModeSelectionDialog(
+        titleRes: Int,
+        introRes: Int,
+        options: List<Triple<String, Int, Int>>,
+        currentMode: String,
+        onSelect: (String) -> Unit
+    ) {
         val palette = ThemeEngine.resolve(activity, prefs)
         val density = activity.resources.displayMetrics.density
 
@@ -1958,7 +2019,7 @@ class SettingsPanelManager(
         scrollView.addView(container)
 
         val introView = TextView(activity).apply {
-            text = activity.getString(R.string.setting_player_rotation_mode_desc)
+            text = activity.getString(introRes)
             textSize = 13f
             setTextColor(palette.textSecondary)
             setPadding((8 * density).toInt(), (4 * density).toInt(), (8 * density).toInt(), (12 * density).toInt())
@@ -1971,7 +2032,7 @@ class SettingsPanelManager(
             intArrayOf(palette.accent, palette.textSecondary)
         )
 
-        options.forEach { (mode, titleRes, descRes) ->
+        options.forEach { (mode, itemTitleRes, itemDescRes) ->
             val isSelected = mode == currentMode
             val row = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -2014,13 +2075,13 @@ class SettingsPanelManager(
             }
 
             val titleView = TextView(activity).apply {
-                text = activity.getString(titleRes)
+                text = activity.getString(itemTitleRes)
                 textSize = 15f
                 setTextColor(if (isSelected) palette.accent else palette.textPrimary)
                 setTypeface(null, if (isSelected) Typeface.BOLD else Typeface.NORMAL)
             }
             val descView = TextView(activity).apply {
-                text = activity.getString(descRes)
+                text = activity.getString(itemDescRes)
                 textSize = 12f
                 setTextColor(palette.textSecondary)
                 setPadding(0, (2 * density).toInt(), 0, 0)
@@ -2031,8 +2092,7 @@ class SettingsPanelManager(
             row.addView(radio)
             row.addView(textCol)
             row.setOnClickListener {
-                prefs.playerRotationMode = mode
-                activity.setOrientationLockMode(PlayerOrientationPolicy.OrientationLockMode.FOLLOW_SYSTEM)
+                onSelect(mode)
                 dialog?.dismiss()
                 detailDialog?.dismiss()
                 showPlayerSettings()
@@ -2044,7 +2104,7 @@ class SettingsPanelManager(
 
         dialog = showThemedAlertDialog(
             AlertDialog.Builder(activity)
-                .setTitle(R.string.setting_player_rotation_mode)
+                .setTitle(titleRes)
                 .setView(scrollView)
                 .setNegativeButton(R.string.cancel, null)
         )

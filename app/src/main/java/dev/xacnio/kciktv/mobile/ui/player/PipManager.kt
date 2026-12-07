@@ -2,8 +2,9 @@
  * File: PipManager.kt
  *
  * Description: Manages Android's System Picture-in-Picture (PiP) mode.
- * It constructs the PiP parameters (aspect ratio, actions), handles the `enterPictureInPictureMode` call,
- * and manages user triggers like the "Home" button leave hint.
+ * It constructs the PiP parameters (aspect ratio, actions, sourceRectHint, auto-enter),
+ * handles the `enterPictureInPictureMode` call, and manages user triggers like the "Home"
+ * button leave hint.
  *
  * Author: Xacnio
  *
@@ -19,8 +20,8 @@ import android.util.Log
 import android.view.View
 import androidx.annotation.RequiresApi
 import com.amazonaws.ivs.player.Player
-import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.R
+import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 
 /**
  * Manages Picture-in-Picture (PiP) mode functionality.
@@ -30,6 +31,11 @@ class PipManager(private val activity: MobilePlayerActivity) {
     private val prefs get() = activity.prefs
     private val ivsPlayer get() = activity.ivsPlayer
     private var lastAppliedPipKey: String? = null
+    private var lastAppliedNonPipKey: String? = null
+    private var lastAutoEnterArmed: Boolean = false
+    private var videoWidthHint: Int = 0
+    private var videoHeightHint: Int = 0
+    private var videoLayoutChangeListener: View.OnLayoutChangeListener? = null
 
     companion object {
         private const val TAG = "PipManager"
@@ -44,10 +50,104 @@ class PipManager(private val activity: MobilePlayerActivity) {
     }
 
     /**
-     * Returns true when the user can manually enter PiP right now (supported & not audio-only).
+     * Updates fallback video dimensions from IVS `onVideoSizeChanged` in case `quality` reports 0x0.
+     */
+    fun updateVideoDimensions(width: Int, height: Int) {
+        if (width > 0 && height > 0) {
+            videoWidthHint = width
+            videoHeightHint = height
+        }
+    }
+
+    /**
+     * Clears deduplication keys so the next `updatePiPUi()` call always propagates fresh params.
+     */
+    fun resetDedupCache() {
+        lastAppliedPipKey = null
+        lastAppliedNonPipKey = null
+    }
+
+    /**
+     * Seeds the in-PiP deduplication key upon entering PiP so post-entry ABR quality switches
+     * (e.g. `1920x1080 -> 640x360` 360p cap) with unchanged aspect ratio / actions do not re-fire
+     * `setPictureInPictureParams` inside PiP.
+     */
+    fun onEnteredPipMode() {
+        val input = buildEligibilityInput(overrideIsPlaying = null, isSourceRectValidOverride = false)
+        lastAppliedPipKey = buildPipStateKey(overrideIsPlaying = null, input = input, sanitizedRect = null)
+    }
+
+    private fun isEffectivelyInPip(): Boolean {
+        val sysPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity.isInPictureInPictureMode
+        val statePip = try {
+            activity.pipStateManager.isInPipMode
+        } catch (_: Exception) {
+            false
+        }
+        return sysPip || statePip
+    }
+
+    private fun minFullWindowShortEdgePx(): Int {
+        return (PipTransitionPolicy.MIN_FULL_WINDOW_SHORT_EDGE_DP * activity.resources.displayMetrics.density).toInt()
+    }
+
+    /**
+     * Detects when WindowManager has already moved or shrunk the Activity window into floating PiP
+     * leash bounds (e.g. `decorLoc = (442, 1570)` or `590x332`) before `PipModeChangeItem` flips
+     * `activity.isInPictureInPictureMode` to `true`.
+     */
+    private fun isWindowFloatingOrPipSized(): Boolean {
+        val decor = activity.window?.decorView ?: return false
+        val decorLoc = IntArray(2)
+        decor.getLocationOnScreen(decorLoc)
+        if (decorLoc[0] != 0 || decorLoc[1] != 0) return true
+        val root = activity.binding.root
+        val w = root.width
+        val h = root.height
+        return w > 0 && h > 0 && minOf(w, h) < minFullWindowShortEdgePx()
+    }
+
+    /**
+     * Keeps `sourceRectHint` and `setAutoEnterEnabled` synchronized whenever `videoContainer`
+     * resizes or moves (rotation, fullscreen, side chat, mini-player).
+     */
+    fun attachLayoutListeners() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        if (videoLayoutChangeListener != null) return
+        val listener = View.OnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if (left == oldLeft && top == oldTop && right == oldRight && bottom == oldBottom) return@OnLayoutChangeListener
+            if (!isEffectivelyInPip() && !isWindowFloatingOrPipSized()) {
+                updatePiPUi()
+            }
+        }
+        videoLayoutChangeListener = listener
+        activity.binding.videoContainer.addOnLayoutChangeListener(listener)
+    }
+
+    fun detachLayoutListeners() {
+        videoLayoutChangeListener?.let { listener ->
+            runCatching { activity.binding.videoContainer.removeOnLayoutChangeListener(listener) }
+        }
+        videoLayoutChangeListener = null
+    }
+
+    /**
+     * Returns true when the user can manually enter PiP right now.
      */
     fun canEnterPipManually(): Boolean {
-        return isPipSupported() && activity.isStreamActive && !activity.playerManager.isAudioOnlyActive
+        return PipTransitionPolicy.canEnterPipManually(buildEligibilityInput())
+    }
+
+    /**
+     * Legacy Android 8–11 `onStop()` auto-PiP eligibility check.
+     */
+    fun canAutoEnterPipOnLegacyStop(isAlreadyInPip: Boolean, exitedPipMode: Boolean): Boolean {
+        return PipTransitionPolicy.shouldEnterPipOnLegacyStop(
+            sdkInt = Build.VERSION.SDK_INT,
+            isAlreadyInPip = isAlreadyInPip,
+            exitedPipMode = exitedPipMode,
+            input = buildEligibilityInput()
+        )
     }
 
     /**
@@ -55,9 +155,9 @@ class PipManager(private val activity: MobilePlayerActivity) {
      */
     fun handleUserLeaveHint() {
         // Audio-only already has no video to show — a PiP window would just be an empty/frozen
-        // box. Skip it and go straight to background audio, same as the PiP "Audio Only" action.
-        if (activity.playerManager.isAudioOnlyActive) {
-            activity.isExplicitAudioSwitch = true
+        // box. Skip it and go straight to background audio. Do NOT set isExplicitAudioSwitch here
+        // because we are not exiting PiP; setting it would poison the next real PiP exit.
+        if (activity.playerManager.isAudioOnlyActive && activity.isStreamActive) {
             activity.isBackgroundAudioEnabled = true
             activity.showNotification(true)
             activity.moveTaskToBack(true)
@@ -65,10 +165,13 @@ class PipManager(private val activity: MobilePlayerActivity) {
             return
         }
 
-        // Enter PIP when user presses home button IF auto-pip is enabled, supported,
-        // stream is active (playing or buffering), and not in Theatre Mode.
-        val isTheatreMode = try { activity.fullscreenToggleManager.isTheatreMode } catch (_: Exception) { false }
-        if (isPipSupported() && prefs.autoPipEnabled && activity.isStreamActive && !isTheatreMode) {
+        val input = buildEligibilityInput()
+        if (PipTransitionPolicy.shouldEnterPipOnUserLeaveHint(
+                sdkInt = Build.VERSION.SDK_INT,
+                autoEnterArmed = lastAutoEnterArmed,
+                input = input
+            )
+        ) {
             enterPipMode()
         }
     }
@@ -83,26 +186,46 @@ class PipManager(private val activity: MobilePlayerActivity) {
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try {
-                // Exit mini-player mode first if active so PiP snapshots full video and restores cleanly
+                // Reset any active video zoom and pending mini-player / overlay-hide tasks BEFORE
+                // capturing sourceRectHint.
+                activity.videoZoomController.resetZoom(animate = false)
+                activity.miniPlayerManager.cancelPendingRunnables()
+                activity.mainHandler.removeCallbacks(activity.getHideOverlayRunnable())
+
+                // Record mini-player state WITHOUT running exitMiniPlayerMode() (which would
+                // resume chat, reset quality, overwrite screenBeforePlayer, and invalidate bounds
+                // before the layout pass completes). PipStateManager transitions directly to PiP.
                 if (activity.miniPlayerManager.isMiniPlayerMode) {
                     activity.pipStateManager.setWasMiniPlayerModeBeforePip(true)
-                    activity.exitMiniPlayerMode()
                 }
 
-                // Build PiP params BEFORE mutating videoContainer so sourceRectHint reflects pre-PiP bounds
+                // Hide lightweight HUD overlays (no videoContainer resize or view reparenting) so
+                // controls don't flash during the shrink animation while preserving exact live
+                // videoContainer / SurfaceView bounds for sourceRectHint.
+                activity.binding.videoOverlay.visibility = View.GONE
+                activity.binding.videoTopBar.visibility = View.GONE
+                activity.binding.playPauseOverlay.visibility = View.GONE
+                activity.binding.sideChatDividerHandle.visibility = View.GONE
+                activity.binding.sideChatWidthBadge.visibility = View.GONE
+
+                // Build PiP params from the live, un-mutated videoContainer bounds so
+                // sourceRectHint matches the exact video pixels currently on screen.
                 val params = getPipParams()
 
-                // Ensure UI is prepared BEFORE entering PiP so the system snapshot is clean.
-                // PipStateManager delegates pre-PiP layout capture to FullscreenToggleManager first.
-                activity.pipStateManager.onPictureInPictureModeChanged(true)
-
+                // Enter PiP BEFORE mutating videoContainer / collapsing side chat / changing
+                // window attributes. Android immediately delivers onPictureInPictureModeChanged(true)
+                // synchronized with the PiP window bounds, running PipStateManager.enterPipMode()
+                // in one atomic pass (identical to Android 12+ auto-PiP) and preventing a stale
+                // split-screen sourceRectHint + double SurfaceView resize that left PiP transparent.
                 val entered = activity.enterPictureInPictureMode(params)
 
                 if (!entered) {
-                    // PiP was rejected by the system — roll back the state change so the UI
-                    // isn't stuck in the "everything hidden" PiP layout when the user returns.
-                    Log.w(TAG, "enterPictureInPictureMode returned false — rolling back PiP state")
-                    activity.pipStateManager.rollbackPipEntry()
+                    if (!activity.isInPictureInPictureMode) {
+                        // PiP was rejected by the system — roll back the state change so the UI
+                        // isn't stuck in the "everything hidden" PiP layout when the user returns.
+                        Log.w(TAG, "enterPictureInPictureMode returned false — rolling back PiP state")
+                        activity.pipStateManager.rollbackPipEntry()
+                    }
                     return false
                 }
 
@@ -121,68 +244,223 @@ class PipManager(private val activity: MobilePlayerActivity) {
 
     /**
      * Updates the PiP UI with current state.
-     * Deduplicates redundant calls while already in PiP so SystemUI's PiP controls overlay
-     * is not reset/dismissed during buffering or quality transitions.
+     * Deduplicates redundant calls both in PiP (so SystemUI's PiP controls overlay is not reset
+     * during buffering/quality transitions) and outside PiP (so layout callbacks don't spam IPC).
      */
     fun updatePiPUi(overrideIsPlaying: Boolean? = null) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try {
-                val isInPip = activity.isInPictureInPictureMode
-                val key = buildPipStateKey(overrideIsPlaying)
-                if (isInPip && key == lastAppliedPipKey) return
-                lastAppliedPipKey = key
-                activity.setPictureInPictureParams(getPipParams(overrideIsPlaying))
+                val isInPip = isEffectivelyInPip()
+                if (!isInPip && isWindowFloatingOrPipSized()) return
+                val sanitizedRect = if (!isInPip) computeSanitizedSourceRectHint() else null
+                val input = buildEligibilityInput(overrideIsPlaying, sanitizedRect != null)
+                val key = buildPipStateKey(overrideIsPlaying, input, sanitizedRect)
+                if (isInPip) {
+                    if (key == lastAppliedPipKey) return
+                    lastAppliedPipKey = key
+                } else {
+                    if (key == lastAppliedNonPipKey) return
+                    lastAppliedNonPipKey = key
+                }
+                activity.setPictureInPictureParams(getPipParams(overrideIsPlaying, sanitizedRect, input))
             } catch (e: Exception) {
                 // Ignore
             }
         }
     }
 
-    private fun buildPipStateKey(overrideIsPlaying: Boolean?): String {
-        val quality = ivsPlayer?.quality
-        val w = quality?.width ?: 0
-        val h = quality?.height ?: 0
+    private fun buildPipStateKey(
+        overrideIsPlaying: Boolean?,
+        input: PipTransitionPolicy.PipEligibilityInput,
+        sanitizedRect: PipTransitionPolicy.RectBounds?
+    ): String {
+        val (w, h) = resolveVideoDimensions()
         val isMuted = ivsPlayer?.volume == 0f
         val isPlaying = overrideIsPlaying ?: (ivsPlayer?.state == Player.State.PLAYING)
-        val autoEnter = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && shouldAutoEnter(isPlaying)
-        return "$w:$h:$isMuted:$isPlaying:$autoEnter"
+        val autoEnter = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && PipTransitionPolicy.shouldArmAutoEnter(input)
+        return PipTransitionPolicy.buildPipStateKey(
+            videoWidth = w,
+            videoHeight = h,
+            isMuted = isMuted,
+            isPlaying = isPlaying,
+            autoEnter = autoEnter,
+            sanitizedRect = sanitizedRect
+        )
     }
 
-    private fun shouldAutoEnter(isPlaying: Boolean): Boolean {
-        val isTheatreMode = try { activity.fullscreenToggleManager.isTheatreMode } catch (_: Exception) { false }
-        return prefs.autoPipEnabled &&
-            !activity.playerManager.isAudioOnlyActive &&
-            !isTheatreMode &&
-            activity.binding.playerScreenContainer.visibility == View.VISIBLE &&
-            activity.currentChannel != null &&
-            isPlaying
+    private fun resolveVideoDimensions(): Pair<Int, Int> {
+        val quality = ivsPlayer?.quality
+        val qw = quality?.width ?: 0
+        val qh = quality?.height ?: 0
+        return if (qw > 0 && qh > 0) {
+            qw to qh
+        } else if (videoWidthHint > 0 && videoHeightHint > 0) {
+            videoWidthHint to videoHeightHint
+        } else {
+            0 to 0
+        }
+    }
+
+    private fun isPlayerViewAttachedAndVisible(): Boolean {
+        val binding = activity.binding
+        return binding.playerView.parent === binding.videoContainer &&
+            binding.playerView.visibility == View.VISIBLE
+    }
+
+    private fun isAnyFeedVisible(): Boolean {
+        val streamFeedVisible = try {
+            activity.streamFeedManager.isFeedVisible
+        } catch (_: Exception) {
+            false
+        }
+        val clipFeedVisible = try {
+            activity.clipFeedManager.isFeedVisible
+        } catch (_: Exception) {
+            false
+        }
+        return streamFeedVisible || clipFeedVisible
+    }
+
+    private fun isDragActive(): Boolean {
+        val dragToMini = try {
+            activity.dragToMiniPlayerManager.isDragToMiniActive
+        } catch (_: Exception) {
+            false
+        }
+        val miniDragging = try {
+            activity.miniPlayerManager.isDraggingMiniPlayer
+        } catch (_: Exception) {
+            false
+        }
+        return dragToMini || miniDragging
+    }
+
+    private fun computeSanitizedSourceRectHint(): PipTransitionPolicy.RectBounds? {
+        if (isEffectivelyInPip()) return null
+        val binding = activity.binding
+        val videoContainer = binding.videoContainer
+        val playerView = binding.playerView
+        val root = binding.root
+
+        val decorLoc = IntArray(2)
+        activity.window?.decorView?.getLocationOnScreen(decorLoc)
+
+        val containerVisibleRect = Rect()
+        val hasContainerRect = videoContainer.isShown && videoContainer.getGlobalVisibleRect(containerVisibleRect)
+        val containerBounds = if (hasContainerRect) {
+            PipTransitionPolicy.RectBounds(
+                left = containerVisibleRect.left,
+                top = containerVisibleRect.top,
+                right = containerVisibleRect.right,
+                bottom = containerVisibleRect.bottom
+            )
+        } else {
+            null
+        }
+
+        val isPlayerUnzoomed = kotlin.math.abs(playerView.scaleX - 1f) <= 0.01f &&
+            kotlin.math.abs(playerView.scaleY - 1f) <= 0.01f
+        val surfaceView = try {
+            activity.fullscreenToggleManager.findIvsSurfaceView(playerView)
+        } catch (_: Exception) {
+            null
+        }
+        val surfaceVisibleRect = Rect()
+        val hasLaidOutSurfaceRect = isPlayerUnzoomed &&
+            surfaceView != null &&
+            surfaceView.width > 0 &&
+            surfaceView.height > 0 &&
+            surfaceView.isShown &&
+            surfaceView.getGlobalVisibleRect(surfaceVisibleRect)
+        val surfaceBounds = if (hasLaidOutSurfaceRect) {
+            PipTransitionPolicy.intersectRects(
+                PipTransitionPolicy.RectBounds(
+                    left = surfaceVisibleRect.left,
+                    top = surfaceVisibleRect.top,
+                    right = surfaceVisibleRect.right,
+                    bottom = surfaceVisibleRect.bottom
+                ),
+                containerBounds
+            )
+        } else {
+            null
+        }
+
+        val candidate = surfaceBounds ?: containerBounds
+        val sanitized = PipTransitionPolicy.sanitizeSourceRectHint(
+            rect = candidate,
+            windowWidth = root.width,
+            windowHeight = root.height,
+            containerTranslationY = binding.playerScreenContainer.translationY,
+            videoScaleX = videoContainer.scaleX,
+            videoScaleY = videoContainer.scaleY,
+            isPlayerScreenVisible = binding.playerScreenContainer.visibility == View.VISIBLE,
+            isPlayerViewAttachedAndVisible = isPlayerViewAttachedAndVisible(),
+            isDragToMiniActive = isDragActive(),
+            isInPipMode = false,
+            windowOriginX = decorLoc[0],
+            windowOriginY = decorLoc[1],
+            minWindowShortEdgePx = minFullWindowShortEdgePx(),
+            playerScaleX = playerView.scaleX,
+            playerScaleY = playerView.scaleY
+        )
+        // When SurfaceView is actively laid out in non-FIT scale modes (ZOOM / FILL), its clamped
+        // visible rect already matches the exact on-screen video pixels without pillarbox bars.
+        if (surfaceBounds != null && playerView.resizeMode != com.amazonaws.ivs.player.ResizeMode.FIT) {
+            return sanitized
+        }
+        val (videoW, videoH) = resolveVideoDimensions()
+        val (ratioW, ratioH) = PipTransitionPolicy.computeAspectRatio(videoW, videoH)
+        return PipTransitionPolicy.fitSourceRectToAspectRatio(sanitized, ratioW, ratioH)
+    }
+
+    private fun buildEligibilityInput(
+        overrideIsPlaying: Boolean? = null,
+        isSourceRectValidOverride: Boolean? = null
+    ): PipTransitionPolicy.PipEligibilityInput {
+        val isTheatreMode = try {
+            activity.fullscreenToggleManager.isTheatreMode
+        } catch (_: Exception) {
+            false
+        }
+        val isMiniPlayer = try {
+            activity.miniPlayerManager.isMiniPlayerMode
+        } catch (_: Exception) {
+            false
+        }
+        val isPlaying = overrideIsPlaying ?: (ivsPlayer?.state == Player.State.PLAYING)
+        val isSourceRectValid = isSourceRectValidOverride ?: (computeSanitizedSourceRectHint() != null)
+        return PipTransitionPolicy.PipEligibilityInput(
+            pipSupported = isPipSupported(),
+            autoPipPrefEnabled = prefs.autoPipEnabled,
+            hasCurrentChannel = activity.currentChannel != null,
+            isStreamActive = activity.isStreamActive,
+            isStreamPlaying = isPlaying,
+            isAudioOnlyActive = activity.playerManager.isAudioOnlyActive,
+            isTheatreMode = isTheatreMode,
+            isErrorStateActive = activity.isErrorStateActive,
+            isPlayerScreenVisible = activity.binding.playerScreenContainer.visibility == View.VISIBLE,
+            isPlayerViewAttachedAndVisible = isPlayerViewAttachedAndVisible(),
+            isFeedVisible = isAnyFeedVisible(),
+            isDragToMiniActive = isDragActive(),
+            isMiniPlayerMode = isMiniPlayer,
+            isSourceRectValid = isSourceRectValid
+        )
     }
 
     /**
-     * Builds PiP parameters with remote actions.
+     * Builds PiP parameters with remote actions, sanitized sourceRectHint, and Android 12+ flags.
      */
     @RequiresApi(Build.VERSION_CODES.O)
-    fun getPipParams(overrideIsPlaying: Boolean? = null): android.app.PictureInPictureParams {
-        var quality = ivsPlayer?.quality
-        val width = quality?.width ?: 0
-        val height = quality?.height ?: 0
-        
-        val aspectRatio = if (width > 0 && height > 0) {
-             val ratio = width.toFloat() / height.toFloat()
-             // Clamp aspect ratio between 1/2.39 and 2.39/1 (Android Limits)
-             val minRatio = 1 / 2.39f
-             val maxRatio = 2.39f
-             
-             if (ratio < minRatio) {
-                 android.util.Rational(100, 239)
-             } else if (ratio > maxRatio) {
-                 android.util.Rational(239, 100)
-             } else {
-                 android.util.Rational(width, height)
-             }
-        } else {
-             android.util.Rational(16, 9)
-        }
+    fun getPipParams(
+        overrideIsPlaying: Boolean? = null,
+        precomputedSourceRect: PipTransitionPolicy.RectBounds? = null,
+        precomputedInput: PipTransitionPolicy.PipEligibilityInput? = null
+    ): android.app.PictureInPictureParams {
+        val (videoW, videoH) = resolveVideoDimensions()
+        val (ratioW, ratioH) = PipTransitionPolicy.computeAspectRatio(videoW, videoH)
+        val aspectRatio = android.util.Rational(ratioW, ratioH)
+
         val actions = mutableListOf<android.app.RemoteAction>()
 
         // 1. Mute Action
@@ -259,23 +537,33 @@ class PipManager(private val activity: MobilePlayerActivity) {
             .setAspectRatio(aspectRatio)
             .setActions(actions)
 
-        // Provide source rect hint from videoContainer ONLY before entering PiP (not while
-        // already shrunk inside PiP, which would feed stale mini-window coords to SystemUI).
-        if (!activity.isInPictureInPictureMode) {
-            val sourceRect = Rect()
-            if (activity.binding.videoContainer.getGlobalVisibleRect(sourceRect) && !sourceRect.isEmpty) {
-                builder.setSourceRectHint(sourceRect)
-            }
+        // Provide sanitized source rect hint ONLY before entering PiP (not while already shrunk
+        // inside PiP, and never when offscreen/animating/scaled/detached).
+        val sanitizedRect = if (!isEffectivelyInPip()) {
+            precomputedSourceRect ?: computeSanitizedSourceRectHint()
+        } else {
+            null
+        }
+        sanitizedRect?.let {
+            builder.setSourceRectHint(Rect(it.left, it.top, it.right, it.bottom))
         }
 
-        // Android 12+ (API 31): Always explicitly update auto-enter PiP so toggling autoPipEnabled
-        // off or entering Theatre Mode / Audio-Only takes effect immediately.
+        // Android 12+ (API 31): Keep seamless resize enabled for live video SurfaceView playback
+        // (false forces a non-video View-snapshot crossfade that drops SurfaceView hardware layers
+        // into a transparent PiP window when entering from side-chat/split layouts) and strictly
+        // sync setAutoEnterEnabled.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val autoEnter = shouldAutoEnter(isPlaying)
-            Log.d(TAG, "getPipParams: setAutoEnterEnabled($autoEnter)")
+            val input = precomputedInput ?: buildEligibilityInput(overrideIsPlaying, sanitizedRect != null)
+            val autoEnter = PipTransitionPolicy.shouldArmAutoEnter(input)
+            val seamlessResize = PipTransitionPolicy.shouldEnableSeamlessResize(
+                isVideoSurfaceActive = input.isPlayerViewAttachedAndVisible && !input.isAudioOnlyActive
+            )
+            lastAutoEnterArmed = autoEnter
+            Log.d(TAG, "getPipParams: setAutoEnterEnabled($autoEnter), seamless=$seamlessResize, sourceRect=$sanitizedRect")
             builder.setAutoEnterEnabled(autoEnter)
+            builder.setSeamlessResizeEnabled(seamlessResize)
         }
-        
+
         return builder.build()
     }
 }

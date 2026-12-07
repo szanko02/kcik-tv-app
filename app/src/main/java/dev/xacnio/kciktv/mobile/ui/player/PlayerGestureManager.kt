@@ -15,6 +15,8 @@ import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 
 class PlayerGestureManager(private val activity: MobilePlayerActivity) {
@@ -44,6 +46,43 @@ class PlayerGestureManager(private val activity: MobilePlayerActivity) {
         cancelEvent.action = MotionEvent.ACTION_CANCEL
         playerGestureDetector.onTouchEvent(cancelEvent)
         cancelEvent.recycle()
+    }
+
+    private fun isPointInVisibleView(view: View, rawX: Float, rawY: Float): Boolean {
+        if (view.visibility != View.VISIBLE || view.width <= 0 || view.height <= 0) return false
+        val location = IntArray(2)
+        view.getLocationOnScreen(location)
+        return rawX >= location[0] && rawX <= location[0] + view.width &&
+            rawY >= location[1] && rawY <= location[1] + view.height
+    }
+
+    private fun isPointOnOverlayElement(rawX: Float, rawY: Float): Boolean {
+        return isPointInVisibleView(activity.binding.chatOverlayContainer, rawX, rawY) ||
+            isPointInVisibleView(activity.binding.predictionContainer, rawX, rawY) ||
+            isPointInVisibleView(activity.binding.pinnedGiftsBlur, rawX, rawY)
+    }
+
+    private fun isPointInSideChat(rawX: Float, rawY: Float): Boolean {
+        return isPointInVisibleView(activity.binding.sideChatContainer, rawX, rawY)
+    }
+
+    private fun readTopSystemInsetsPx(): Pair<Int, Int> {
+        val rootInsets = ViewCompat.getRootWindowInsets(activity.binding.root)
+        val statusBarTopPx = rootInsets
+            ?.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.statusBars())
+            ?.top ?: 0
+        val cutoutTopPx = rootInsets
+            ?.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.displayCutout())
+            ?.top ?: 0
+        return statusBarTopPx to cutoutTopPx
+    }
+
+    private fun resolveScreenDimensions(): Pair<Int, Int> {
+        var screenWidth = activity.binding.root.width
+        var screenHeight = activity.binding.root.height
+        if (screenWidth == 0) screenWidth = activity.resources.displayMetrics.widthPixels
+        if (screenHeight == 0) screenHeight = activity.resources.displayMetrics.heightPixels
+        return screenWidth to screenHeight
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -117,21 +156,8 @@ class PlayerGestureManager(private val activity: MobilePlayerActivity) {
                     return false
                 }
 
-                // Helper function to check if tap is within a view's bounds
-                fun isTapOnView(view: View): Boolean {
-                    if (view.visibility != View.VISIBLE) return false
-                    val location = IntArray(2)
-                    view.getLocationOnScreen(location)
-                    val x = e.rawX
-                    val y = e.rawY
-                    return x >= location[0] && x <= location[0] + view.width &&
-                           y >= location[1] && y <= location[1] + view.height
-                }
-                
                 // Check if tap is on overlay elements (pinned message, prediction, poll, pinned gifts)
-                if (isTapOnView(activity.binding.chatOverlayContainer) ||
-                    isTapOnView(activity.binding.predictionContainer) ||
-                    isTapOnView(activity.binding.pinnedGiftsBlur)) {
+                if (isPointOnOverlayElement(e.rawX, e.rawY)) {
                     // Tap is on overlay element, don't toggle video overlay
                     return false
                 }
@@ -178,20 +204,12 @@ class PlayerGestureManager(private val activity: MobilePlayerActivity) {
                 val isLandscapeConfig = activity.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
                 val isFullscreen = activity.isFullscreen
                 val isSideChatVisible = activity.fullscreenToggleManager.isSideChatVisible
-                
-                // Use root width for accurate dimensions in split-screen/landscape
-                var screenWidth = activity.binding.root.width
-                var screenHeight = activity.binding.root.height
-                if (screenWidth == 0) screenWidth = activity.resources.displayMetrics.widthPixels
-                if (screenHeight == 0) {
-                    screenHeight = activity.resources.displayMetrics.heightPixels
-                }
-                
+
+                val (screenWidth, screenHeight) = resolveScreenDimensions()
                 val isVisualLandscape = screenWidth > screenHeight
                 val effectiveLandscape = isLandscapeConfig || isFullscreen || isVisualLandscape
-                
-                val edgeMargin = 24 * activity.resources.displayMetrics.density // Reduced to 24dp (minimal system edge)
-                
+                val density = activity.resources.displayMetrics.density
+
                 if (effectiveLandscape) {
                      android.util.Log.d("PlayerGesture", "onScroll: deltaX=$deltaX, deltaY=$deltaY, isSideChatVisible=$isSideChatVisible, effectiveLandscape=true (conf=$isLandscapeConfig, full=$isFullscreen, vis=$isVisualLandscape)")
                 }
@@ -216,26 +234,46 @@ class PlayerGestureManager(private val activity: MobilePlayerActivity) {
                         // Consume horizontal moves anyway to block overlay tap
                         return true
                     } else if (kotlin.math.abs(deltaY) > kotlin.math.abs(deltaX) * 1.1) {
-                        // Vertical Swipe
-                        
-                        // Swipe Down -> Exit Fullscreen if in fullscreen
-                        if (deltaY > 50) {
-                            // Helper to ignore top edge swipe (Notification Shade)
-                            if (e1.rawY < edgeMargin) {
+                        // Vertical Swipe -> Exit Fullscreen if eligible
+                        if (deltaY > 0) {
+                            val (statusBarTopPx, cutoutTopPx) = readTopSystemInsetsPx()
+                            if (FullscreenSwipeGesturePolicy.isWithinSystemTopGuard(
+                                    startRawY = e1.rawY,
+                                    density = density,
+                                    statusBarTopInsetPx = statusBarTopPx,
+                                    cutoutTopInsetPx = cutoutTopPx
+                                )
+                            ) {
                                 return false
                             }
 
-                            // Block Swipe Down in Theatre Mode
-                            if (activity.fullscreenToggleManager.isTheatreMode) {
+                            if (activity.fullscreenToggleManager.isTheatreMode &&
+                                deltaY >= FullscreenSwipeGesturePolicy.scrollExitThresholdPx(density)
+                            ) {
                                 return true
                             }
-                            
-                            if (isFullscreen) {
-                                 activity.fullscreenToggleManager.exitFullscreen()
-                                 return true
+
+                            val touchStartedOnSideChat = isTouchOnSideChat || isPointInSideChat(e1.rawX, e1.rawY)
+                            if (FullscreenSwipeGesturePolicy.shouldExitOnScroll(
+                                    mode = activity.prefs.fullscreenSwipeDownMode,
+                                    startRawY = e1.rawY,
+                                    deltaX = deltaX,
+                                    deltaY = deltaY,
+                                    density = density,
+                                    screenHeightPx = screenHeight,
+                                    statusBarTopInsetPx = statusBarTopPx,
+                                    cutoutTopInsetPx = cutoutTopPx,
+                                    isFullscreen = isFullscreen,
+                                    isTheatreMode = activity.fullscreenToggleManager.isTheatreMode,
+                                    isTouchOnSideChat = touchStartedOnSideChat,
+                                    isZoomed = activity.videoZoomController.isZoomed
+                                )
+                            ) {
+                                activity.fullscreenToggleManager.exitFullscreen()
+                                return true
                             }
                         }
-                        
+
                         // Swipe Up -> Go Back (Close Player)
                         if (deltaY < -50 && !isFullscreen && !effectiveLandscape) {
                              activity.onBackPressedDispatcher.onBackPressed()
@@ -245,26 +283,23 @@ class PlayerGestureManager(private val activity: MobilePlayerActivity) {
                 }
                 return false
             }
-            
+
             override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
                  if (isPinching || blockSingleFingerUntilUp) return false
                  if (!isTouchOnSideChat && activity.videoZoomController.isZoomed) return true
                  if (e1 == null) return false
-                 
+
                  val deltaX = e2.rawX - e1.rawX
                  val deltaY = e2.rawY - e1.rawY
-                 
+
                  val isLandscapeConfig = activity.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
                  val isFullscreen = activity.isFullscreen
-                 
-                 var screenWidth = activity.binding.root.width
-                 var screenHeight = activity.binding.root.height
-                 if (screenWidth == 0) screenWidth = activity.resources.displayMetrics.widthPixels
-                 if (screenHeight == 0) screenHeight = activity.resources.displayMetrics.heightPixels
-                 
+
+                 val (screenWidth, screenHeight) = resolveScreenDimensions()
                  val isVisualLandscape = screenWidth > screenHeight
                  val effectiveLandscape = isLandscapeConfig || isFullscreen || isVisualLandscape
-                 
+                 val density = activity.resources.displayMetrics.density
+
                  if (effectiveLandscape) {
                      android.util.Log.d("PlayerGesture", "onFling: deltaX=$deltaX, deltaY=$deltaY, effectiveLandscape=true")
                  }
@@ -287,41 +322,46 @@ class PlayerGestureManager(private val activity: MobilePlayerActivity) {
                      }
                  }
 
-                 // Helper function to check if gesture started on overlay elements
-                 fun isOnOverlayElement(): Boolean {
-                     fun checkView(view: View): Boolean {
-                         if (view.visibility != View.VISIBLE) return false
-                         val location = IntArray(2)
-                         view.getLocationOnScreen(location)
-                         val x = e1.rawX
-                         val y = e1.rawY
-                         return x >= location[0] && x <= location[0] + view.width &&
-                                y >= location[1] && y <= location[1] + view.height
-                     }
-                     return checkView(activity.binding.chatOverlayContainer) ||
-                            checkView(activity.binding.predictionContainer) ||
-                            checkView(activity.binding.pinnedGiftsBlur)
-                 }
-                 
                  // Don't handle fling if it started on overlay elements (except side chat which we handle above)
-                 if (isOnOverlayElement()) return false
-                 
-                 // Swipe Down (Vertical > Horizontal, Downwards) to Open Profile
-                 // Swipe Down (Vertical > Horizontal, Downwards)
-                 // Ignore if starting from top edge (Notification Shade)
-                 val topEdgeMargin = 24 * activity.resources.displayMetrics.density
-                 if (e1.rawY < topEdgeMargin) {
+                 if (isPointOnOverlayElement(e1.rawX, e1.rawY)) return false
+
+                 // Ignore if starting from top system edge (Notification Shade / Cutout)
+                 val (statusBarTopPx, cutoutTopPx) = readTopSystemInsetsPx()
+                 if (FullscreenSwipeGesturePolicy.isWithinSystemTopGuard(
+                         startRawY = e1.rawY,
+                         density = density,
+                         statusBarTopInsetPx = statusBarTopPx,
+                         cutoutTopInsetPx = cutoutTopPx
+                     )
+                 ) {
                      return false
                  }
-                 
-                 if (kotlin.math.abs(deltaY) > kotlin.math.abs(deltaX) && deltaY > 150 && kotlin.math.abs(velocityY) > 100) {
-                      // Block Swipe Down in Theatre Mode
+
+                 if (kotlin.math.abs(deltaY) > kotlin.math.abs(deltaX) &&
+                     deltaY >= FullscreenSwipeGesturePolicy.flingExitThresholdPx(density) &&
+                     kotlin.math.abs(velocityY) > FullscreenSwipeGesturePolicy.FLING_MIN_VELOCITY_PX_PER_SEC
+                 ) {
                       if (activity.fullscreenToggleManager.isTheatreMode) {
                           return true
                       }
 
-                      // If Fullscreen, exit fullscreen
-                      if (activity.isFullscreen) {
+                      val touchStartedOnSideChat = isTouchOnSideChat || isPointInSideChat(e1.rawX, e1.rawY)
+                      if (FullscreenSwipeGesturePolicy.shouldExitOnFling(
+                              mode = activity.prefs.fullscreenSwipeDownMode,
+                              startRawY = e1.rawY,
+                              deltaX = deltaX,
+                              deltaY = deltaY,
+                              velocityY = velocityY,
+                              density = density,
+                              screenHeightPx = screenHeight,
+                              statusBarTopInsetPx = statusBarTopPx,
+                              cutoutTopInsetPx = cutoutTopPx,
+                              isFullscreen = isFullscreen,
+                              isTheatreMode = activity.fullscreenToggleManager.isTheatreMode,
+                              isTouchOnSideChat = touchStartedOnSideChat,
+                              isZoomed = activity.videoZoomController.isZoomed
+                          )
+                      ) {
                           activity.fullscreenToggleManager.exitFullscreen()
                           return true
                       }

@@ -63,7 +63,10 @@ class MobilePlayerBroadcastManager(private val activity: MobilePlayerActivity) {
                     activity.updateMediaSessionState()
                 }
                 activity.CONTROL_TYPE_AUDIO_ONLY -> {
-                    activity.isExplicitAudioSwitch = true // Prevent stopping when exiting PiP via this action
+                    val inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity.isInPictureInPictureMode
+                    if (inPip) {
+                        activity.isExplicitAudioSwitch = true // Prevent stopping when exiting PiP via this action
+                    }
                     activity.isBackgroundAudioEnabled = true
                     activity.showNotification(true) // Start foreground service before going to background, enforce ongoing
                     activity.moveTaskToBack(true)

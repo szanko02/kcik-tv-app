@@ -17,6 +17,7 @@ import dev.xacnio.kciktv.shared.util.CryptoManager
 import dev.xacnio.kciktv.shared.util.SupportedLanguages
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
 import dev.xacnio.kciktv.R
+import dev.xacnio.kciktv.mobile.ui.player.FullscreenSwipeGesturePolicy
 import dev.xacnio.kciktv.mobile.ui.player.PlayerOrientationPolicy
 import dev.xacnio.kciktv.mobile.ui.player.VideoCutoutScalingPolicy
 import dev.xacnio.kciktv.shared.ui.adapter.ChatSizingMath
@@ -1150,6 +1151,15 @@ class AppPreferences(private val context: Context) {
         get() = prefs.getBoolean("video_pinch_to_zoom_enabled", true)
         set(value) = prefs.edit().putBoolean("video_pinch_to_zoom_enabled", value).apply()
 
+    var fullscreenSwipeDownMode: String
+        get() = FullscreenSwipeGesturePolicy.normalizeMode(
+            prefs.getString("fullscreen_swipe_down_mode", FullscreenSwipeGesturePolicy.MODE_ALL)
+        )
+        set(value) = prefs.edit().putString(
+            "fullscreen_swipe_down_mode",
+            FullscreenSwipeGesturePolicy.normalizeMode(value)
+        ).apply()
+
     var uiMode: String
         get() = TvModeRoutingPolicy.normalizeUiMode(
             prefs.getString("ui_mode", UI_MODE_AUTO)
@@ -1255,6 +1265,7 @@ class AppPreferences(private val context: Context) {
         out["draw_under_cutout"] = drawUnderCutout
         out["fullscreen_resize_mode"] = fullscreenResizeMode
         out["video_pinch_to_zoom_enabled"] = videoPinchToZoomEnabled
+        out["fullscreen_swipe_down_mode"] = fullscreenSwipeDownMode
         out["zap_delay"] = zapDelay
         out["noise_reduction_level"] = noiseReductionLevel
         out["eq_bass_gain"] = eqBassGain
@@ -1437,6 +1448,7 @@ class AppPreferences(private val context: Context) {
                 "draw_under_cutout" -> asBool(rawValue)?.let { drawUnderCutout = it; applied++ }
                 "fullscreen_resize_mode" -> asStr(rawValue)?.let { fullscreenResizeMode = it; applied++ }
                 "video_pinch_to_zoom_enabled" -> asBool(rawValue)?.let { videoPinchToZoomEnabled = it; applied++ }
+                "fullscreen_swipe_down_mode" -> asStr(rawValue)?.takeIf { it.isNotBlank() }?.let { fullscreenSwipeDownMode = it; applied++ }
                 "zap_delay" -> asInt(rawValue)?.takeIf { it in 0..5000 }?.let { zapDelay = it; applied++ }
                 "noise_reduction_level" -> asInt(rawValue)?.let { noiseReductionLevel = it; applied++ }
                 "eq_bass_gain" -> asFloat(rawValue)?.takeIf { it in -24f..24f }?.let { eqBassGain = it; applied++ }

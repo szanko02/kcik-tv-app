@@ -613,6 +613,7 @@ class BrowseManager(private val activity: MobilePlayerActivity) {
         binding.channelProfileContainer.root.visibility = View.GONE
         if (!activity.miniPlayerManager.isMiniPlayerMode) {
             binding.playerScreenContainer.visibility = View.GONE
+            activity.updatePiPUi()
         }
         activity.updateNavigationBarColor(false) // Transparent for browse screen
         activity.isHomeScreenVisible = false

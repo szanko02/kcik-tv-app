@@ -17,11 +17,14 @@ import android.os.Build
 import android.transition.AutoTransition
 import android.transition.TransitionManager
 import android.util.Log
+import android.view.Gravity
 import android.view.MotionEvent
+import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.animation.AccelerateDecelerateInterpolator
+import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.view.ViewCompat
@@ -55,6 +58,12 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
     private var isInPipLayout = false
     private var savedVideoParams: ConstraintLayout.LayoutParams? = null
     private var savedResizeMode: com.amazonaws.ivs.player.ResizeMode? = null
+    private var pipPlayerViewLayoutListener: View.OnLayoutChangeListener? = null
+    private var pipSurfaceViewRef: SurfaceView? = null
+    private var pipSurfaceViewLayoutListener: View.OnLayoutChangeListener? = null
+    private var pipPostLayoutSyncRunnable: Runnable? = null
+    private var pipFlushFrame1Runnable: Runnable? = null
+    private var pipFlushFrame2Runnable: Runnable? = null
 
     private data class HorizontalPadding(val left: Int, val right: Int)
     private var baseVideoTopBarPadding: HorizontalPadding? = null
@@ -64,7 +73,7 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
     private var isFullscreenScaleButtonWired = false
 
     private val isInPipModeCompat: Boolean
-        get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity.isInPictureInPictureMode
+        get() = isInPipLayout || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity.isInPictureInPictureMode)
 
     private val isMiniPlayerCompat: Boolean
         get() = try {
@@ -187,9 +196,9 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         if (!changed) return@OnLayoutChangeListener
         lastObservedParentWidth = newW
         lastObservedParentHeight = newH
-        if (isSideChatVisible && !isDraggingDivider) {
+        if (isSideChatVisible && !isDraggingDivider && !isInPipModeCompat) {
             v.post {
-                if (isSideChatVisible && !isDraggingDivider) {
+                if (isSideChatVisible && !isDraggingDivider && !isInPipModeCompat) {
                     applySideChatLayout()
                     refreshPlayerWindowInsets()
                 }
@@ -853,14 +862,26 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         params.endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
         binding.videoContainer.layoutParams = params
 
+        if (isInPipModeCompat) {
+            chat.visibility = View.GONE
+            binding.actionBar.visibility = View.GONE
+        }
+
         // Restore all overlay backgrounds, text shadows, control insets, and resize mode
         applyChatOverlayAppearance()
         refreshPlayerWindowInsets()
         applyEffectiveVideoResizeMode()
-        ViewCompat.requestApplyInsets(binding.chatContainer)
+        if (!isInPipModeCompat) {
+            ViewCompat.requestApplyInsets(binding.chatContainer)
+        }
 
         // Restore Chat Rules Container to default
         activity.chatRulesManager.updateContainer(activity.binding.bottomSheetCoordinator)
+        if (!isInPipModeCompat) {
+            binding.videoContainer.post {
+                if (!isInPipModeCompat) activity.updatePiPUi()
+            }
+        }
     }
 
     /**
@@ -2115,7 +2136,7 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
      * @param fromConfigChange True when triggered by an OS orientation configuration change
      *                         (physical tilt), false when triggered manually by button/gesture.
      */
-    fun enterFullscreen(fromConfigChange: Boolean = false) {
+    fun enterFullscreen(fromConfigChange: Boolean = false, animate: Boolean = true) {
         pendingPortraitExitFallback?.let { binding.root.removeCallbacks(it) }
         pendingPortraitExitFallback = null
 
@@ -2129,7 +2150,7 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         val isTablet = activity.isTabletOrLargeWindow()
         val isCurrentlyLandscape = activity.resources.configuration.orientation ==
                 android.content.res.Configuration.ORIENTATION_LANDSCAPE
-        if (isTablet || isCurrentlyLandscape) {
+        if (animate && (isTablet || isCurrentlyLandscape)) {
             runFullscreenLayoutTransition(entering = true)
         }
 
@@ -2191,6 +2212,9 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
 
         applyDisplayCutoutMode()
         applyEffectiveVideoResizeMode()
+        binding.videoContainer.post {
+            if (!isInPipModeCompat) activity.updatePiPUi()
+        }
     }
 
     /**
@@ -2299,6 +2323,9 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         ViewCompat.requestApplyInsets(binding.playerScreenContainer)
         applyEffectiveVideoResizeMode()
         activity.playerManager.updateAudioOnlyVisual(activity.playerManager.isAudioOnlyActive)
+        binding.videoContainer.post {
+            if (!isInPipModeCompat) activity.updatePiPUi()
+        }
 
         binding.root.post {
             transitionTargets.forEachIndexed { i, v -> v.layoutTransition = savedTransitions[i] }
@@ -2355,6 +2382,11 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
     }
 
     fun applyDisplayCutoutMode() {
+        // Never mutate window.attributes.layoutInDisplayCutoutMode while entering or inside PiP:
+        // transitioning ALWAYS/NEVER -> DEFAULT mid-PiP triggers an extra synchronous
+        // IWindowSession.relayout() BLAST transaction during 90° -> 0° fixed-rotation PiP entry.
+        // Cutout mode is restored cleanly on PiP exit via onExitPipMode() / restoreUiFromPip().
+        if (isInPipModeCompat) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val isFullscreen = activity.isFullscreen
             val useCutout = VideoCutoutScalingPolicy.shouldDrawUnderCutout(
@@ -2368,7 +2400,7 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
                 useCutout ->
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                isFullscreen && !isTheatreMode ->
+                !isInPipModeCompat && isFullscreen && !isTheatreMode ->
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER
                 else ->
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
@@ -2410,6 +2442,21 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
             desiredInset.coerceAtMost(maxTopBarInset)
         } else {
             sideChatOverlayRightInset
+        }
+
+        if (isInPipModeCompat) {
+            if (playerScreenView.paddingLeft != 0 ||
+                playerScreenView.paddingTop != 0 ||
+                playerScreenView.paddingRight != 0 ||
+                playerScreenView.paddingBottom != 0
+            ) {
+                playerScreenView.setPadding(0, 0, 0, 0)
+            }
+            applyHorizontalPadding(binding.videoTopBar, topBarBase.left, topBarBase.right)
+            applyHorizontalPadding(binding.videoOverlay, overlayBase.left, overlayBase.right)
+            applyHorizontalPadding(binding.playPauseOverlay, playPauseBase.left, playPauseBase.right)
+            applyHorizontalPadding(binding.sideChatContainer, sideChatBase.left, sideChatBase.right)
+            return
         }
 
         if (activity.isFullscreen && !isTheatreMode) {
@@ -2520,6 +2567,11 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         if (binding.playerView.resizeMode != targetResizeMode) {
             binding.playerView.resizeMode = targetResizeMode
         }
+        if (isInPip) {
+            if (syncIvsSurfaceViewForPip()) {
+                forcePipHardwareUiBufferFlush()
+            }
+        }
 
         val showScaleButton = VideoCutoutScalingPolicy.shouldShowScaleControls(
             isFullscreen = isFullscreen,
@@ -2547,6 +2599,9 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         activity.videoZoomController.resetZoom(animate = false)
         prefs.fullscreenResizeMode = mode.prefValue
         applyEffectiveVideoResizeMode()
+        binding.playerView.post {
+            if (!isInPipModeCompat) activity.updatePiPUi()
+        }
         if (showFeedback) {
             val labelRes = when (mode) {
                 VideoScaleMode.FIT -> R.string.video_scale_fit
@@ -2716,6 +2771,9 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         refreshPlayerWindowInsets()
         applyEffectiveVideoResizeMode()
         ViewCompat.requestApplyInsets(binding.chatContainer)
+        binding.videoContainer.post {
+            if (!isInPipModeCompat) activity.updatePiPUi()
+        }
 
         val videoParams = binding.videoContainer.layoutParams as ConstraintLayout.LayoutParams
         if (useTransparentOverlay) {
@@ -3010,14 +3068,255 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
                 refreshPlayerWindowInsets()
                 applyEffectiveVideoResizeMode()
                 ViewCompat.requestApplyInsets(binding.chatContainer)
+                if (!isInPipModeCompat) {
+                    binding.videoContainer.post {
+                        if (!isInPipModeCompat) activity.updatePiPUi()
+                    }
+                }
             }
         })
         
         activeSideChatAnimator = animator
         animator.start()
     }
+    internal fun findIvsSurfaceView(root: View = binding.playerView): SurfaceView? {
+        if (root is SurfaceView) return root
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                findIvsSurfaceView(root.getChildAt(i))?.let { return it }
+            }
+        }
+        return null
+    }
+
+    /**
+     * Overrides Amazon IVS `PlayerView`'s hardcoded positive-pixel `SurfaceView` `LayoutParams`
+     * (set by `ResizeMode.setLayoutParams`, e.g. `1920x1080` from Fullscreen) back to
+     * `MATCH_PARENT x MATCH_PARENT` (`Gravity.CENTER`) so `FrameLayout` measures and positions
+     * `SurfaceView` at `(0, 0 - pipW, pipH)` on Frame 1 of the PiP BLAST sync instead of
+     * offsetting it off-screen at `(-665, -374)` -> `(-223, 1196)`.
+     */
+    internal fun syncIvsSurfaceViewForPip(): Boolean {
+        val surfaceView = findIvsSurfaceView() ?: return false
+        if (surfaceView.translationX != 0f) surfaceView.translationX = 0f
+        if (surfaceView.translationY != 0f) surfaceView.translationY = 0f
+        if (surfaceView.scaleX != 1f) surfaceView.scaleX = 1f
+        if (surfaceView.scaleY != 1f) surfaceView.scaleY = 1f
+
+        val lp = surfaceView.layoutParams as? FrameLayout.LayoutParams
+        val needsLpReset = lp == null ||
+            lp.width != ViewGroup.LayoutParams.MATCH_PARENT ||
+            lp.height != ViewGroup.LayoutParams.MATCH_PARENT ||
+            lp.gravity != Gravity.CENTER ||
+            lp.leftMargin != 0 ||
+            lp.topMargin != 0 ||
+            lp.rightMargin != 0 ||
+            lp.bottomMargin != 0
+        if (needsLpReset) {
+            surfaceView.layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Gravity.CENTER
+            )
+        }
+
+        val pw = binding.playerView.width
+        val ph = binding.playerView.height
+        val boundsDesynced = pw > 0 && ph > 0 && (
+            surfaceView.left != 0 ||
+                surfaceView.top != 0 ||
+                surfaceView.right != pw ||
+                surfaceView.bottom != ph
+            )
+        if (needsLpReset || boundsDesynced) {
+            surfaceView.requestLayout()
+            binding.playerView.requestLayout()
+        }
+        return needsLpReset || boundsDesynced
+    }
+
+    /**
+     * Schedules a 2-frame HardwareUI display-list mutation (`0xFF010101` -> `Color.BLACK`) so
+     * `SkiaPipeline` records a non-empty UI draw (`didProduceBuffer = true`) and flushes
+     * `RenderNode.PositionUpdateListener.positionChanged` for `SurfaceView` to `SurfaceFlinger`,
+     * even after IVS `PlayerView$2` or `360p` ABR post-layout adjustments in paused PiP.
+     */
+    internal fun forcePipHardwareUiBufferFlush() {
+        if (!isInPipModeCompat) return
+        val container = binding.playerScreenContainer
+        pipFlushFrame1Runnable?.let { container.removeCallbacks(it) }
+        pipFlushFrame2Runnable?.let { container.removeCallbacks(it) }
+
+        val frame2 = Runnable {
+            pipFlushFrame2Runnable = null
+            if (!isInPipModeCompat || activity.isFinishing || activity.isDestroyed) return@Runnable
+            container.setBackgroundColor(Color.BLACK)
+            container.invalidate()
+        }
+        val frame1 = Runnable {
+            pipFlushFrame1Runnable = null
+            if (!isInPipModeCompat || activity.isFinishing || activity.isDestroyed) return@Runnable
+            container.setBackgroundColor(0xFF010101.toInt())
+            container.invalidate()
+            pipFlushFrame2Runnable = frame2
+            container.postOnAnimation(frame2)
+        }
+        pipFlushFrame1Runnable = frame1
+        container.postOnAnimation(frame1)
+    }
+
+    private fun cancelPipHardwareUiBufferFlush() {
+        val container = binding.playerScreenContainer
+        val hadPending = pipFlushFrame1Runnable != null || pipFlushFrame2Runnable != null
+        pipFlushFrame1Runnable?.let { container.removeCallbacks(it) }
+        pipFlushFrame1Runnable = null
+        pipFlushFrame2Runnable?.let { container.removeCallbacks(it) }
+        pipFlushFrame2Runnable = null
+        if (hadPending) {
+            container.setBackgroundColor(Color.BLACK)
+        }
+    }
+
+    private fun attachPipSurfaceSyncGuards() {
+        if (pipPlayerViewLayoutListener == null) {
+            val playerListener = View.OnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+                if (!isInPipModeCompat) return@OnLayoutChangeListener
+                val boundsChanged = left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom
+                val sv = findIvsSurfaceView()
+                val queueTarget: View = sv ?: binding.playerView
+                pipPostLayoutSyncRunnable?.let { queueTarget.removeCallbacks(it) }
+                val postSync = Runnable {
+                    pipPostLayoutSyncRunnable = null
+                    if (!isInPipModeCompat || activity.isFinishing || activity.isDestroyed) return@Runnable
+                    syncIvsSurfaceViewForPip()
+                    forcePipHardwareUiBufferFlush()
+                }
+                pipPostLayoutSyncRunnable = postSync
+                queueTarget.post(postSync)
+                if (boundsChanged) {
+                    forcePipHardwareUiBufferFlush()
+                }
+            }
+            pipPlayerViewLayoutListener = playerListener
+            binding.playerView.addOnLayoutChangeListener(playerListener)
+        }
+
+        val sv = findIvsSurfaceView()
+        if (sv != null && (pipSurfaceViewRef !== sv || pipSurfaceViewLayoutListener == null)) {
+            pipSurfaceViewLayoutListener?.let { oldListener ->
+                pipSurfaceViewRef?.removeOnLayoutChangeListener(oldListener)
+            }
+            val surfaceListener = View.OnLayoutChangeListener { v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+                if (!isInPipModeCompat) return@OnLayoutChangeListener
+                val boundsChanged = left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom
+                val lp = v.layoutParams as? FrameLayout.LayoutParams
+                val hasFixedOrNonCenteredLp = lp == null ||
+                    lp.width != ViewGroup.LayoutParams.MATCH_PARENT ||
+                    lp.height != ViewGroup.LayoutParams.MATCH_PARENT ||
+                    lp.gravity != Gravity.CENTER ||
+                    lp.leftMargin != 0 ||
+                    lp.topMargin != 0 ||
+                    lp.rightMargin != 0 ||
+                    lp.bottomMargin != 0
+                val pw = binding.playerView.width
+                val ph = binding.playerView.height
+                val misaligned = pw > 0 && ph > 0 && (
+                    left != 0 ||
+                        top != 0 ||
+                        (right - left) != pw ||
+                        (bottom - top) != ph
+                    )
+                if (hasFixedOrNonCenteredLp || misaligned) {
+                    pipPostLayoutSyncRunnable?.let { v.removeCallbacks(it) }
+                    val postSync = Runnable {
+                        pipPostLayoutSyncRunnable = null
+                        if (!isInPipModeCompat || activity.isFinishing || activity.isDestroyed) return@Runnable
+                        syncIvsSurfaceViewForPip()
+                        forcePipHardwareUiBufferFlush()
+                    }
+                    pipPostLayoutSyncRunnable = postSync
+                    v.post(postSync)
+                } else if (boundsChanged) {
+                    forcePipHardwareUiBufferFlush()
+                }
+            }
+            pipSurfaceViewRef = sv
+            pipSurfaceViewLayoutListener = surfaceListener
+            sv.addOnLayoutChangeListener(surfaceListener)
+        }
+    }
+
+    private fun detachPipSurfaceSyncGuards() {
+        pipPostLayoutSyncRunnable?.let { runnable ->
+            pipSurfaceViewRef?.removeCallbacks(runnable)
+            binding.playerView.removeCallbacks(runnable)
+        }
+        pipPostLayoutSyncRunnable = null
+        pipPlayerViewLayoutListener?.let { listener ->
+            binding.playerView.removeOnLayoutChangeListener(listener)
+        }
+        pipPlayerViewLayoutListener = null
+        pipSurfaceViewLayoutListener?.let { listener ->
+            pipSurfaceViewRef?.removeOnLayoutChangeListener(listener)
+        }
+        pipSurfaceViewLayoutListener = null
+        pipSurfaceViewRef = null
+    }
+
+    internal fun cleanupPipSurfaceSync() {
+        detachPipSurfaceSyncGuards()
+        cancelPipHardwareUiBufferFlush()
+    }
+
+    private fun applyPipVideoContainerLayout() {
+        binding.playerScreenContainer.setPadding(0, 0, 0, 0)
+        // Disable VideoZoomController's outline clipping while in PiP so SurfaceView's hardware
+        // layer is never clipped/desynced when transitioning from split-screen side chat to PiP.
+        binding.videoContainer.clipToOutline = false
+        binding.videoContainer.visibility = View.VISIBLE
+        binding.playerView.resizeMode = com.amazonaws.ivs.player.ResizeMode.FIT
+        syncIvsSurfaceViewForPip()
+        attachPipSurfaceSyncGuards()
+        forcePipHardwareUiBufferFlush()
+
+        // Assign a fresh ConstraintLayout.LayoutParams to guarantee zero stale split-screen
+        // constraints (endToStart, resolved edges, gone margins, or dimensionRatio).
+        val params = ConstraintLayout.LayoutParams(
+            ConstraintLayout.LayoutParams.MATCH_CONSTRAINT,
+            ConstraintLayout.LayoutParams.MATCH_CONSTRAINT
+        ).apply {
+            dimensionRatio = null
+            matchConstraintPercentWidth = 1f
+            matchConstraintPercentHeight = 1f
+            matchConstraintDefaultWidth = ConstraintLayout.LayoutParams.MATCH_CONSTRAINT_SPREAD
+            matchConstraintDefaultHeight = ConstraintLayout.LayoutParams.MATCH_CONSTRAINT_SPREAD
+            setMargins(0, 0, 0, 0)
+            marginStart = 0
+            marginEnd = 0
+            topToTop = ConstraintLayout.LayoutParams.PARENT_ID
+            bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID
+            startToStart = ConstraintLayout.LayoutParams.PARENT_ID
+            endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
+            endToStart = ConstraintLayout.LayoutParams.UNSET
+            verticalBias = 0.5f
+            horizontalBias = 0.5f
+        }
+        binding.videoContainer.layoutParams = params
+        binding.videoContainer.requestLayout()
+        binding.playerView.requestLayout()
+    }
+
     fun onEnterPipMode() {
-        if (isInPipLayout) return
+        pendingPortraitExitFallback?.let { binding.root.removeCallbacks(it) }
+        pendingPortraitExitFallback = null
+
+        if (isInPipLayout) {
+            // Re-sync layout, cutout, insets, and resize mode once activity.isInPictureInPictureMode becomes true
+            applyPipVideoContainerLayout()
+            applyDisplayCutoutMode()
+            applyEffectiveVideoResizeMode()
+            return
+        }
         isInPipLayout = true
         activity.videoZoomController.resetZoom(animate = false)
 
@@ -3054,41 +3353,19 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
              binding.predictionContainer.visibility = View.GONE
         }
 
-        // 4. Force FIT Mode and FILL PARENT for PiP Window
-        binding.playerView.resizeMode = com.amazonaws.ivs.player.ResizeMode.FIT
-        
-        val params = binding.videoContainer.layoutParams as ConstraintLayout.LayoutParams
-        params.width = ConstraintLayout.LayoutParams.MATCH_PARENT
-        params.height = ConstraintLayout.LayoutParams.MATCH_PARENT
-        
-        // Clear all constraints that might limit size or aspect ratio
-        params.dimensionRatio = null 
-        params.matchConstraintPercentWidth = 1f
-        params.matchConstraintPercentHeight = 1f
-        params.matchConstraintDefaultWidth = ConstraintLayout.LayoutParams.MATCH_CONSTRAINT_SPREAD
-        params.matchConstraintDefaultHeight = ConstraintLayout.LayoutParams.MATCH_CONSTRAINT_SPREAD
-        
-        params.setMargins(0, 0, 0, 0)
-        params.topToTop = ConstraintLayout.LayoutParams.PARENT_ID
-        params.bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID
-        params.startToStart = ConstraintLayout.LayoutParams.PARENT_ID
-        params.endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
-        params.endToStart = ConstraintLayout.LayoutParams.UNSET
-        
-        // Center it
-        params.verticalBias = 0.5f 
-        params.horizontalBias = 0.5f
-        
-        binding.videoContainer.layoutParams = params
+        // 4. Force FIT Mode, zero container padding, and fill PiP Window cleanly
+        applyPipVideoContainerLayout()
         applyDisplayCutoutMode()
         applyEffectiveVideoResizeMode()
     }
 
-    fun onExitPipMode() {
+    fun onExitPipMode(restoreSavedVideoParams: Boolean = true) {
         if (!isInPipLayout) return
         isInPipLayout = false
+        detachPipSurfaceSyncGuards()
+        cancelPipHardwareUiBufferFlush()
 
-        val isTablet = activity.resources.getBoolean(R.bool.is_tablet)
+        val isTablet = activity.isTabletOrLargeWindow()
         val isPortrait = activity.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
         if (isTablet && isSideChatVisible && activity.vodManager.currentPlaybackMode == VodManager.PlaybackMode.LIVE) {
             binding.actionBar.visibility = View.VISIBLE
@@ -3097,7 +3374,7 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
             binding.infoPanel.visibility = View.VISIBLE
         }
         
-        // 1. Restore Theatre Specifics
+        // 1. Restore Theatre Specifics in-place (avoids double exit/re-enter flicker)
         if (isTheatreMode) {
              theatreTopBar?.visibility = View.VISIBLE
              binding.theatreBackground.visibility = View.VISIBLE
@@ -3118,21 +3395,37 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
              if (activity.chatStateManager.currentPrediction != null) {
                  binding.predictionContainer.visibility = View.VISIBLE
              }
+             activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+             val windowInsetsController = WindowInsetsControllerCompat(activity.window, activity.window.decorView)
+             windowInsetsController.hide(WindowInsetsCompat.Type.statusBars())
+             windowInsetsController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+             activity.updateNavigationBarColor(true)
         }
         
         // 2. Restore Video Layout & ResizeMode
         savedResizeMode?.let {
             binding.playerView.resizeMode = it
         }
-        savedVideoParams?.let {
-            binding.videoContainer.layoutParams = it
+        if (restoreSavedVideoParams || isTheatreMode) {
+            savedVideoParams?.let {
+                binding.videoContainer.layoutParams = it
+            }
         }
         
         // Clear saved state
         savedVideoParams = null
         savedResizeMode = null
         applyDisplayCutoutMode()
+        refreshPlayerWindowInsets()
         applyEffectiveVideoResizeMode()
+        ViewCompat.requestApplyInsets(binding.playerScreenContainer)
+        binding.playerView.post {
+            if (!isInPipModeCompat && !activity.isFinishing && !activity.isDestroyed) {
+                applyEffectiveVideoResizeMode()
+                val mode = binding.playerView.resizeMode
+                binding.playerView.resizeMode = mode
+            }
+        }
     }
     
     /**

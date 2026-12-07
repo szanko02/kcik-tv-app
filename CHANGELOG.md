@@ -6,6 +6,19 @@
 
 ## [Unreleased]
 
+## [2.6.7] - 2026-12-07
+
+### Добавлено
+- **Настройка сворачивания полноэкранного режима свайпом вниз:** Вынесена политика `FullscreenSwipeGesturePolicy` (+ юнит-тесты `FullscreenSwipeGesturePolicyTest`) и добавлена 3-режимная настройка «Свайп вниз в полном экране» (`fullscreen_swipe_down_mode`: `all` / `ignore_top` / `off`) в **Настройки -> Плеер** (с поддержкой JSON-бэкапа `AppPreferences`). Всегда защищена верхняя зона системной шторки/выреза (`>= 48dp`), порог `onScroll` увеличен с `50px` до `56dp`, заблокировано случайное сворачивание при касании `sideChatContainer`, а в режиме `ignore_top` дополнительно игнорируются верхние `35%` экрана (`max(120dp, 35%)`).
+- **Меню трёх точек (`⋮`) в профиле канала:** Подключена кнопка `btnMore` в `ChannelProfileManager` со шторкой `bottom_sheet_channel_profile_options.xml` (темизация `ThemeEngine`): «Поделиться каналом», «Скопировать ссылку», «Открыть в браузере» (через `DialogUtils.openInBrowser` в обход самоперехвата App Links), «Открыть на Kick (WebView)» (`InternalBrowserSheet`), переключение уведомлений о стримах для отслеживаемых каналов (`liveNotificationsMutedSlugs`) и «Обновить профиль».
+
+### Исправлено
+- **Режим «Картинка в картинке» (PiP) — прозрачное окно и сбои при разворачивании:** Вынесена политика `PipTransitionPolicy` (+ юнит-тесты `PipTransitionPolicyTest`), переработаны `PipManager`, `PipStateManager`, `FullscreenToggleManager`, `MiniPlayerManager` и `MobilePlayerActivity`:
+  - Исправлено смещение аппаратного слоя `SurfaceView` Amazon IVS `PlayerView` за пределы окна PiP при входе из полноэкранного режима (`FullscreenToggleManager`, `PipStateManager`): внутренний `SurfaceView` синхронно переводится в `FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT, Gravity.CENTER)` до первого кадра PiP и удерживается в `MATCH_PARENT` при срабатывании `PlayerView$2` / смене качества, а 2-кадровый `forcePipHardwareUiBufferFlush()` гарантирует `didProduceBuffer=true` и доставку `RenderNode.PositionUpdateListener` в `SurfaceFlinger`.
+  - На Android 12+ (`API 31+`) сохраняется `setSeamlessResizeEnabled(true)` для живого `SurfaceView`, устранён двойной вход `setAutoEnterEnabled` + `onUserLeaveHint()` с ложным `rollbackPipEntry()`, отключены лишние мутации `window.attributes` (`layoutInDisplayCutoutMode` и `preferredDisplayModeId` в `PlayerManager`) внутри активного PiP, добавлены расчёт `sourceRectHint` по реальному видимому `SurfaceView` с отклонением уже свёрнутого плавающего окна, стабильный GCD-ключ аспекта в `PipTransitionPolicy` и снятие `setAutoEnterEnabled` при скрытом плеере, `Audio-Only` и фидах.
+  - В `FullscreenToggleManager.onPlayerWindowInsetsChanged()` добавлена ветка `isInPipModeCompat` с нулевыми отступами и исправлено сохранение `ResizeMode.FIT` при входе в PiP из fullscreen.
+  - Устранён двойной конфликтующий вызов `onExitPipMode()`, разделены закрытие PiP (`CREATED`/`isFinishing` с отложенным `restorePendingUiIfNeeded()` до `onStart()` без сброса `exitedPipMode` в `onConfigurationChanged`) и разворачивание (`STARTED`/`RESUMED`), восстановлен полный портретный интерфейс (`applyPortraitLayout()`, `infoPanel`, `actionBar`, системные панели и инсеты), возврат бокового чата (`wasSideChatVisibleBeforePip`), поворот во время PiP, `enterFullscreen(animate = false)` без конфликта `TransitionManager`, утечка `isExplicitAudioSwitch`, возврат на паузе в мини-плеер и восстановление Theatre Mode без двойного перестроения.
+
 ## [2.6.6] - 2026-12-07
 
 ### Исправлено

@@ -88,8 +88,11 @@ class ChatDefaultsResetTest {
             "quality_limit",
             "dynamic_quality_enabled",
             "fullscreen_sensor_rotation",
+            "player_rotation_mode",
             "draw_under_cutout",
             "fullscreen_resize_mode",
+            "video_pinch_to_zoom_enabled",
+            "fullscreen_swipe_down_mode",
             "auto_pip_enabled",
             "background_audio_enabled",
             // App / UI / history / battery

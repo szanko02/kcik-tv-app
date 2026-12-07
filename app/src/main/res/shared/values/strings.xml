@@ -1480,6 +1480,14 @@
     <string name="rotation_mode_landscape_flip_desc">Flip left/right in fullscreen without exiting to portrait</string>
     <string name="rotation_mode_full_sensor">Full sensor auto-rotate</string>
     <string name="rotation_mode_full_sensor_desc">Rotate between portrait with chat and fullscreen even when system auto-rotate is off</string>
+    <string name="setting_fullscreen_swipe_down_mode">Swipe down in fullscreen</string>
+    <string name="setting_fullscreen_swipe_down_mode_desc">Choose how swiping down exits fullscreen mode</string>
+    <string name="swipe_down_mode_all">Enabled everywhere</string>
+    <string name="swipe_down_mode_all_desc">Swipe down anywhere below the status bar to exit fullscreen</string>
+    <string name="swipe_down_mode_ignore_top">Ignore top part of screen</string>
+    <string name="swipe_down_mode_ignore_top_desc">Swipe down from the upper third of the screen will not exit fullscreen</string>
+    <string name="swipe_down_mode_off">Disabled</string>
+    <string name="swipe_down_mode_off_desc">Do not exit fullscreen by swiping down (use button or Back)</string>
 
     <!-- Updates -->
     <string name="whats_new_empty">No releases published yet.</string>
@@ -1613,4 +1621,16 @@
     <string name="setting_open_supported_links_desc">Configure kick.com links to open directly in KCIK TV</string>
     <string name="deeplink_opening">Opening Kick link...</string>
     <string name="deeplink_unsupported">Could not open this Kick link</string>
+
+    <!-- Channel Profile Options -->
+    <string name="profile_options_title">Channel options</string>
+    <string name="profile_open_in_browser">Open in browser</string>
+    <string name="profile_open_in_webview">Open on Kick (WebView)</string>
+    <string name="profile_refresh">Refresh profile</string>
+    <string name="profile_mute_live_notifications">Mute live notifications</string>
+    <string name="profile_unmute_live_notifications">Enable live notifications</string>
+    <string name="profile_live_notifications_muted_toast">Live notifications muted for %1$s</string>
+    <string name="profile_live_notifications_unmuted_toast">Live notifications enabled for %1$s</string>
+    <string name="profile_link_copied">Channel link copied</string>
+    <string name="profile_share_text">Check out %1$s on Kick!\n%2$s</string>
 </resources>

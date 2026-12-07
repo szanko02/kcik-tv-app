@@ -1535,6 +1535,7 @@ class MobilePlayerActivity : FragmentActivity() {
         searchUiManager.setupSearchListeners()
         setupMediaSession()
         setupPipReceivers()
+        pipManager.attachLayoutListeners()
         miniPlayerManager.setupMiniPlayerDraggable()
 
         // Refresh Auth Session on Startup
@@ -1860,17 +1861,15 @@ class MobilePlayerActivity : FragmentActivity() {
         // CRITICAL: Skip entirely if we are in PiP mode or just exited from it
         // This check happens BEFORE the post to catch early timing issues
         val shouldSkipAutoLayout = if (::pipStateManager.isInitialized) {
-            isInPictureInPictureMode || pipStateManager.suppressAutoFullscreen || pipStateManager.exitedPipMode
+            isInPictureInPictureMode || pipStateManager.isInPipMode || pipStateManager.suppressAutoFullscreen || pipStateManager.exitedPipMode
         } else {
             isInPictureInPictureMode
         }
         
         if (shouldSkipAutoLayout) {
             Log.d(TAG, "onConfigurationChanged: Skipping auto-layout (inPiP=$isInPictureInPictureMode, suppress=${if (::pipStateManager.isInitialized) pipStateManager.suppressAutoFullscreen else false}, exited=${if (::pipStateManager.isInitialized) pipStateManager.exitedPipMode else false})")
-            // Clear exitedPipMode flag
-            if (::pipStateManager.isInitialized && pipStateManager.exitedPipMode) {
-                pipStateManager.exitedPipMode = false
-            }
+            // NOTE: Do NOT clear exitedPipMode here — onStop() needs it to recognize PiP dismiss
+            // (cleared in onStart()/onResume() on foreground return, or consumed in onStop()).
             // Still update layout managers even when skipping auto-layout
             if (::followingManager.isInitialized) {
                 followingManager.updateLayout(newConfig)
@@ -1890,10 +1889,12 @@ class MobilePlayerActivity : FragmentActivity() {
         val configIsLandscape = newConfig.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
         
         binding.root.post {
-            // Double-check flags in case they changed during the queue wait
-            if (::pipStateManager.isInitialized && (pipStateManager.suppressAutoFullscreen || pipStateManager.exitedPipMode)) {
-                Log.d(TAG, "onConfigurationChanged POST: Suppressing auto-fullscreen after PiP exit")
-                pipStateManager.exitedPipMode = false
+            // Double-check flags in case they changed during the queue wait (including PiP entry
+            // while a portrait launcher config change was in flight).
+            val isInPipNow = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode) ||
+                (::pipStateManager.isInitialized && pipStateManager.isInPipMode)
+            if (isInPipNow || (::pipStateManager.isInitialized && (pipStateManager.suppressAutoFullscreen || pipStateManager.exitedPipMode))) {
+                Log.d(TAG, "onConfigurationChanged POST: Suppressing auto-layout (inPiP=$isInPipNow)")
             } else {
                 val isMiniPlayer = ::miniPlayerManager.isInitialized && miniPlayerManager.isMiniPlayerMode
                 if (configIsLandscape) {
@@ -1949,24 +1950,11 @@ class MobilePlayerActivity : FragmentActivity() {
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
-        
-        if (::fullscreenToggleManager.isInitialized) {
-            if (isInPictureInPictureMode) {
-                 // Handle Side Chat collapse synchronously and Theatre Mode UI hiding
-                 fullscreenToggleManager.onEnterPipMode()
-            } else {
-                 // Restore Theatre Mode UI
-                 fullscreenToggleManager.onExitPipMode()
-            }
-        }
-        
-        // CRITICAL: Set suppress flag BEFORE calling pipStateManager
-        // This ensures the flag is set before any onConfigurationChanged post blocks execute
+
+        // Single ordered PiP transition owned by PipStateManager (delegates to
+        // FullscreenToggleManager in the exact right order and classifies dismiss vs expand).
         if (::pipStateManager.isInitialized) {
-            if (!isInPictureInPictureMode) {
-                pipStateManager.setSuppressAutoFullscreen(true)
-            }
-            pipStateManager.onPictureInPictureModeChanged(isInPictureInPictureMode)
+            pipStateManager.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         }
         syncOrientationEventListener()
     }
@@ -1989,7 +1977,8 @@ class MobilePlayerActivity : FragmentActivity() {
         }
         
         // Update PiP params before pause so auto-enter (and setAutoEnterEnabled(false)) propagates immediately on Android 12+
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isInPictureInPictureMode) {
+        val isInPipState = ::pipStateManager.isInitialized && pipStateManager.isInPipMode
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isInPictureInPictureMode && !isInPipState) {
             updatePiPUi()
         }
     }
@@ -2630,10 +2619,14 @@ class MobilePlayerActivity : FragmentActivity() {
                 .translationY(0f)
                 .setDuration(300)
                 .setInterpolator(android.view.animation.DecelerateInterpolator())
-                .withEndAction { hideOtherScreens() }
+                .withEndAction {
+                    hideOtherScreens()
+                    updatePiPUi()
+                }
                 .start()
         } else {
             hideOtherScreens()
+            updatePiPUi()
         }
 
         isHomeScreenVisible = false
@@ -3181,10 +3174,11 @@ class MobilePlayerActivity : FragmentActivity() {
         // Note: This is redundant if onPictureInPictureModeChanged handled it, but safe for other cases (like returning from background audio)
         setForcedQualityLimit(null)
         
-        // Restore UI from background audio mode
-        // This is needed when coming back from background audio (not PiP)
-        // PiP restoration is handled by PipStateManager.exitPipMode()
+        // Restore UI from background audio mode or deferred PiP dismiss/audio-switch
         val isInPip = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) isInPictureInPictureMode else false
+        if (!isInPip && ::pipStateManager.isInitialized) {
+            pipStateManager.restorePendingUiIfNeeded()
+        }
         if (!isInPip && !miniPlayerManager.isMiniPlayerMode) {
             // Always restore global bottom navigation bar (they may have been hidden in PiP)
             // Only show if not in player screen and on a bottom-nav tab
@@ -3267,18 +3261,15 @@ class MobilePlayerActivity : FragmentActivity() {
         val isInPip = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) isInPictureInPictureMode else false
         if (isInPip && !isExplicitAudioSwitch) return
         
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && 
-            Build.VERSION.SDK_INT < Build.VERSION_CODES.S && 
-            prefs.autoPipEnabled) {
-            
-            // For Android 8-11: Enter PIP mode when going to background (unless user just closed PiP)
-            val isPlaying = ivsPlayer?.state == Player.State.PLAYING
-            if (isPlaying && !isInPip && !pipStateManager.exitedPipMode) {
-                try {
-                    if (pipManager.enterPipMode()) return // Don't continue with background audio logic if entering PIP
-                } catch (e: Exception) {
-                    Log.e(TAG, "Failed to enter PIP in onStop", e)
-                }
+        if (pipManager.canAutoEnterPipOnLegacyStop(
+                isAlreadyInPip = isInPip,
+                exitedPipMode = pipStateManager.exitedPipMode
+            )
+        ) {
+            try {
+                if (pipManager.enterPipMode()) return // Don't continue with background audio logic if entering PIP
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to enter PIP in onStop", e)
             }
         }
         
@@ -3596,48 +3587,58 @@ class MobilePlayerActivity : FragmentActivity() {
         // Handle mention, update, and live stream notification intents (when app freshly started from a notification)
         handleNotificationDeepLinks(intent, fromNewIntent = false)
 
-        // Ensure UI state matches physical orientation (Fix for persistent split-screen bug)
-        val isLandscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        val isInPipNow = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode) ||
+            (::pipStateManager.isInitialized && pipStateManager.isInPipMode)
 
-        // 1. Ensure tablets can always rotate (Fix "stuck orientation" bug, respects system lock).
-        //    BUT: skip when we just exited PIP into a restored fullscreen state. PipStateManager
-        //    already called enterFullscreen() which set SCREEN_ORIENTATION_LANDSCAPE; calling
-        //    setAllowedOrientation() here would switch to SENSOR and let Android snap to the
-        //    portrait orientation cached during PIP, producing the "rotated to portrait but
-        //    still in fullscreen UI" bug. The suppressAutoFullscreen flag is cleared 500 ms
-        //    after PIP exit, after which normal rotation handling resumes.
-        val justExitedPipInFullscreen = ::pipStateManager.isInitialized &&
-            pipStateManager.suppressAutoFullscreen && isFullscreen
+        // Ensure UI state matches physical orientation (Fix for persistent split-screen bug).
+        // Skip completely while inside PiP: on Android 12+, tapping/focusing the PiP window can
+        // dispatch onResume() while isInPictureInPictureMode is true and must never mutate
+        // orientation or exit fullscreen / reveal chat inside the PiP window.
+        if (!isInPipNow) {
+            val isLandscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
 
-        if (!justExitedPipInFullscreen) {
-            setAllowedOrientation()
-        }
-        syncOrientationEventListener()
+            // 1. Ensure tablets can always rotate (Fix "stuck orientation" bug, respects system lock).
+            //    BUT: skip when we just exited PIP into a restored fullscreen state. PipStateManager
+            //    already called enterFullscreen() which set SCREEN_ORIENTATION_LANDSCAPE; calling
+            //    setAllowedOrientation() here would switch to SENSOR and let Android snap to the
+            //    portrait orientation cached during PIP, producing the "rotated to portrait but
+            //    still in fullscreen UI" bug. The suppressAutoFullscreen flag is cleared 500 ms
+            //    after PIP exit, after which normal rotation handling resumes.
+            val justExitedPipInFullscreen = ::pipStateManager.isInitialized &&
+                pipStateManager.suppressAutoFullscreen && isFullscreen
 
-        // 2. Cleanup split-screen / portrait-fullscreen artifacts if we are physically in portrait
-        if (!isLandscape && ::fullscreenToggleManager.isInitialized) {
-            val stuckPhoneFullscreen = !isTabletOrLargeWindow() &&
-                !justExitedPipInFullscreen &&
-                isFullscreen &&
-                !fullscreenToggleManager.isTheatreMode &&
-                orientationLockMode != PlayerOrientationPolicy.OrientationLockMode.MANUAL_LANDSCAPE_UNTIL_ALIGNED
-            if (fullscreenToggleManager.isSideChatVisible ||
-                binding.sideChatContainer.visibility == View.VISIBLE ||
-                stuckPhoneFullscreen
-            ) {
-                if (fullscreenToggleManager.isSideChatVisible || binding.sideChatContainer.visibility == View.VISIBLE) {
-                    fullscreenToggleManager.cleanupSideChat()
-                }
-                fullscreenToggleManager.exitFullscreen(fromConfigChange = true)
+            if (!justExitedPipInFullscreen) {
+                setAllowedOrientation()
             }
+            syncOrientationEventListener()
+
+            // 2. Cleanup split-screen / portrait-fullscreen artifacts if we are physically in portrait
+            if (!isLandscape && ::fullscreenToggleManager.isInitialized) {
+                val stuckPhoneFullscreen = !isTabletOrLargeWindow() &&
+                    !justExitedPipInFullscreen &&
+                    isFullscreen &&
+                    !fullscreenToggleManager.isTheatreMode &&
+                    orientationLockMode != PlayerOrientationPolicy.OrientationLockMode.MANUAL_LANDSCAPE_UNTIL_ALIGNED
+                if (fullscreenToggleManager.isSideChatVisible ||
+                    binding.sideChatContainer.visibility == View.VISIBLE ||
+                    stuckPhoneFullscreen
+                ) {
+                    if (fullscreenToggleManager.isSideChatVisible || binding.sideChatContainer.visibility == View.VISIBLE) {
+                        fullscreenToggleManager.cleanupSideChat()
+                    }
+                    fullscreenToggleManager.exitFullscreen(fromConfigChange = true)
+                }
+            }
+            if (::fullscreenToggleManager.isInitialized) {
+                fullscreenToggleManager.applyDisplayCutoutMode()
+                fullscreenToggleManager.applyEffectiveVideoResizeMode()
+            }
+
+            // Reset exit flag in case onStart wasn't called (e.g. from Paused state)
+            exitedPipMode = false
+        } else {
+            syncOrientationEventListener()
         }
-        if (::fullscreenToggleManager.isInitialized) {
-            fullscreenToggleManager.applyDisplayCutoutMode()
-            fullscreenToggleManager.applyEffectiveVideoResizeMode()
-        }
-        
-        // Reset exit flag in case onStart wasn't called (e.g. from Paused state)
-        exitedPipMode = false
 
         // If the user just logged in (or out) in LoginActivity, the auth WebView's KPSDK
         // session was bound to the old identity and would 429 on /follow. Reset it so the
@@ -3711,6 +3712,8 @@ class MobilePlayerActivity : FragmentActivity() {
         }
         systemAutoRotateObserver = null
         if (::chatUiManager.isInitialized) chatUiManager.stopFlushing()
+        if (::pipStateManager.isInitialized) pipStateManager.cleanup()
+        pipManager.detachLayoutListeners()
         if (::binding.isInitialized) {
             rootKeyboardGlobalLayoutListener?.let { listener ->
                 if (binding.root.viewTreeObserver.isAlive) {
@@ -4112,6 +4115,7 @@ class MobilePlayerActivity : FragmentActivity() {
                 stopChatWebSocket()
                 hideNotification()
                 binding.playerScreenContainer.visibility = View.GONE
+                updatePiPUi()
             }
             setOrientationLockMode(PlayerOrientationPolicy.OrientationLockMode.FOLLOW_SYSTEM)
             if (isStreamFeedActive) {
@@ -4137,6 +4141,7 @@ class MobilePlayerActivity : FragmentActivity() {
                 ivsPlayer?.pause()
                 stopChatWebSocket()
                 hideNotification()
+                updatePiPUi()
             }
         }
         
