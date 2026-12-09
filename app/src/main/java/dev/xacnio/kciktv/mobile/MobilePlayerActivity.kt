@@ -1923,8 +1923,12 @@ class MobilePlayerActivity : FragmentActivity() {
                             }
                         } else {
                             // Phone: Auto full-screen
-                            if (::fullscreenToggleManager.isInitialized && !isFullscreen && !fullscreenToggleManager.isTheatreMode) {
-                                fullscreenToggleManager.enterFullscreen(fromConfigChange = true)
+                            if (::fullscreenToggleManager.isInitialized && !fullscreenToggleManager.isTheatreMode) {
+                                if (!isFullscreen) {
+                                    fullscreenToggleManager.enterFullscreen(fromConfigChange = true)
+                                } else {
+                                    fullscreenToggleManager.onLandscapeFullscreenConfigSettled()
+                                }
                             }
                             // If already fullscreen with MANUAL_LANDSCAPE_UNTIL_ALIGNED, keep the lock
                             // until OrientationEventListener confirms physical landscape alignment.
@@ -3767,9 +3771,13 @@ class MobilePlayerActivity : FragmentActivity() {
             runCatching { contentResolver.unregisterContentObserver(observer) }
         }
         systemAutoRotateObserver = null
-        if (::chatUiManager.isInitialized) chatUiManager.stopFlushing()
+        if (::chatUiManager.isInitialized) {
+            chatUiManager.stopFlushing()
+            chatUiManager.cleanup()
+        }
         if (::playerStatsSheetManager.isInitialized) playerStatsSheetManager.cleanup()
         if (::pipStateManager.isInitialized) pipStateManager.cleanup()
+        if (::fullscreenToggleManager.isInitialized) fullscreenToggleManager.cleanup()
         pipManager.detachLayoutListeners()
         if (::binding.isInitialized) {
             rootKeyboardGlobalLayoutListener?.let { listener ->
@@ -3779,7 +3787,7 @@ class MobilePlayerActivity : FragmentActivity() {
             }
         }
         rootKeyboardGlobalLayoutListener = null
-        homeScreenManager.onDestroy()
+        if (::homeScreenManager.isInitialized) homeScreenManager.onDestroy()
         super.onDestroy()
 
         // Unregister thermal listener so the system doesn't keep delivering callbacks
@@ -3814,7 +3822,18 @@ class MobilePlayerActivity : FragmentActivity() {
                 clipFeedManager.closeFeed()
             }
             if (::playerManager.isInitialized) {
-                playerManager.releaseAudioEffects()
+                playerManager.cleanup()
+            }
+            if (::dailyRewardManager.isInitialized) {
+                dailyRewardManager.cleanup()
+            }
+            if (::videoZoomController.isInitialized) {
+                videoZoomController.cleanup()
+            }
+            if (::binding.isInitialized) {
+                channelUiManager.cleanup()
+                liveDvrManager.cleanup()
+                chatInputStateManager.cleanup()
             }
             dev.xacnio.kciktv.mobile.ui.player.AudioNrTap.release()
             if (::clipManager.isInitialized) {
@@ -3850,6 +3869,18 @@ class MobilePlayerActivity : FragmentActivity() {
         mediaSessionHelper?.release()
         if (!isSwitchingToTvUi) {
             hideNotification()
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (::webViewManager.isInitialized) {
+            webViewManager.onTrimMemory(level)
+        }
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            if (::homeScreenManager.isInitialized) {
+                homeScreenManager.onPause()
+            }
         }
     }
 

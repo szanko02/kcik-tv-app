@@ -48,6 +48,7 @@ import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
 import dev.xacnio.kciktv.shared.data.repository.UpdateReleaseSelector
 import dev.xacnio.kciktv.shared.data.repository.UpdateRepository
 import dev.xacnio.kciktv.databinding.ActivityMobilePlayerBinding
+import dev.xacnio.kciktv.shared.util.AppStorageOptimizer
 import dev.xacnio.kciktv.shared.util.SupportedLanguages
 import dev.xacnio.kciktv.shared.util.WhatsNewParser
 import kotlinx.coroutines.Dispatchers
@@ -1708,30 +1709,26 @@ class SettingsPanelManager(
     }
     
     private fun clearAppCache() {
-        try {
-            // Clear app cache directory
-            activity.cacheDir.deleteRecursively()
-
-            // Clear emote and mention caches stored in filesDir
-            activity.filesDir.listFiles()?.forEach { file ->
-                if (file.name.startsWith("emotes_") || file.name.startsWith("mentions_")) {
-                    file.delete()
+        activity.lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                AppStorageOptimizer.clearAllDisposableCaches(activity, prefs.appFont)
+                withContext(Dispatchers.Main) {
+                    if (activity.isFinishing || activity.isDestroyed) return@withContext
+                    runCatching {
+                        android.webkit.WebView(activity).apply {
+                            clearCache(true)
+                            destroy()
+                        }
+                    }
+                    android.widget.Toast.makeText(
+                        activity,
+                        activity.getString(R.string.cache_cleared),
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
                 }
+            } catch (e: Exception) {
+                android.util.Log.e("SettingsPanelManager", "Error clearing cache", e)
             }
-
-            // Clear WebView cache
-            android.webkit.WebView(activity).apply {
-                clearCache(true)
-                destroy()
-            }
-            
-            android.widget.Toast.makeText(
-                activity,
-                activity.getString(R.string.cache_cleared),
-                android.widget.Toast.LENGTH_SHORT
-            ).show()
-        } catch (e: Exception) {
-            android.util.Log.e("SettingsPanelManager", "Error clearing cache", e)
         }
     }
     
@@ -2684,7 +2681,11 @@ class SettingsPanelManager(
         versionView.text = activity.getString(R.string.update_version_format, currentVersion, newVersion)
 
         // Parse and format user-friendly changelog (falling back to GitHub release body)
-        val formattedChangelog = WhatsNewParser.formatForDialog(friendlyNotes)
+        val formattedChangelog = WhatsNewParser.formatForDialogSpanned(
+            markdown = friendlyNotes,
+            headingColor = palette.accent,
+            boldColor = palette.textPrimary
+        )
         if (formattedChangelog.isNotEmpty()) {
             changelogView.text = formattedChangelog
         } else {
@@ -2853,6 +2854,7 @@ class SettingsPanelManager(
                 throw e
             } catch (e: Exception) {
                 partFile.delete()
+                apkFile.delete()
                 android.util.Log.e("SettingsPanelManager", "APK download failed from $url", e)
                 withContext(Dispatchers.Main) {
                     val summary = summarizeUpdateError(e)

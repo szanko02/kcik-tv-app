@@ -335,6 +335,38 @@ class ClipFeedManager(private val activity: MobilePlayerActivity) {
         override fun onVideoSizeChanged(width: Int, height: Int) {}
     }
     
+    private fun initPlayers() = initializePlayers()
+
+    private fun releasePlayers() {
+        preloadNextJob?.cancel()
+        preloadPrevJob?.cancel()
+
+        val positionsToDetach = listOf(currentPosition, player1Position, player2Position, player3Position)
+            .filter { it >= 0 }
+            .distinct()
+        positionsToDetach.forEach { pos ->
+            getViewHolder(pos)?.detachPlayer()
+        }
+
+        player1?.pause()
+        player1?.setSurface(null)
+        player1?.release()
+        player1 = null
+        player1Position = -1
+
+        player2?.pause()
+        player2?.setSurface(null)
+        player2?.release()
+        player2 = null
+        player2Position = -1
+
+        player3?.pause()
+        player3?.setSurface(null)
+        player3?.release()
+        player3 = null
+        player3Position = -1
+    }
+
     private fun initializePlayers() {
         if (player1 == null) {
             player1 = Player.Factory.create(activity).apply {
@@ -820,11 +852,13 @@ class ClipFeedManager(private val activity: MobilePlayerActivity) {
      * Feed can be resumed later with resumeFeed().
      */
     fun pauseAndHideFeed() {
-        // Pause all feed players defensively to guarantee no background audio continues
-        player1?.pause()
-        player2?.pause()
-        player3?.pause()
-        
+        if (currentPosition >= 0) {
+            captureLastFrame(currentPosition)
+        }
+        // Release all 3 feed IVS players while feed is hidden so opening main player/profile
+        // never keeps 4-5 concurrent native decoders in RAM.
+        releasePlayers()
+
         // Clear screen on flag when hidden
         activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
@@ -847,9 +881,15 @@ class ClipFeedManager(private val activity: MobilePlayerActivity) {
         feedBinding?.root?.visibility = View.VISIBLE
         feedBinding?.root?.bringToFront()
         
-        // Resume playback
-        if (currentPosition >= 0) {
-            getPlayerForPosition(currentPosition)?.second?.play()
+        val pos = currentPosition
+        if (player1 == null && player2 == null && player3 == null) {
+            initPlayers()
+            if (pos >= 0 && pos < clipsList.size) {
+                playClipAtPosition(pos)
+            }
+        } else if (pos >= 0) {
+            getPlayerForPosition(pos)?.second?.play()
+            startUpdatingTime(pos)
         }
         
         // Hide other views but preserve previouslyVisibleView for correct back navigation
@@ -885,25 +925,11 @@ class ClipFeedManager(private val activity: MobilePlayerActivity) {
     }
     
     fun closeFeed() {
-        preloadNextJob?.cancel()
-        preloadPrevJob?.cancel()
-        
-        player1?.pause()
-        player1?.release()
-        player1 = null
-        player1Position = -1
-        
-        player2?.pause()
-        player2?.release()
-        player2 = null
-        player2Position = -1
-        
-        player3?.pause()
-        player3?.release()
-        player3 = null
-        player3Position = -1
-        
+        releasePlayers()
+
         currentPosition = -1
+        feedBinding?.clipFeedViewPager?.adapter = null
+        feedAdapter = null
         clearCaches()
         
         // Clear screen on flag

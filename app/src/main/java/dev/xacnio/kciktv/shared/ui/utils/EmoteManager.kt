@@ -8,6 +8,8 @@
  */
 package dev.xacnio.kciktv.shared.ui.utils
 
+import android.app.ActivityManager
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.graphics.*
 import android.graphics.drawable.Animatable
@@ -86,8 +88,68 @@ object EmoteManager {
     @Volatile var animationsPaused: Boolean = false
         private set
 
-    private val emoteEntries = mutableMapOf<String, EmoteEntry>()
-    private val activeTargets = mutableMapOf<String, Target<*>>()
+    private const val MAX_ENTRIES_NORMAL = 140
+    private const val MAX_ENTRIES_LOW_RAM = 70
+    @Volatile private var lowRamDetected: Boolean? = null
+
+    private fun resolveMaxEntries(): Int =
+        if (lowRamDetected == true) MAX_ENTRIES_LOW_RAM else MAX_ENTRIES_NORMAL
+
+    private fun detectLowRamOnce(context: Context) {
+        if (lowRamDetected != null) return
+        val am = context.applicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        lowRamDetected = am?.isLowRamDevice == true
+    }
+
+    private val sharedMainHandler = Handler(Looper.getMainLooper())
+    private val emoteEntries = LinkedHashMap<String, EmoteEntry>(64, 0.75f, true)
+    private val activeTargets = Collections.synchronizedMap(mutableMapOf<String, Target<*>>())
+
+    private fun putEntry(key: String, entry: EmoteEntry) {
+        val evicted = mutableListOf<EmoteEntry>()
+        synchronized(emoteEntries) {
+            emoteEntries.put(key, entry)?.let { old ->
+                if (old !== entry) evicted.add(old)
+            }
+            evictIdleEntriesLocked(resolveMaxEntries(), evicted)
+        }
+        for (old in evicted) {
+            old.release()
+        }
+    }
+
+    private fun evictIdleEntriesLocked(targetSize: Int, outEvicted: MutableList<EmoteEntry>) {
+        if (emoteEntries.size <= targetSize) return
+        val it = emoteEntries.entries.iterator()
+        while (it.hasNext() && emoteEntries.size > targetSize) {
+            val entry = it.next().value
+            if (!entry.hasLiveViewers()) {
+                it.remove()
+                outEvicted.add(entry)
+            }
+        }
+    }
+
+    /**
+     * Trims idle cached emote/badge entries under OS memory pressure without touching
+     * emotes currently bound to live views.
+     */
+    fun trimMemory(level: Int) {
+        val targetSize = when {
+            level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+                level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+                level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> 0
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE -> resolveMaxEntries() / 2
+            else -> return
+        }
+        val evicted = mutableListOf<EmoteEntry>()
+        synchronized(emoteEntries) {
+            evictIdleEntriesLocked(targetSize, evicted)
+        }
+        for (entry in evicted) {
+            entry.release()
+        }
+    }
 
     /**
      * Emotes drawn at their own aspect ratio instead of squashed into a square — collectibles,
@@ -111,7 +173,13 @@ object EmoteManager {
             val changed = (aspectRatioEmoteIds - ids) + (ids - aspectRatioEmoteIds)
             aspectRatioEmoteIds.clear()
             aspectRatioEmoteIds.addAll(ids)
-            changed.forEach { emoteEntries.remove(it) }
+            val removed = mutableListOf<EmoteEntry>()
+            synchronized(emoteEntries) {
+                changed.forEach { key ->
+                    emoteEntries.remove(key)?.let { removed.add(it) }
+                }
+            }
+            removed.forEach { it.release() }
             return changed.isNotEmpty()
         }
     }
@@ -214,9 +282,9 @@ object EmoteManager {
 
     // Pending callbacks for drawables/badges that are currently loading, preserving per-caller size
     private val pendingCallbacks = mutableMapOf<String, MutableList<PendingRequest>>()
-    
-    // Shared pending callbacks for synchronized emotes (receives EmoteEntry instead of Drawable)
-    private val sharedPendingCallbacks = mutableMapOf<String, MutableList<Pair<WeakReference<View>, (EmoteEntry) -> Unit>>>()
+
+    // Shared pending callbacks for synchronized emotes (stores WeakReference<View> without strong lambda capture)
+    private val sharedPendingCallbacks = mutableMapOf<String, MutableList<PendingRequest>>()
 
     // Batched view invalidation — collects views and flushes every INVALIDATION_BATCH_MS
     private val viewsToInvalidate = Collections.synchronizedSet(mutableSetOf<View>())
@@ -273,10 +341,38 @@ object EmoteManager {
         }
         // Changed to Drawable to support both ProxyDrawable and ScalingProxyDrawable
         val viewers = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<Drawable, Boolean>()))
-        private val mainHandler = Handler(Looper.getMainLooper())
+        private val callbackToken = Any()
         @Volatile private var lastCaptureTime: Long = -1
         // Track last invalidation dispatch time for throttling
         @Volatile private var lastInvalidationTime: Long = 0
+
+        fun hasLiveViewers(): Boolean {
+            synchronized(viewers) {
+                val iterator = viewers.iterator()
+                while (iterator.hasNext()) {
+                    val proxy = iterator.next()
+                    val v = when (proxy) {
+                        is ScalingProxyDrawable -> proxy.viewRef.get()
+                        is ProxyDrawable -> proxy.viewRef.get()
+                        else -> null
+                    }
+                    if (v == null) {
+                        iterator.remove()
+                    } else {
+                        return true
+                    }
+                }
+                return false
+            }
+        }
+
+        fun release() {
+            pauseMaster()
+            sharedMainHandler.removeCallbacksAndMessages(callbackToken)
+            try {
+                master.callback = null
+            } catch (_: Exception) {}
+        }
 
         // Per-surface settings: badges use a fixed cap; chat emotes follow the user's FPS.
         private fun frameIntervalMs(): Long =
@@ -330,15 +426,16 @@ object EmoteManager {
             }
 
             override fun scheduleDrawable(who: Drawable, what: Runnable, `when`: Long) {
-                mainHandler.removeCallbacks(what)
-                val delay = Math.max(0L, `when` - SystemClock.uptimeMillis())
+                sharedMainHandler.removeCallbacks(what, callbackToken)
+                val now = SystemClock.uptimeMillis()
+                val delay = Math.max(0L, `when` - now)
                 // Enforce minimum frame delay for smooth pacing
                 val clampedDelay = Math.max(delay, frameIntervalMs())
-                mainHandler.postDelayed(what, clampedDelay)
+                sharedMainHandler.postAtTime(what, callbackToken, now + clampedDelay)
             }
 
             override fun unscheduleDrawable(who: Drawable, what: Runnable) {
-                mainHandler.removeCallbacks(what)
+                sharedMainHandler.removeCallbacks(what, callbackToken)
             }
         }
 
@@ -512,6 +609,7 @@ object EmoteManager {
         targetView: View,
         onReady: (Drawable) -> Unit
     ) {
+        detectLowRamOnce(context)
         // Use ONLY emoteId as key - this ensures all sizes share the same animation
         val key = emoteId
         val safeSize = size.coerceAtLeast(1)
@@ -522,7 +620,7 @@ object EmoteManager {
         // Bounds come from the proxy's own intrinsics rather than a square `size`, or a
         // card-shaped emote would be stretched back out — chat spans size off these bounds.
         // 1. Check if already loaded
-        val entry = emoteEntries[key]
+        val entry = synchronized(emoteEntries) { emoteEntries[key] }
         if (entry != null) {
             val proxy = ScalingProxyDrawable(entry, targetView, safeSize)
             entry.attachViewer(proxy)
@@ -534,22 +632,12 @@ object EmoteManager {
         // 2. Check if currently loading - add to shared pending queue
         val pending = sharedPendingCallbacks[key]
         if (pending != null) {
-            pending.add(Pair(WeakReference(targetView), { loadedEntry: EmoteEntry ->
-                val proxy = ScalingProxyDrawable(loadedEntry, targetView, safeSize)
-                loadedEntry.attachViewer(proxy)
-                proxy.setBounds(0, 0, proxy.intrinsicWidth, proxy.intrinsicHeight)
-                onReady(proxy)
-            }))
+            pending.add(PendingRequest(WeakReference(targetView), safeSize, onReady))
             return
         }
 
         // 3. Start new load
-        sharedPendingCallbacks[key] = mutableListOf(Pair(WeakReference(targetView), { loadedEntry: EmoteEntry ->
-            val proxy = ScalingProxyDrawable(loadedEntry, targetView, safeSize)
-            loadedEntry.attachViewer(proxy)
-            proxy.setBounds(0, 0, proxy.intrinsicWidth, proxy.intrinsicHeight)
-            onReady(proxy)
-        }))
+        sharedPendingCallbacks[key] = mutableListOf(PendingRequest(WeakReference(targetView), safeSize, onReady))
 
         val url = "$EMOTE_BASE_URL$emoteId/fullsize"
         loadInternalShared(context, url, key, masterSize)
@@ -562,12 +650,13 @@ object EmoteManager {
         targetView: View,
         onReady: (Drawable) -> Unit
     ) {
+        detectLowRamOnce(context)
         val safeSize = size.coerceAtLeast(1)
         val masterSize = maxOf(safeSize, MIN_MASTER_BUFFER_SIZE)
         val key = "url_${url.hashCode()}"
         
         // 1. Check if already loaded
-        val entry = emoteEntries[key]
+        val entry = synchronized(emoteEntries) { emoteEntries[key] }
         if (entry != null) {
             val proxy = ScalingProxyDrawable(entry, targetView, safeSize)
             entry.attachViewer(proxy)
@@ -604,7 +693,7 @@ object EmoteManager {
             override fun onResourceReady(resource: Drawable, transition: Transition<in Drawable>?) {
                 android.util.Log.d("EmoteManager", "✅ Loaded emote: $url")
                 val newEntry = EmoteEntry(key, resource, masterSize)
-                emoteEntries[key] = newEntry
+                putEntry(key, newEntry)
                 
                 // Notify all pending callbacks with each caller's requested size
                 val callbacks = pendingCallbacks.remove(key) ?: return
@@ -671,9 +760,9 @@ object EmoteManager {
                 (apngDrawable as? APNGDrawable)?.setAutoPlay(true)
                 android.util.Log.d("EmoteManager", "✅ Loaded APNG badge via ApngBadgeManager: $url")
 
-                Handler(Looper.getMainLooper()).post {
+                sharedMainHandler.post {
                     val newEntry = EmoteEntry(key, apngDrawable, masterSize, Category.BADGE)
-                    emoteEntries[key] = newEntry
+                    putEntry(key, newEntry)
 
                     val callbacks = pendingCallbacks.remove(key) ?: return@post
                     for (req in callbacks) {
@@ -686,7 +775,7 @@ object EmoteManager {
                 }
             } else {
                 android.util.Log.e("EmoteManager", "❌ Failed to load APNG badge, falling back to static: $url")
-                Handler(Looper.getMainLooper()).post {
+                sharedMainHandler.post {
                     loadStaticBadge(appContext, url, key, masterSize)
                 }
             }
@@ -715,7 +804,7 @@ object EmoteManager {
             .into(object : CustomTarget<Drawable>(masterSize, masterSize) {
                 override fun onResourceReady(resource: Drawable, transition: Transition<in Drawable>?) {
                     val newEntry = EmoteEntry(key, resource, masterSize, Category.BADGE)
-                    emoteEntries[key] = newEntry
+                    putEntry(key, newEntry)
                     val callbacks = pendingCallbacks.remove(key) ?: return
                     for (req in callbacks) {
                         val view = req.viewRef.get() ?: continue
@@ -746,11 +835,12 @@ object EmoteManager {
         targetView: View,
         onReady: (Drawable) -> Unit
     ) {
+        detectLowRamOnce(context)
         val safeSize = size.coerceAtLeast(1)
         val masterSize = maxOf(safeSize, MIN_MASTER_BUFFER_SIZE)
         val key = "v6_$url"
 
-        val entry = emoteEntries[key]
+        val entry = synchronized(emoteEntries) { emoteEntries[key] }
         if (entry != null) {
             val proxy = ScalingProxyDrawable(entry, targetView, safeSize)
             entry.attachViewer(proxy)
@@ -789,13 +879,16 @@ object EmoteManager {
                     masterSize,
                     preserveAspect = preservesAspect(key)
                 )
-                emoteEntries[key] = newEntry
+                putEntry(key, newEntry)
                 
-                // Notify all shared pending callbacks with the EmoteEntry
+                // Notify all shared pending callbacks without holding strong view references
                 val callbacks = sharedPendingCallbacks.remove(key) ?: return
-                for ((viewRef, callback) in callbacks) {
-                    if (viewRef.get() == null) continue
-                    callback(newEntry)
+                for (req in callbacks) {
+                    val view = req.viewRef.get() ?: continue
+                    val proxy = ScalingProxyDrawable(newEntry, view, req.size)
+                    newEntry.attachViewer(proxy)
+                    proxy.setBounds(0, 0, proxy.intrinsicWidth, proxy.intrinsicHeight)
+                    req.onReady(proxy)
                 }
                 
                 activeTargets.remove(key)
@@ -829,10 +922,11 @@ object EmoteManager {
     }
 
     fun unregisterViewer(view: View) {
-        // Actively remove all proxy drawables associated with this view
-        // This prevents "ghost viewers" from accumulating when RecyclerView recycles
-        for (entry in emoteEntries.values) {
-            synchronized(entry.viewers) {
+        // Actively remove all proxy drawables associated with this view and pause any
+        // entry that no longer has live viewers so offscreen emotes stop decoding frames.
+        val snapshot = synchronized(emoteEntries) { emoteEntries.values.toList() }
+        for (entry in snapshot) {
+            val isNowEmpty = synchronized(entry.viewers) {
                 entry.viewers.removeAll { proxy ->
                     when (proxy) {
                         is ScalingProxyDrawable -> proxy.viewRef.get().let { it == null || it == view }
@@ -840,6 +934,10 @@ object EmoteManager {
                         else -> false
                     }
                 }
+                entry.viewers.isEmpty()
+            }
+            if (isNowEmpty) {
+                entry.pauseMaster()
             }
         }
     }

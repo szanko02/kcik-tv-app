@@ -259,7 +259,12 @@ class ChatAdapter(
     private val messageCache = java.util.Collections.synchronizedList(java.util.ArrayList<ChatMessage>())
     private val messageIdSet = HashSet<String>()
     
-    private val clipCache = java.util.Collections.synchronizedMap(mutableMapOf<String, CachedClipInfo>())
+    private val clipCache = java.util.Collections.synchronizedMap(
+        object : LinkedHashMap<String, CachedClipInfo>(32, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedClipInfo>?): Boolean =
+                size > 100
+        }
+    )
     private val activeClipFetches = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     
     companion object {
@@ -2752,6 +2757,8 @@ class ChatAdapter(
     
     fun clearAll() {
         clearMessages()
+        clipCache.clear()
+        activeClipFetches.clear()
     }
     
     fun removeMessage(messageId: String) {

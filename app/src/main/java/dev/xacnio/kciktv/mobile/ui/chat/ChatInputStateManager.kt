@@ -164,4 +164,9 @@ class ChatInputStateManager(private val activity: MobilePlayerActivity) {
 
         activity.chatInputResponsiveController.reapply()
     }
+
+    fun cleanup() {
+        stopAllCountdowns()
+        mainHandler.removeCallbacksAndMessages(null)
+    }
 }

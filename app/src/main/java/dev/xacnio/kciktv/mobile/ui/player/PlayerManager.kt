@@ -99,6 +99,27 @@ class PlayerManager(
         binding.bufferingLogo.scaleY = 1f
     }
 
+    private val audioProcessingListener = object : Player.Listener() {
+        override fun onStateChanged(state: Player.State) {
+            if (state == Player.State.PLAYING) {
+                mainHandler.postDelayed({ updateAudioProcessing() }, 500)
+                // Handle DVR seek if pending
+                activity.liveDvrManager.onPlayerPlaying()
+
+                // Start progress updater to refresh UI (seekbar, timers)
+                activity.playbackControlManager.startProgressUpdater()
+            }
+        }
+        override fun onCue(cue: com.amazonaws.ivs.player.Cue) {}
+        override fun onDurationChanged(duration: Long) {}
+        override fun onError(exception: com.amazonaws.ivs.player.PlayerException) {}
+        override fun onMetadata(type: String, data: ByteBuffer) {}
+        override fun onQualityChanged(quality: Quality) {}
+        override fun onRebuffering() {}
+        override fun onSeekCompleted(position: Long) {}
+        override fun onVideoSizeChanged(width: Int, height: Int) {}
+    }
+
     private val playerListener = object : Player.Listener() {
         override fun onStateChanged(state: Player.State) {
             activity.runOnUiThread {
@@ -419,7 +440,10 @@ class PlayerManager(
             applyDisplayFrameRate(0f)
 
             ivsPlayer?.removeListener(playerListener)
+            externalListener?.let { ivsPlayer?.removeListener(it) }
+            ivsPlayer?.removeListener(audioProcessingListener)
             ivsPlayer?.pause()
+            AudioNrTap.drainReleasedRenderers()
 
             // Safe access - may not be initialized during onCreate
             activity.isBackgroundAudioEnabled = false
@@ -474,27 +498,7 @@ class PlayerManager(
             ivsPlayer?.playbackRate = 1.0f
             ivsPlayer?.addListener(playerListener)
             externalListener?.let { ivsPlayer?.addListener(it) }
-            
-            ivsPlayer?.addListener(object : Player.Listener() {
-                override fun onStateChanged(state: Player.State) {
-                     if (state == Player.State.PLAYING) {
-                         binding.root.postDelayed({ updateAudioProcessing() }, 500)
-                         // Handle DVR seek if pending
-                         activity.liveDvrManager.onPlayerPlaying()
-                         
-                         // Start progress updater to refresh UI (seekbar, timers)
-                         activity.playbackControlManager.startProgressUpdater()
-                     }
-                }
-                override fun onCue(cue: com.amazonaws.ivs.player.Cue) {}
-                override fun onDurationChanged(duration: Long) {}
-                override fun onError(exception: com.amazonaws.ivs.player.PlayerException) {}
-                override fun onMetadata(type: String, data: ByteBuffer) {}
-                override fun onQualityChanged(quality: Quality) {}
-                override fun onRebuffering() {}
-                override fun onSeekCompleted(position: Long) {}
-                override fun onVideoSizeChanged(width: Int, height: Int) {}
-            })
+            ivsPlayer?.addListener(audioProcessingListener)
 
             checkAndApplyQualityLimit()
             hideInternalSpinners(binding.playerView)
@@ -947,7 +951,7 @@ class PlayerManager(
         activity.hideLoading()
         val url = imageUrl ?: "https://picsum.photos/1280/720"
         binding.offlineBanner.visibility = View.VISIBLE
-        Glide.with(activity).load(url).into(binding.offlineBanner)
+        Glide.with(activity).load(url).override(1080, 608).into(binding.offlineBanner)
         binding.playerView.visibility = View.GONE
         ivsPlayer?.pause()
     }
@@ -978,11 +982,24 @@ class PlayerManager(
             
             val finalUrl = finalBanner ?: defaultBannerUrl ?: "https://kick.com/img/default-channel-banners/offline-banner.webp"
             binding.offlineBanner.visibility = View.VISIBLE
-            Glide.with(activity).load(finalUrl).into(binding.offlineBanner)
+            Glide.with(activity).load(finalUrl).override(1080, 608).into(binding.offlineBanner)
             binding.playerView.visibility = View.GONE
             ivsPlayer?.pause()
             activity.updatePiPUi()
         }
+    }
+
+    fun cleanup() {
+        loadStreamJob?.cancel()
+        loadStreamJob = null
+        stopBufferingSpinner()
+        mainHandler.removeCallbacksAndMessages(null)
+        try {
+            ivsPlayer?.removeListener(playerListener)
+            externalListener?.let { ivsPlayer?.removeListener(it) }
+            ivsPlayer?.removeListener(audioProcessingListener)
+        } catch (_: Exception) {}
+        releaseAudioEffects()
     }
 
     private fun hideInternalSpinners(view: View) {

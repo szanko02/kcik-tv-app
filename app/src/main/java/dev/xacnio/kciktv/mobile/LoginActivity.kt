@@ -1569,6 +1569,10 @@ class LoginActivity : ComponentActivity() {
                 removeJavascriptInterface("KCIKTVLogin")
                 loadUrl("about:blank")
                 clearHistory()
+                clearCache(true)
+                onPause()
+                (parent as? android.view.ViewGroup)?.removeView(this)
+                removeAllViews()
                 destroy()
             }
         } catch (_: Exception) {}

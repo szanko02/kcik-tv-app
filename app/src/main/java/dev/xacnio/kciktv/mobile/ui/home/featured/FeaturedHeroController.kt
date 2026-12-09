@@ -154,11 +154,14 @@ class FeaturedHeroController(private val activity: MobilePlayerActivity) {
         // Init dot indicators
         buildIndicators(channels.size)
 
-        // Init chat (skipped on TV / low-RAM boxes where thumbnail-only mode is forced)
-        if (forceThumbnailOnlyMode) {
+        // Init chat (skipped on TV / low-RAM boxes where thumbnail-only mode is forced,
+        // or when MiniPlayer / main player is already active)
+        if (forceThumbnailOnlyMode || isMainPlayerActive()) {
             thumbnailOnlyMode = true
             chatContainer?.visibility = View.GONE
-            DiagnosticLogger.i("FeaturedHero", "Thumbnail-only mode enabled (TV/low-RAM device)")
+            if (forceThumbnailOnlyMode) {
+                DiagnosticLogger.i("FeaturedHero", "Thumbnail-only mode enabled (TV/low-RAM device)")
+            }
         } else {
             chatContainer?.let { container ->
                 chatPreview = HeroChatPreview(
@@ -200,6 +203,20 @@ class FeaturedHeroController(private val activity: MobilePlayerActivity) {
         pager?.setCurrentItem(0, false)
     }
 
+    private fun isMainPlayerActive(): Boolean {
+        val isMini = try {
+            activity.miniPlayerManager.isMiniPlayerMode
+        } catch (_: Exception) {
+            false
+        }
+        val isPlayerVisible = try {
+            activity.binding.playerScreenContainer.visibility == View.VISIBLE
+        } catch (_: Exception) {
+            false
+        }
+        return isMini || isPlayerVisible
+    }
+
     fun currentChannel(): ChannelItem? = adapter?.getChannel(currentPosition)
 
     fun retriggerCurrentPage(forceChat: Boolean = false) {
@@ -210,10 +227,15 @@ class FeaturedHeroController(private val activity: MobilePlayerActivity) {
             val rv = (pager?.getChildAt(0) as? RecyclerView) ?: return@post
             val vh = rv.findViewHolderForLayoutPosition(currentPosition) as? FeaturedHeroAdapter.PageViewHolder
                 ?: return@post
-            // Keep the IVS player off the page while in thumbnail mode so its surface can't
-            // cover the thumbnail.
+            // Keep the IVS player off the page while in thumbnail mode or when main/mini player is active
+            if (isMainPlayerActive()) {
+                enterThumbnailMode()
+                vh.muteBtn.visibility = View.GONE
+                return@post
+            }
             if (thumbnailOnlyMode) {
                 previewPlayer.detach()
+                previewPlayer.releasePlayerOnly()
                 vh.muteBtn.visibility = View.GONE
                 return@post
             }
@@ -227,17 +249,22 @@ class FeaturedHeroController(private val activity: MobilePlayerActivity) {
     }
 
     fun enterThumbnailMode() {
-        if (thumbnailOnlyMode) return
+        if (thumbnailOnlyMode) {
+            previewPlayer.releasePlayerOnly()
+            return
+        }
         thumbnailOnlyMode = true
-        // Detach (not just pause) so the TextureView surface doesn't cover thumbnails.
+        // Detach (not just pause) so the TextureView surface doesn't cover thumbnails,
+        // and release the IVS Player native decoder to avoid running alongside MiniPlayer.
         previewPlayer.detach()
+        previewPlayer.releasePlayerOnly()
         chatPreview?.pause()
         chatContainer?.visibility = View.GONE
         setMuteBtnVisibility(View.GONE)
     }
 
     fun exitThumbnailMode() {
-        if (forceThumbnailOnlyMode) return
+        if (forceThumbnailOnlyMode || isMainPlayerActive()) return
         if (!thumbnailOnlyMode) return
         thumbnailOnlyMode = false
         chatContainer?.visibility = View.VISIBLE
@@ -260,13 +287,18 @@ class FeaturedHeroController(private val activity: MobilePlayerActivity) {
     fun onPause() {
         mainHandler.removeCallbacks(autoAdvanceRunnable)
         mainHandler.removeCallbacks(chatSwitchRunnable)
-        previewPlayer.pause()
+        previewPlayer.releasePlayerOnly()
         chatPreview?.pause()
     }
 
     // Called when home screen becomes visible again
     fun onResume() {
         if (!isBound) return
+        if (isMainPlayerActive()) {
+            enterThumbnailMode()
+            scheduleAutoAdvance()
+            return
+        }
         val channel = adapter?.getChannel(currentPosition)
         if (!thumbnailOnlyMode && channel != null && previewPlayer.isWifi()) {
             previewPlayer.loadAndPlay(channel.playbackUrl)
@@ -278,6 +310,11 @@ class FeaturedHeroController(private val activity: MobilePlayerActivity) {
     // Called when hero scrolls back into view — reconnects WebSocket but doesn't reload history
     fun onScrollResume() {
         if (!isBound) return
+        if (isMainPlayerActive()) {
+            enterThumbnailMode()
+            scheduleAutoAdvance()
+            return
+        }
         val channel = adapter?.getChannel(currentPosition)
         if (!thumbnailOnlyMode && channel != null && previewPlayer.isWifi()) {
             previewPlayer.loadAndPlay(channel.playbackUrl)
@@ -300,8 +337,14 @@ class FeaturedHeroController(private val activity: MobilePlayerActivity) {
         val vh = (rv.findViewHolderForAdapterPosition(position)
             ?: rv.findViewHolderForLayoutPosition(position)) as? FeaturedHeroAdapter.PageViewHolder
             ?: return
+        if (isMainPlayerActive()) {
+            enterThumbnailMode()
+            vh.muteBtn.visibility = View.GONE
+            return
+        }
         if (thumbnailOnlyMode) {
             previewPlayer.detach()
+            previewPlayer.releasePlayerOnly()
             vh.muteBtn.visibility = View.GONE
             return
         }

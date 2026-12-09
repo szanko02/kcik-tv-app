@@ -25,6 +25,8 @@ import dev.xacnio.kciktv.R
 import top.canyie.pine.Pine
 import top.canyie.pine.PineConfig
 import top.canyie.pine.callback.MethodHook
+import java.lang.ref.ReferenceQueue
+import java.lang.ref.WeakReference
 import java.lang.reflect.Field
 import java.nio.ByteBuffer
 
@@ -58,6 +60,7 @@ object AudioNrTap {
         level = i
         baseWet = PRESETS[i].baseWet
         vadAdapt = PRESETS[i].vadAdapt
+        drainReleasedRenderers()
     }
 
     // ---- Native RNNoise bridge ----
@@ -68,9 +71,17 @@ object AudioNrTap {
         var unsupported: Boolean
     )
 
+    private class RendererWeakRef(
+        renderer: Any,
+        queue: ReferenceQueue<Any>,
+        val state: RendererNrState
+    ) : WeakReference<Any>(renderer, queue)
+
     private var nativeLoaded = false
     private val ctxLock = Any()
     private val rendererStates = java.util.WeakHashMap<Any, RendererNrState>()
+    private val rendererRefQueue = ReferenceQueue<Any>()
+    private val activeRefs = HashSet<RendererWeakRef>()
     @Volatile private var nonDirectWarned = false
     @Volatile private var non48kWarned = false
 
@@ -102,12 +113,35 @@ object AudioNrTap {
     private fun fieldByName(obj: Any, name: String): Any? =
         findField(obj) { it.name == name }?.get(obj)
 
+    private fun drainRefQueueLocked() {
+        while (true) {
+            val ref = rendererRefQueue.poll() as? RendererWeakRef ?: break
+            activeRefs.remove(ref)
+            val state = ref.state
+            synchronized(state) {
+                if (state.handle != 0L) {
+                    nrDestroy(state.handle)
+                    state.handle = 0L
+                }
+            }
+        }
+    }
+
+    /** Drains GC'd AudioTrackRenderer references and frees their native RNNoise contexts. */
+    fun drainReleasedRenderers() {
+        if (!nativeLoaded) return
+        synchronized(ctxLock) {
+            drainRefQueueLocked()
+        }
+    }
+
     private fun resolveStateForRenderer(renderer: Any): RendererNrState? {
         if (!nativeLoaded) return null
         val track = fieldByName(renderer, "track") as? android.media.AudioTrack ?: return null
         val sr = track.sampleRate
         val ch = track.channelCount.coerceIn(1, 2)
         synchronized(ctxLock) {
+            drainRefQueueLocked()
             val existing = rendererStates[renderer]
             if (existing != null && existing.sampleRate == sr && existing.channels == ch) {
                 return existing
@@ -131,8 +165,11 @@ object AudioNrTap {
             }
             val h = nrCreate(ch)
             Log.i(TAG, "RNNoise context created handle=$h channels=$ch sampleRate=$sr")
-            return RendererNrState(h, ch, sr, unsupported = (h == 0L)).also {
-                rendererStates[renderer] = it
+            return RendererNrState(h, ch, sr, unsupported = (h == 0L)).also { state ->
+                rendererStates[renderer] = state
+                if (h != 0L) {
+                    activeRefs.add(RendererWeakRef(renderer, rendererRefQueue, state))
+                }
             }
         }
     }
@@ -164,9 +201,25 @@ object AudioNrTap {
                     }
                 }
             }
+            for (ref in activeRefs) {
+                val state = ref.state
+                synchronized(state) {
+                    if (state.handle != 0L) {
+                        nrDestroy(state.handle)
+                        state.handle = 0L
+                    }
+                }
+                ref.clear()
+            }
+            activeRefs.clear()
             rendererStates.clear()
+            while (rendererRefQueue.poll() != null) {
+                // Drain remaining cleared references
+            }
         }
     }
+
+    fun releaseAll() = release()
 
     /** Installs the render() hook once. Safe to call repeatedly. */
     fun install() {

@@ -370,7 +370,7 @@ class ChannelProfileManager(
         val layout = binding.channelProfileContainer
         
         // Banner
-        Glide.with(activity).load(channel.getEffectiveBannerUrl()).into(layout.channelBanner)
+        Glide.with(activity).load(channel.getEffectiveBannerUrl()).override(1080, 360).into(layout.channelBanner)
         
         // Avatar
         Glide.with(activity).load(channel.getEffectiveProfilePicUrl()).into(layout.channelAvatar)
@@ -644,6 +644,7 @@ class ChannelProfileManager(
             if (!offlineBannerUrl.isNullOrEmpty()) {
                 Glide.with(activity)
                     .load(offlineBannerUrl)
+                    .override(1080, 360)
                     .centerCrop()
                     .placeholder(R.color.placeholder_grey)
                     .into(layout.offlineThumbnail)

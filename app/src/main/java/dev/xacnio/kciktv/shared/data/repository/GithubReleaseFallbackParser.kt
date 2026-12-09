@@ -60,7 +60,8 @@ object GithubReleaseFallbackParser {
     fun parseExpandedAssets(html: String, owner: String, repo: String, tag: String): List<GithubAsset> {
         if (html.isBlank()) return emptyList()
         val doc = Jsoup.parse(html, "https://github.com")
-        val downloadPrefix = "/$owner/$repo/releases/download/"
+        val downloadPathPrefix = "/$owner/$repo/releases/download/"
+        val fullDownloadPrefix = "https://github.com$downloadPathPrefix"
         val seenUrls = LinkedHashSet<String>()
         val result = ArrayList<GithubAsset>()
 
@@ -69,10 +70,10 @@ object GithubReleaseFallbackParser {
             if (rawHref.isEmpty()) continue
 
             val pathPart = rawHref.substringBefore("?").substringBefore("#")
-            if (!pathPart.endsWith(".apk", ignoreCase = true)) continue
-            if (!pathPart.contains(downloadPrefix, ignoreCase = true)) {
-                continue
-            }
+            val decodedLeaf = decodeUrlSegment(pathPart.substringAfterLast('/'))
+            val isApk = decodedLeaf.endsWith(".apk", ignoreCase = true)
+            val isWhatsNew = decodedLeaf.equals(WHATS_NEW_ASSET_NAME, ignoreCase = true)
+            if (!isApk && !isWhatsNew) continue
 
             val fullUrl = when {
                 rawHref.startsWith("https://github.com/", ignoreCase = true) -> rawHref
@@ -80,13 +81,18 @@ object GithubReleaseFallbackParser {
                 else -> continue
             }
 
+            val fullPathPart = fullUrl.substringBefore("?").substringBefore("#")
+            if (!fullPathPart.startsWith(fullDownloadPrefix, ignoreCase = true)) {
+                continue
+            }
+
             if (!seenUrls.add(fullUrl)) continue
 
             val anchorText = anchor.text().trim()
-            val fileName = if (anchorText.endsWith(".apk", ignoreCase = true)) {
-                anchorText
-            } else {
-                decodeUrlSegment(pathPart.substringAfterLast('/'))
+            val fileName = when {
+                isApk && anchorText.endsWith(".apk", ignoreCase = true) -> anchorText
+                isWhatsNew -> WHATS_NEW_ASSET_NAME
+                else -> decodedLeaf
             }
             if (fileName.isBlank()) continue
 
@@ -101,6 +107,8 @@ object GithubReleaseFallbackParser {
 
         return result
     }
+
+    private const val WHATS_NEW_ASSET_NAME = "whats-new.md"
 
     fun resolveAssetsOrFallback(
         expandedAssetsHtml: String?,

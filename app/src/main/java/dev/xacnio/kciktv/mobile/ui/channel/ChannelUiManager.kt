@@ -115,6 +115,7 @@ class ChannelUiManager(private val activity: MobilePlayerActivity) {
         Glide.with(activity)
             .asBitmap()
             .load(channel.getEffectiveProfilePicUrl())
+            .override(256, 256)
             .circleCrop()
             .into(object : CustomTarget<Bitmap>() {
                 override fun onResourceReady(resource: Bitmap, transition: Transition<in Bitmap>?) {
@@ -615,5 +616,13 @@ class ChannelUiManager(private val activity: MobilePlayerActivity) {
             // Also update overlay margin
             activity.overlayManager.updateChatOverlayMargin()
         }
+    }
+
+    fun cleanup() {
+        paddingAnimator?.cancel()
+        paddingAnimator = null
+        try {
+            binding.liveDot.clearAnimation()
+        } catch (_: Exception) {}
     }
 }

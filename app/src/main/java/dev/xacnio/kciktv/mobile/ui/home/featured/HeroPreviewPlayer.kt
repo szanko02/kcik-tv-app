@@ -77,8 +77,8 @@ class HeroPreviewPlayer(private val context: Context) {
     private val player1Listener = object : Player.Listener() {
         override fun onStateChanged(state: Player.State) {
             mainHandler.post {
-                val p = player1
-                if (p != null && !qualityCapApplied && (state == Player.State.READY || state == Player.State.PLAYING)) {
+                val p = player1 ?: return@post
+                if (!qualityCapApplied && (state == Player.State.READY || state == Player.State.PLAYING)) {
                     applyPreviewQualityCap(p)
                 }
                 if (state == Player.State.PLAYING) {
@@ -180,8 +180,9 @@ class HeroPreviewPlayer(private val context: Context) {
             registerWifiCallback()
             return
         }
+        val wasReleased = player1 == null
         val player = ensurePlayer()
-        if (url == currentUrl) {
+        if (!wasReleased && url == currentUrl) {
             try { player.play() } catch (e: Exception) {}
             return
         }
@@ -202,8 +203,13 @@ class HeroPreviewPlayer(private val context: Context) {
     }
 
     fun resume() {
-        if (currentUrl != null && isWifi()) {
-            try { player1?.play() } catch (e: Exception) {}
+        val url = currentUrl ?: return
+        if (isWifi()) {
+            if (player1 == null) {
+                loadAndPlay(url)
+            } else {
+                try { player1?.play() } catch (e: Exception) {}
+            }
         }
     }
 
@@ -214,8 +220,28 @@ class HeroPreviewPlayer(private val context: Context) {
         showThumbnailFallback()
     }
 
+    /**
+     * Releases the underlying IVS [Player] instance (and its native decoder memory) while
+     * preserving [currentUrl] and [textureView]/[currentSurface] so [ensurePlayer] can recreate
+     * playback cleanly when Home becomes active again.
+     */
+    fun releasePlayerOnly() {
+        unregisterWifiCallback()
+        mainHandler.removeCallbacksAndMessages(null)
+        try {
+            player1?.removeListener(player1Listener)
+            player1?.pause()
+            player1?.setSurface(null)
+            player1?.release()
+        } catch (e: Exception) {}
+        player1 = null
+        qualityCapApplied = false
+        showThumbnailFallback()
+    }
+
     fun release() {
         unregisterWifiCallback()
+        mainHandler.removeCallbacksAndMessages(null)
         try {
             player1?.removeListener(player1Listener)
             player1?.setSurface(null)

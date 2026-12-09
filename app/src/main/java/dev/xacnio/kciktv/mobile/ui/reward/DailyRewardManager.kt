@@ -1294,4 +1294,36 @@ class DailyRewardManager(
         "mythic" -> R.string.rarity_mythic
         else -> R.string.rarity_common
     }
+
+    fun cleanup() {
+        availabilityJob?.cancel()
+        availabilityJob = null
+        spinRunnable?.let { spinHandler.removeCallbacks(it) }
+        spinRunnable = null
+        shineRunnable?.let { spinHandler.removeCallbacks(it) }
+        shineRunnable = null
+        cardShineRunnable?.let { spinHandler.removeCallbacks(it) }
+        cardShineRunnable = null
+        spinHandler.removeCallbacksAndMessages(null)
+        marqueeAnimator?.cancel()
+        marqueeAnimator = null
+        floatAnimator?.cancel()
+        floatAnimator = null
+        shatterAnimator?.cancel()
+        shatterAnimator = null
+        holdAnimator?.cancel()
+        holdAnimator = null
+        shatterView = null
+        try { rouletteOverlay.dismiss() } catch (_: Exception) {}
+        try { rarityPopup?.dismiss() } catch (_: Exception) {}
+        rarityPopup = null
+        try { zoomDialog?.dismiss() } catch (_: Exception) {}
+        zoomDialog = null
+        try { currentDialog?.dismiss() } catch (_: Exception) {}
+        currentDialog = null
+        try {
+            (binding.mobileDailyRewardBtn.drawable as? com.github.penfeizhou.animation.apng.APNGDrawable)?.stop()
+        } catch (_: Exception) {}
+        ctaBytes = null
+    }
 }

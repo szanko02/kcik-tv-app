@@ -2094,6 +2094,7 @@ class OverlayManager(
     }
 
     fun disconnectViewerWebSocket() {
+        activity.webViewManager.cancelPendingViewerSocketStart()
         viewerWebSocket?.disconnect()
         viewerWebSocket = null
         activity.runOnUiThread {

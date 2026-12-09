@@ -18,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -38,9 +39,14 @@ class UpdateRepository(
         val fetchedAtMs: Long
     )
 
+    private sealed interface RemoteNotesFetchResult {
+        data class Found(val text: String) : RemoteNotesFetchResult
+        data object NotFound : RemoteNotesFetchResult
+    }
+
     private val notesHttpClient: OkHttpClient by lazy {
         httpClient.newBuilder()
-            .callTimeout(8, TimeUnit.SECONDS)
+            .callTimeout(20, TimeUnit.SECONDS)
             .connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(8, TimeUnit.SECONDS)
             .build()
@@ -52,16 +58,27 @@ class UpdateRepository(
         const val REPO_NAME = "kcik-tv-app"
         internal const val CACHE_TTL_MS = 30_000L
         internal const val WHATS_NEW_ASSET_NAME = "whats-new.md"
-        internal const val MAX_WHATS_NEW_BYTES = 64 * 1024
+        internal const val MAX_WHATS_NEW_BYTES = 256 * 1024
 
         @Volatile
         private var sharedCache: CacheEntry? = null
         private val fetchMutex = Mutex()
         private val remoteNotesCache = ConcurrentHashMap<String, String>()
+        private val missingNotesCache = ConcurrentHashMap.newKeySet<String>()
 
         internal fun clearCacheForTesting() {
             sharedCache = null
             remoteNotesCache.clear()
+            missingNotesCache.clear()
+        }
+
+        internal fun buildWhatsNewAssetUrl(
+            owner: String = REPO_OWNER,
+            repo: String = REPO_NAME,
+            tag: String
+        ): String {
+            val encodedTag = URLEncoder.encode(tag.trim(), "UTF-8").replace("+", "%20")
+            return "https://github.com/$owner/$repo/releases/download/$encodedTag/$WHATS_NEW_ASSET_NAME"
         }
     }
 
@@ -95,31 +112,45 @@ class UpdateRepository(
     }
 
     suspend fun getFriendlyReleaseNotes(
-        context: Context,
+        context: Context?,
         release: GithubRelease
     ): String = withContext(Dispatchers.IO) {
-        val tag = release.safeTagName
-        WhatsNewParser.getBundledNotesForVersion(context, tag)
-            ?.takeIf { it.isNotBlank() }
-            ?.let { return@withContext it }
+        val tag = release.safeTagName.trim()
+        if (context != null && tag.isNotEmpty()) {
+            WhatsNewParser.getBundledNotesForVersion(context, tag)
+                ?.takeIf { it.isNotBlank() }
+                ?.let { return@withContext it }
+        }
 
         val notesAsset = release.safeAssets.firstOrNull {
             it.safeName.equals(WHATS_NEW_ASSET_NAME, ignoreCase = true)
         }
-        val assetUrl = notesAsset?.safeDownloadUrl?.trim().orEmpty()
-        if (assetUrl.isNotEmpty() && isAllowedGithubAssetUrl(assetUrl)) {
-            remoteNotesCache[assetUrl]?.takeIf { it.isNotBlank() }?.let { return@withContext it }
-            val downloaded = try {
-                fetchRemoteWhatsNew(assetUrl, tag)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                safeLogW("Failed to fetch $WHATS_NEW_ASSET_NAME for $tag: ${e.javaClass.simpleName}: ${e.message}")
-                null
-            }
-            if (!downloaded.isNullOrBlank()) {
-                remoteNotesCache[assetUrl] = downloaded
-                return@withContext downloaded
+        val candidateUrl = when {
+            notesAsset != null -> notesAsset.safeDownloadUrl.trim()
+            tag.isNotEmpty() -> buildWhatsNewAssetUrl(tag = tag)
+            else -> ""
+        }
+        if (candidateUrl.isNotEmpty() && isAllowedGithubAssetUrl(candidateUrl)) {
+            remoteNotesCache[candidateUrl]?.takeIf { it.isNotBlank() }?.let { return@withContext it }
+            if (!missingNotesCache.contains(candidateUrl)) {
+                val outcome = try {
+                    fetchRemoteWhatsNew(candidateUrl, tag)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    safeLogW("Failed to fetch $WHATS_NEW_ASSET_NAME for $tag: ${e.javaClass.simpleName}: ${e.message}")
+                    null
+                }
+                when (outcome) {
+                    is RemoteNotesFetchResult.Found -> {
+                        remoteNotesCache[candidateUrl] = outcome.text
+                        return@withContext outcome.text
+                    }
+                    is RemoteNotesFetchResult.NotFound -> {
+                        missingNotesCache.add(candidateUrl)
+                    }
+                    null -> Unit
+                }
             }
         }
 
@@ -128,20 +159,32 @@ class UpdateRepository(
 
     internal fun isAllowedGithubAssetUrl(rawUrl: String): Boolean {
         val parsed = rawUrl.trim().toHttpUrlOrNull() ?: return false
-        if (!parsed.isHttps) return false
-        val host = parsed.host.lowercase()
+        return isAllowedGithubAssetHttpUrl(parsed)
+    }
+
+    internal fun isAllowedGithubAssetHttpUrl(url: HttpUrl): Boolean {
+        if (!url.isHttps) return false
+        val host = url.host.lowercase()
         return host == "github.com" ||
             host.endsWith(".github.com") ||
             host == "githubusercontent.com" ||
             host.endsWith(".githubusercontent.com")
     }
 
-    private fun fetchRemoteWhatsNew(url: String, tag: String): String? {
+    private fun fetchRemoteWhatsNew(url: String, tag: String): RemoteNotesFetchResult? {
         val request = Request.Builder()
             .url(url)
             .header("Accept", "text/markdown, text/plain;q=0.9, */*;q=0.5")
             .build()
         notesHttpClient.newCall(request).execute().use { response ->
+            val redirects = generateSequence(response) { it.priorResponse }
+            if (redirects.any { !isAllowedGithubAssetHttpUrl(it.request.url) }) {
+                safeLogW("Blocked untrusted redirect while fetching $WHATS_NEW_ASSET_NAME for $tag")
+                return null
+            }
+            if (response.code == 404 || response.code == 410) {
+                return RemoteNotesFetchResult.NotFound
+            }
             if (!response.isSuccessful) return null
             val body = response.body ?: return null
             val rawText = body.byteStream().use { stream ->
@@ -156,9 +199,9 @@ class UpdateRepository(
                     ?: sections.entries.firstOrNull { it.key.equals(normalizedTag, ignoreCase = true) }
                         ?.value
                         ?.takeIf { it.isNotBlank() }
-                if (matched != null) return matched
+                if (matched != null) return RemoteNotesFetchResult.Found(matched)
             }
-            return rawText
+            return RemoteNotesFetchResult.Found(rawText)
         }
     }
 

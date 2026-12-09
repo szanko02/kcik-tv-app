@@ -5,11 +5,11 @@ import android.graphics.Typeface
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import dev.xacnio.kciktv.shared.data.api.RetrofitClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 
@@ -94,26 +94,31 @@ object FontManager {
 
     fun getCachedGoogleFont(context: Context, fontId: String): Typeface? {
         memoryCache[fontId]?.let { return it }
+        val appContext = context.applicationContext
         return try {
-            val file = getFontFile(context, fontId)
+            val file = getFontFile(appContext, fontId)
             if (file.exists()) Typeface.createFromFile(file).also { memoryCache[fontId] = it }
             else null
         } catch (_: Exception) { null }
     }
 
     fun isGoogleFontCached(context: Context, fontId: String): Boolean =
-        memoryCache.containsKey(fontId) || getFontFile(context, fontId).exists()
+        memoryCache.containsKey(fontId) || getFontFile(context.applicationContext, fontId).exists()
 
     private fun getFontFile(context: Context, fontId: String) =
-        File(context.filesDir, "fonts/$fontId.ttf")
+        File(context.applicationContext.filesDir, "fonts/$fontId.ttf")
 
     private fun getPreviewFontFile(context: Context, fontId: String) =
-        File(context.filesDir, "fonts/${fontId}_preview.ttf")
+        File(context.applicationContext.cacheDir, "fonts_preview/${fontId}_preview.ttf")
+
+    private fun getLegacyPreviewFontFile(context: Context, fontId: String) =
+        File(context.applicationContext.filesDir, "fonts/${fontId}_preview.ttf")
 
     fun getCachedPreviewTypeface(context: Context, fontId: String): Typeface? {
         previewMemoryCache[fontId]?.let { return it }
+        val appContext = context.applicationContext
         return try {
-            val file = getPreviewFontFile(context, fontId)
+            val file = getPreviewFontFile(appContext, fontId)
             if (file.exists()) Typeface.createFromFile(file).also { previewMemoryCache[fontId] = it }
             else null
         } catch (_: Exception) { null }
@@ -126,7 +131,8 @@ object FontManager {
         callback: (Typeface?) -> Unit
     ) {
         previewMemoryCache[fontId]?.let { callback(it); return }
-        val previewFile = getPreviewFontFile(context, fontId)
+        val appContext = context.applicationContext
+        val previewFile = getPreviewFontFile(appContext, fontId)
         if (previewFile.exists()) {
             try {
                 callback(Typeface.createFromFile(previewFile).also { previewMemoryCache[fontId] = it })
@@ -136,20 +142,25 @@ object FontManager {
         val opt = googleFonts.find { it.id == fontId } ?: run { callback(null); return }
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val client = OkHttpClient()
+                val client = RetrofitClient.okHttpClient
                 // Include all unique characters needed to display "Aa" + the font display name
                 val previewChars = ("Aa" + opt.displayName).toSet().sorted().joinToString("")
                 val textParam = java.net.URLEncoder.encode(previewChars, "UTF-8")
                 val cssUrl = "https://fonts.googleapis.com/css?family=${opt.family.replace(" ", "+")}&text=$textParam"
                 val css = client.newCall(
                     Request.Builder().url(cssUrl).header("User-Agent", "Android").build()
-                ).execute().body?.string() ?: throw Exception("empty CSS")
+                ).execute().use { resp ->
+                    if (!resp.isSuccessful) throw Exception("CSS HTTP ${resp.code}")
+                    resp.body?.string()
+                } ?: throw Exception("empty CSS")
                 val ttfUrl = Regex("""url\((https://fonts\.gstatic\.com/[^)]+\.(?:ttf|otf))\)""")
                     .find(css)?.groupValues?.get(1) ?: throw Exception("no TTF URL")
-                val bytes = client.newCall(Request.Builder().url(ttfUrl).build()).execute()
-                    .body?.bytes() ?: throw Exception("empty font")
-                val dir = File(context.filesDir, "fonts").also { it.mkdirs() }
-                File(dir, "${fontId}_preview.ttf").also { it.writeBytes(bytes) }
+                val bytes = client.newCall(Request.Builder().url(ttfUrl).build()).execute().use { resp ->
+                    if (!resp.isSuccessful) throw Exception("Font HTTP ${resp.code}")
+                    resp.body?.bytes()
+                } ?: throw Exception("empty font")
+                previewFile.parentFile?.mkdirs()
+                previewFile.writeBytes(bytes)
                 val typeface = Typeface.createFromFile(previewFile).also { previewMemoryCache[fontId] = it }
                 withContext(Dispatchers.Main) { callback(typeface) }
             } catch (_: Exception) {
@@ -165,19 +176,22 @@ object FontManager {
         callback: (Typeface?) -> Unit
     ) {
         memoryCache[fontId]?.let { callback(it); return }
+        val appContext = context.applicationContext
         val opt = googleFonts.find { it.id == fontId } ?: run { callback(null); return }
 
         onStart()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val client = OkHttpClient()
+                val client = RetrofitClient.okHttpClient
 
                 // Fetch CSS — User-Agent without woff2 support forces TTF responses
                 val cssUrl = "https://fonts.googleapis.com/css?family=${opt.family.replace(" ", "+")}"
-                val cssResp = client.newCall(
+                val css = client.newCall(
                     Request.Builder().url(cssUrl).header("User-Agent", "Android").build()
-                ).execute()
-                val css = cssResp.body?.string() ?: throw Exception("Empty CSS response")
+                ).execute().use { cssResp ->
+                    if (!cssResp.isSuccessful) throw Exception("CSS HTTP ${cssResp.code}")
+                    cssResp.body?.string()
+                } ?: throw Exception("Empty CSS response")
 
                 // Parse first TTF URL from the CSS src
                 val ttfUrl = Regex("""url\((https://fonts\.gstatic\.com/[^)]+\.(?:ttf|otf))\)""")
@@ -185,12 +199,15 @@ object FontManager {
                     ?: throw Exception("No TTF URL found in CSS")
 
                 // Download the font binary
-                val fontResp = client.newCall(Request.Builder().url(ttfUrl).build()).execute()
-                val bytes = fontResp.body?.bytes() ?: throw Exception("Empty font response")
+                val bytes = client.newCall(Request.Builder().url(ttfUrl).build()).execute().use { fontResp ->
+                    if (!fontResp.isSuccessful) throw Exception("Font HTTP ${fontResp.code}")
+                    fontResp.body?.bytes()
+                } ?: throw Exception("Empty font response")
 
                 // Save to internal storage
-                val fontDir = File(context.filesDir, "fonts").also { it.mkdirs() }
-                val fontFile = File(fontDir, "$fontId.ttf").also { it.writeBytes(bytes) }
+                val fontFile = getFontFile(appContext, fontId)
+                fontFile.parentFile?.mkdirs()
+                fontFile.writeBytes(bytes)
 
                 val typeface = Typeface.createFromFile(fontFile).also {
                     memoryCache[fontId] = it
@@ -204,10 +221,12 @@ object FontManager {
     }
 
     fun deleteGoogleFont(context: Context, fontId: String) {
+        val appContext = context.applicationContext
         memoryCache.remove(fontId)
         previewMemoryCache.remove(fontId)
-        getFontFile(context, fontId).delete()
-        getPreviewFontFile(context, fontId).delete()
+        getFontFile(appContext, fontId).delete()
+        getPreviewFontFile(appContext, fontId).delete()
+        getLegacyPreviewFontFile(appContext, fontId).delete()
     }
 
     fun applyToView(root: View, typeface: Typeface) {

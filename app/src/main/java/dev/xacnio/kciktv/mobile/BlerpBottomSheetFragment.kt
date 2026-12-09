@@ -508,6 +508,26 @@ class BlerpBottomSheetFragment : BottomSheetDialogFragment() {
         super.onDestroyView()
     }
 
+    override fun onDestroy() {
+        persistentWebView?.let { webView ->
+            try {
+                webView.stopLoading()
+                webView.removeJavascriptInterface(POINTS_BRIDGE_NAME)
+                webView.loadUrl("about:blank")
+                webView.clearHistory()
+                webView.clearCache(true)
+                webView.onPause()
+                (webView.parent as? ViewGroup)?.removeView(webView)
+                webView.removeAllViews()
+                webView.destroy()
+            } catch (_: Exception) {}
+        }
+        persistentWebView = null
+        _binding = null
+        isUrlLoaded = false
+        super.onDestroy()
+    }
+
     companion object {
         private val TRUSTED_BLERP_FLOW_HOSTS = setOf(
             "blerp.com",

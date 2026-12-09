@@ -511,6 +511,7 @@ class VodManager(
             Glide.with(activity)
                 .asBitmap()
                 .load(channel.getEffectiveProfilePicUrl())
+                .override(256, 256)
                 .circleCrop()
                 .into(object : CustomTarget<Bitmap>() {
                     override fun onResourceReady(resource: Bitmap, transition: Transition<in Bitmap>?) {
@@ -818,6 +819,7 @@ class VodManager(
             Glide.with(activity)
                 .asBitmap()
                 .load(channel.getEffectiveProfilePicUrl())
+                .override(256, 256)
                 .circleCrop()
                 .into(object : CustomTarget<Bitmap>() {
                     override fun onResourceReady(resource: Bitmap, transition: Transition<in Bitmap>?) {

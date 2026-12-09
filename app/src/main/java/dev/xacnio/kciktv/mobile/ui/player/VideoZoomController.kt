@@ -332,6 +332,17 @@ class VideoZoomController(
         }
     }
 
+    fun cleanup() {
+        cancelPillAnimations()
+        mainHandler.removeCallbacksAndMessages(null)
+        binding.playerView.animate().cancel()
+        zoomPill?.let { pill ->
+            (pill.parent as? ViewGroup)?.removeView(pill)
+        }
+        zoomPill = null
+        pillBackground = null
+    }
+
     companion object {
         private const val RESET_ANIM_DURATION_MS = 180L
         private const val PILL_AUTO_FADE_DELAY_MS = 1400L

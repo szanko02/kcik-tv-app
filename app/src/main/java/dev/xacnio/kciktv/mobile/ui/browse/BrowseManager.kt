@@ -1167,10 +1167,11 @@ class BrowseManager(private val activity: MobilePlayerActivity) {
                     val factory = com.bumptech.glide.request.transition.DrawableCrossFadeFactory.Builder().setCrossFadeEnabled(true).build()
                     Glide.with(holder.itemView.context)
                         .load(thumbnailUrl)
+                        .override(640, 360)
                         .signature(ThumbnailCacheHelper.getCacheSignature())
                         .placeholder(ShimmerDrawable(isCircle = false))
                         .transition(com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions.withCrossFade(factory))
-                        .error(Glide.with(holder.itemView.context).load(defaultThumb))
+                        .error(Glide.with(holder.itemView.context).load(defaultThumb).override(640, 360))
                         .into(holder.thumbnail)
                 }
 
@@ -1242,8 +1243,8 @@ class BrowseManager(private val activity: MobilePlayerActivity) {
         
         recyclerView.adapter = browseLiveAdapter
         
-        // Increase view cache to prevent re-binding when scrolling back
-        recyclerView.setItemViewCacheSize(20)
+        // Keep offscreen view cache bounded to prevent holding dozens of full bitmaps in RAM
+        recyclerView.setItemViewCacheSize(6)
         
         recyclerView.clearOnScrollListeners()
         recyclerView.addOnScrollListener(object : RecyclerView.OnScrollListener() {
@@ -1335,7 +1336,7 @@ class BrowseManager(private val activity: MobilePlayerActivity) {
         
         val bannerUrl = category.banner?.src
         if (!bannerUrl.isNullOrEmpty()) {
-             Glide.with(activity).load(bannerUrl).into(binding.categoryDetailsContainer.categoryBanner)
+             Glide.with(activity).load(bannerUrl).override(1080, 360).into(binding.categoryDetailsContainer.categoryBanner)
         }
         
         // Initial Follow State from Cache
@@ -2042,8 +2043,8 @@ class BrowseManager(private val activity: MobilePlayerActivity) {
             )
             recycler.adapter = categoryClipsAdapter
             
-            // Increase view cache to prevent re-binding when scrolling back
-            recycler.setItemViewCacheSize(20)
+            // Keep offscreen view cache bounded to reduce RAM usage
+            recycler.setItemViewCacheSize(6)
             
             // Add scroll listener for infinite scroll
             recycler.addOnScrollListener(object : RecyclerView.OnScrollListener() {
@@ -2198,8 +2199,8 @@ class BrowseManager(private val activity: MobilePlayerActivity) {
         // Remove any existing scroll listeners to avoid duplicates
         recyclerView.clearOnScrollListeners()
         
-        // Increase view cache to prevent re-binding when scrolling back
-        recyclerView.setItemViewCacheSize(20)
+        // Keep offscreen view cache bounded to prevent holding dozens of full bitmaps in RAM
+        recyclerView.setItemViewCacheSize(6)
         
         recyclerView.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {

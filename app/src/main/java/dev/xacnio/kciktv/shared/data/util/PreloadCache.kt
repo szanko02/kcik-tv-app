@@ -17,9 +17,26 @@ import dev.xacnio.kciktv.shared.data.repository.ChannelListData
  * This helps eliminate shimmer/loading delay when entering the main activity.
  */
 object PreloadCache {
+    private const val HANDOFF_TTL_MS = 15_000L
+
+    @Volatile
+    private var handoffUpdatedAtMs: Long = 0L
+
     var categories: List<TopCategory>? = null
+        set(value) {
+            field = value
+            if (value != null) handoffUpdatedAtMs = System.currentTimeMillis()
+        }
     var featuredStreams: ChannelListData? = null
+        set(value) {
+            field = value
+            if (value != null) handoffUpdatedAtMs = System.currentTimeMillis()
+        }
     var followingStreams: List<ChannelItem>? = null
+        set(value) {
+            field = value
+            if (value != null) handoffUpdatedAtMs = System.currentTimeMillis()
+        }
     @Volatile var followingStreamsNextCursor: String? = null
     var isAuthValid: Boolean? = null
 
@@ -41,7 +58,19 @@ object PreloadCache {
         followingStreams = null
         followingStreamsNextCursor = null
         isAuthValid = null
+        handoffUpdatedAtMs = 0L
         // followingStreamsForTab is intentionally NOT cleared here — it persists for the
         // lifetime of the session so the following tab always has a warm start.
+    }
+
+    /**
+     * Releases session-cached lists under memory pressure (and drops stale >15s handoff data).
+     */
+    fun trimMemory(nowMs: Long = System.currentTimeMillis()) {
+        followingStreamsForTab = null
+        val updatedAt = handoffUpdatedAtMs
+        if (updatedAt > 0L && nowMs - updatedAt > HANDOFF_TTL_MS) {
+            clear()
+        }
     }
 }

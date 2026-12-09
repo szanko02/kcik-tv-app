@@ -1568,8 +1568,14 @@ class ChatUiManager(
             return
         }
 
-        incomingMessageBuffer.add(message)
-        updateBufferCount(incomingMessageBuffer.size)
+        val bufSize = synchronized(incomingMessageBuffer) {
+            incomingMessageBuffer.add(message)
+            while (incomingMessageBuffer.size > 500) {
+                incomingMessageBuffer.removeAt(0)
+            }
+            incomingMessageBuffer.size
+        }
+        updateBufferCount(bufSize)
         scheduleFlushIfNeeded()
     }
 
@@ -2077,5 +2083,15 @@ class ChatUiManager(
         if (currentCelebration != null) {
             hideCelebration(defer = true)
         }
+    }
+
+    fun cleanup() {
+        stopFlushing()
+        celebrationAnimatorSet?.cancel()
+        celebrationAnimatorSet = null
+        try {
+            binding.celebrationContainer.celebrationBannerIcon.clearAnimation()
+        } catch (_: Exception) {}
+        mainHandler.removeCallbacksAndMessages(null)
     }
 }

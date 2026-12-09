@@ -59,20 +59,24 @@ class CustomAppGlideModule : AppGlideModule() {
         val lowBattery = context.getSharedPreferences("kick_tv_prefs", Context.MODE_PRIVATE)
             .getBoolean("low_battery_mode_enabled", false)
 
-        // Memory cache via MemorySizeCalculator (respects device class & low_ram).
-        // Default Glide uses ~2 screens of bitmap memory; we shrink to 1.5 screens
-        // normally, 1.0 screen in battery saver mode (~25-50% reduction).
-        val screens = if (lowBattery) 1.0f else 1.5f
+        // Memory cache & BitmapPool via MemorySizeCalculator (respects device class & low_ram).
+        // Explicitly bind BOTH MemoryCache and BitmapPool so Glide respects the reduced screen
+        // multiplier instead of falling back to its default 4-screen BitmapPool.
+        val isLowRam = (context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager)
+            ?.isLowRamDevice == true
+        val screens = if (lowBattery || isLowRam) 0.9f else 1.35f
         val calculator = MemorySizeCalculator.Builder(context)
             .setMemoryCacheScreens(screens)
             .setBitmapPoolScreens(screens)
             .build()
         builder.setMemoryCache(LruResourceCache(calculator.memoryCacheSize.toLong()))
+        builder.setBitmapPool(
+            com.bumptech.glide.load.engine.bitmap_recycle.LruBitmapPool(calculator.bitmapPoolSize.toLong())
+        )
 
-        // Disk cache: 250 MB was excessive for stream thumbnails that rotate every
-        // 5 minutes (see ThumbnailCacheHelper). 100 MB default; 30 MB in battery
-        // saver to minimize storage write amplification on long sessions.
-        val diskCacheSize = if (lowBattery) 30L * 1024 * 1024 else 100L * 1024 * 1024
+        // Disk cache: 50 MB default (25 MB in battery saver / low-RAM) to keep avatars,
+        // emotes and category art snappy on older Android devices without bloating storage.
+        val diskCacheSize = if (lowBattery || isLowRam) 25L * 1024 * 1024 else 50L * 1024 * 1024
         builder.setDiskCache(InternalCacheDiskCacheFactory(context, "glide_cache", diskCacheSize))
 
         builder.setDefaultRequestOptions(

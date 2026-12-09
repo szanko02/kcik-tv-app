@@ -19,7 +19,6 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.LinearSnapHelper
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
-import com.bumptech.glide.load.engine.DiskCacheStrategy
 import dev.xacnio.kciktv.shared.util.Constants
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.R
@@ -382,7 +381,7 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
         }
         
         // Cache views for better scroll performance
-        recyclerView.setItemViewCacheSize(10)
+        recyclerView.setItemViewCacheSize(4)
         
         // Add SnapHelper for slider behavior (Phone only; skip on tablet & TV for mouse/D-pad)
         val isTabletOrTv = activity.resources.getBoolean(R.bool.is_tablet) || activity.isTvDevice()
@@ -432,12 +431,14 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
                     holder.thumbnail.tag = thumbnailUrl
                     Glide.with(activity)
                         .load(thumbnailUrl)
+                        .override(640, 360)
                         .signature(ThumbnailCacheHelper.getCacheSignature())
                         .placeholder(ShimmerDrawable(isCircle = false))
                         .thumbnail(Glide.with(activity).load(thumbnailUrl).override(50))
                         .error(
                             Glide.with(activity)
                                 .load(defaultThumb)
+                                .override(240, 135)
                                 .transform(jp.wasabeef.glide.transformations.BlurTransformation(25, 3))
                         )
                         .into(holder.thumbnail)
@@ -527,7 +528,7 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
         }
         
         // Cache views for better scroll performance
-        recyclerView.setItemViewCacheSize(10)
+        recyclerView.setItemViewCacheSize(4)
         
         // Add SnapHelper for slider behavior (skip on TV for mouse/D-pad usability)
         val isTabletOrTv = activity.resources.getBoolean(R.bool.is_tablet) || activity.isTvDevice()
@@ -577,6 +578,7 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
                         holder.blurredBg.tag = blurTag
                         Glide.with(activity)
                             .load(url)
+                            .override(240, 135)
                             .transform(jp.wasabeef.glide.transformations.BlurTransformation(25, 3))
                             .into(holder.blurredBg)
                     }
@@ -697,7 +699,7 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
             }
         }
         
-        recyclerView.setItemViewCacheSize(10)
+        recyclerView.setItemViewCacheSize(4)
         
         val isTabletOrTv = activity.resources.getBoolean(R.bool.is_tablet) || activity.isTvDevice()
         if (!isTabletOrTv && recyclerView.onFlingListener == null) {
@@ -749,9 +751,10 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
                 val defaultThumb = Constants.Urls.DEFAULT_LIVESTREAM_THUMBNAIL
                 Glide.with(activity)
                     .load(clip.thumbnailUrl ?: defaultThumb)
+                    .override(640, 360)
                     .placeholder(ShimmerDrawable(isCircle = false))
                     .thumbnail(Glide.with(activity).load(clip.thumbnailUrl).override(50))
-                    .error(Glide.with(activity).load(defaultThumb).placeholder(ShimmerDrawable(isCircle = false)))
+                    .error(Glide.with(activity).load(defaultThumb).override(640, 360).placeholder(ShimmerDrawable(isCircle = false)))
                     .into(holder.thumbnail)
                 
                 // Channel avatar

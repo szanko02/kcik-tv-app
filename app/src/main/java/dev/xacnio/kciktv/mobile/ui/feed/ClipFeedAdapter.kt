@@ -77,6 +77,12 @@ class ClipFeedAdapter(
 
     override fun getItemCount(): Int = clips.size
 
+    override fun onViewRecycled(holder: ClipViewHolder) {
+        super.onViewRecycled(holder)
+        holder.binding.lastFrameImage.setImageDrawable(null)
+        holder.detachPlayer()
+    }
+
     override fun onViewAttachedToWindow(holder: ClipViewHolder) {
         super.onViewAttachedToWindow(holder)
         val position = holder.adapterPosition
@@ -303,8 +309,14 @@ class ClipFeedAdapter(
             
             Glide.with(context)
                 .load(thumbUrl)
+                .override(240, 135)
                 .transform(CenterCrop(), BlurTransformation(25, 3))
-                .error(Glide.with(context).load(defaultThumb).transform(CenterCrop(), BlurTransformation(25, 3)))
+                .error(
+                    Glide.with(context)
+                        .load(defaultThumb)
+                        .override(240, 135)
+                        .transform(CenterCrop(), BlurTransformation(25, 3))
+                )
                 .into(binding.backgroundImage)
 
             // Thumbnail
@@ -554,10 +566,11 @@ class ClipFeedAdapter(
 
         fun captureCurrentFrame(): Bitmap? {
             return try {
-                if (binding.clipPlayerTexture.isAvailable && isPlayerActive) {
-                    binding.clipPlayerTexture.bitmap?.let { originalBitmap ->
-                        originalBitmap.copy(Bitmap.Config.ARGB_8888, false)
-                    }
+                val textureView = binding.clipPlayerTexture
+                if (textureView.isAvailable && isPlayerActive) {
+                    val w = (textureView.width / 2).coerceAtLeast(1)
+                    val h = (textureView.height / 2).coerceAtLeast(1)
+                    textureView.getBitmap(w, h)
                 } else {
                     null
                 }

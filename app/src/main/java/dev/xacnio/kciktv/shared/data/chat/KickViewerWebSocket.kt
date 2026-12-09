@@ -13,11 +13,8 @@ import android.os.Looper
 import android.util.Log
 import okhttp3.*
 import org.json.JSONObject
-import java.util.Timer
-import java.util.TimerTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import dev.xacnio.kciktv.shared.data.chat.KickViewerWebSocket
 
 class KickViewerWebSocket(client: OkHttpClient) {
     // Build a WebSocket-optimised client: no read timeout (server may be silent for long periods)
@@ -29,9 +26,9 @@ class KickViewerWebSocket(client: OkHttpClient) {
 
     @Volatile private var webSocket: WebSocket? = null
     private val TAG = "KickViewerWS"
-    @Volatile private var pingTimer: Timer? = null
-    @Volatile private var handshakeTimer: Timer? = null
-    @Volatile private var watchEventTimer: Timer? = null
+    @Volatile private var pingRunnable: Runnable? = null
+    @Volatile private var handshakeRunnable: Runnable? = null
+    @Volatile private var watchEventRunnable: Runnable? = null
     
     // Store connection parameters for reconnection
     @Volatile private var currentToken: String? = null
@@ -217,17 +214,20 @@ class KickViewerWebSocket(client: OkHttpClient) {
     
     private fun startHandshakeLoop(channelId: String) {
         stopHandshakeLoop()
-        handshakeTimer = Timer()
-        handshakeTimer?.schedule(object : TimerTask() {
+        val runnable = object : Runnable {
             override fun run() {
+                if (!isConnected) return
                 sendHandshake(channelId)
+                reconnectHandler.postDelayed(this, 15000L)
             }
-        }, 0, 15000) // 15 seconds interval
+        }
+        handshakeRunnable = runnable
+        reconnectHandler.post(runnable)
     }
     
     private fun stopHandshakeLoop() {
-        handshakeTimer?.cancel()
-        handshakeTimer = null
+        handshakeRunnable?.let { reconnectHandler.removeCallbacks(it) }
+        handshakeRunnable = null
     }
     
     private fun sendHandshake(channelId: String) {
@@ -249,17 +249,20 @@ class KickViewerWebSocket(client: OkHttpClient) {
     
     private fun startWatchEventLoop(channelId: String, livestreamId: String) {
         stopWatchEventLoop()
-        watchEventTimer = Timer()
-        watchEventTimer?.schedule(object : TimerTask() {
+        val runnable = object : Runnable {
             override fun run() {
+                if (!isConnected) return
                 sendWatchEvent(channelId, livestreamId)
+                reconnectHandler.postDelayed(this, 120000L)
             }
-        }, 0, 120000) // 2 minutes interval
+        }
+        watchEventRunnable = runnable
+        reconnectHandler.post(runnable)
     }
     
     private fun stopWatchEventLoop() {
-        watchEventTimer?.cancel()
-        watchEventTimer = null
+        watchEventRunnable?.let { reconnectHandler.removeCallbacks(it) }
+        watchEventRunnable = null
     }
     
     private fun sendWatchEvent(channelId: String, livestreamId: String) {
@@ -288,12 +291,12 @@ class KickViewerWebSocket(client: OkHttpClient) {
     
     private fun startPing() {
         // OkHttp-level pingInterval(30s) on wsClient already keeps the TCP connection alive.
-        // Application-level ping frames are redundant but harmless; we keep the timer as a
+        // Application-level ping frames are redundant but harmless; we keep the runnable as a
         // belt-and-suspenders fallback in case the server expects Kick-specific ping JSON.
         stopPing()
-        pingTimer = Timer()
-        pingTimer?.schedule(object : TimerTask() {
+        val runnable = object : Runnable {
             override fun run() {
+                if (!isConnected) return
                 try {
                     val json = JSONObject()
                     json.put("type", "ping")
@@ -301,13 +304,16 @@ class KickViewerWebSocket(client: OkHttpClient) {
                 } catch (e: Exception) {
                     // Ignore
                 }
+                reconnectHandler.postDelayed(this, 30000L)
             }
-        }, 30000, 30000)
+        }
+        pingRunnable = runnable
+        reconnectHandler.postDelayed(runnable, 30000L)
     }
 
     private fun stopPing() {
-        pingTimer?.cancel()
-        pingTimer = null
+        pingRunnable?.let { reconnectHandler.removeCallbacks(it) }
+        pingRunnable = null
     }
 
     /**
@@ -325,6 +331,9 @@ class KickViewerWebSocket(client: OkHttpClient) {
         stopPing()
         stopHandshakeLoop()
         stopWatchEventLoop()
+        if (intentional) {
+            reconnectHandler.removeCallbacksAndMessages(null)
+        }
         webSocket?.close(1000, "Disconnecting")
         webSocket = null
         isConnected = false

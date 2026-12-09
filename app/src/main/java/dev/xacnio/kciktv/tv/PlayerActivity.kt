@@ -2290,6 +2290,9 @@ class PlayerActivity : FragmentActivity() {
                                         )
                                         
                                         val responseCookies = response.headers("Set-Cookie")
+                                        if (responseCookies.isNotEmpty()) {
+                                            prefs.savedCookies = null
+                                        }
                                         for (c in responseCookies) {
                                             cookieManager.setCookie("https://kick.com", c)
                                             prefs.appendCookies("https://kick.com", c)
@@ -3729,6 +3732,7 @@ class PlayerActivity : FragmentActivity() {
         Glide.with(this)
             .asBitmap()
             .load(channel.getEffectiveProfilePicUrl())
+            .override(256, 256)
             .circleCrop()
             .into(object : CustomTarget<Bitmap>() {
                 override fun onResourceReady(resource: Bitmap, transition: Transition<in Bitmap>?) {
@@ -5112,7 +5116,11 @@ class PlayerActivity : FragmentActivity() {
         versionText.text = getString(R.string.update_version_format, currentVersion, newVersion)
         
         // Parse user-friendly changelog (falling back to GitHub release body)
-        val formattedChangelog = WhatsNewParser.formatForDialog(friendlyNotes)
+        val formattedChangelog = WhatsNewParser.formatForDialogSpanned(
+            markdown = friendlyNotes,
+            headingColor = palette.accent,
+            boldColor = palette.textPrimary
+        )
         if (formattedChangelog.isNotEmpty()) {
             changelogText.text = formattedChangelog
         } else {
@@ -6744,8 +6752,11 @@ class PlayerActivity : FragmentActivity() {
                 if (isLoginWebViewInitialized) {
                     binding.loginWebView.stopLoading()
                     binding.loginWebView.loadUrl("about:blank")
+                    binding.loginWebView.clearHistory()
+                    binding.loginWebView.clearCache(true)
                 }
                 (binding.loginWebView.parent as? ViewGroup)?.removeView(binding.loginWebView)
+                binding.loginWebView.removeAllViews()
                 binding.loginWebView.destroy()
             } catch (_: Exception) {}
         }

@@ -388,6 +388,7 @@ object DialogUtils {
                 val finalFavicon = favicon ?: resolveUrl(url, "/favicon.ico")
 
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    if (!dialog.isShowing) return@withContext
                     stopShimmerAnimation()
                     previewLoading?.animate()?.alpha(0f)?.setDuration(200)?.withEndAction { previewLoading.visibility = android.view.View.GONE }?.start()
 
@@ -439,12 +440,15 @@ object DialogUtils {
                 } catch (e: Exception) { null }
             }
             
+            var previewJob: kotlinx.coroutines.Job? = null
+
             fun fetchPreview() {
                 previewLoading?.visibility = android.view.View.VISIBLE
                 untrustedContainer?.visibility = android.view.View.GONE
                 startShimmerAnimation()
 
-                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                previewJob?.cancel()
+                previewJob = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
                     try {
                         // Use the "Magic" User-Agent for Social Media Previews
                         val document = org.jsoup.Jsoup.connect(url)
@@ -630,6 +634,12 @@ object DialogUtils {
                 dialog.dismiss()
             }
 
+            dialog.setOnDismissListener {
+                previewJob?.cancel()
+                previewJob = null
+                stopShimmerAnimation()
+            }
+
             ThemeEngine.styleAlertDialog(dialog, palette).show()
         } catch (e: Exception) {
             // Fallback
@@ -671,6 +681,8 @@ object DialogUtils {
         val slug = getKickSlug(url)
         val btnTrustDomain = view.findViewById<android.view.View>(dev.xacnio.kciktv.R.id.btnTrustDomain)
 
+        var sheetPreviewJob: kotlinx.coroutines.Job? = null
+
         fun startPreviewFetch() {
              // Hide both initially to reset state
              kickPreviewContainer?.visibility = View.GONE
@@ -685,24 +697,27 @@ object DialogUtils {
                  previewTitle?.text = slug.replaceFirstChar { it.uppercase() }
                  previewDesc?.text = "Kick Channel"
                  
-                 CoroutineScope(Dispatchers.Main).launch {
+                 sheetPreviewJob?.cancel()
+                 sheetPreviewJob = CoroutineScope(Dispatchers.Main).launch {
                      try {
                          withContext(Dispatchers.IO) {
                              val request = Request.Builder().url("https://kick.com/api/v1/channels/$slug").build()
-                             val response = OkHttpClient().newCall(request).execute()
-                             val json = response.body?.string()
-                             if (json != null) {
-                                 val jsonObj = JSONObject(json)
-                                 val user = jsonObj.optJSONObject("user")
-                                 val realName = user?.optString("username") ?: jsonObj.optString("slug")
-                                 val profilePic = user?.optString("profile_pic")
-                                 
-                                 if (realName.isNotEmpty() || profilePic != null) {
-                                     withContext(Dispatchers.Main) {
-                                         if (realName.isNotEmpty()) previewTitle?.text = realName
-                                         if (profilePic != null) {
-                                             Glide.with(context).load(profilePic).circleCrop().into(previewImage!!)
-                                             previewImage.setColorFilter(null)
+                             dev.xacnio.kciktv.shared.data.api.RetrofitClient.okHttpClient.newCall(request).execute().use { response ->
+                                 val json = response.body?.string()
+                                 if (json != null) {
+                                     val jsonObj = JSONObject(json)
+                                     val user = jsonObj.optJSONObject("user")
+                                     val realName = user?.optString("username") ?: jsonObj.optString("slug")
+                                     val profilePic = user?.optString("profile_pic")
+                                     
+                                     if (realName.isNotEmpty() || profilePic != null) {
+                                         withContext(Dispatchers.Main) {
+                                             if (!bottomSheetDialog.isShowing) return@withContext
+                                             if (realName.isNotEmpty()) previewTitle?.text = realName
+                                             if (profilePic != null) {
+                                                 Glide.with(context).load(profilePic).circleCrop().into(previewImage!!)
+                                                 previewImage.setColorFilter(null)
+                                             }
                                          }
                                      }
                                  }
@@ -720,7 +735,8 @@ object DialogUtils {
                  trustedImage?.setImageResource(dev.xacnio.kciktv.R.drawable.placeholder_thumbnail)
                  trustedFavicon?.visibility = View.GONE
                  
-                 CoroutineScope(Dispatchers.IO).launch {
+                 sheetPreviewJob?.cancel()
+                 sheetPreviewJob = CoroutineScope(Dispatchers.IO).launch {
                      try {
                         val document = org.jsoup.Jsoup.connect(url)
                             .userAgent("facebookexternalhit/1.1;line-poker/1.0") 
@@ -753,6 +769,7 @@ object DialogUtils {
                         }
 
                         withContext(Dispatchers.Main) {
+                            if (!bottomSheetDialog.isShowing) return@withContext
                             if (title.isEmpty() && desc.isEmpty() && image.isEmpty()) {
                                 trustedPreviewCard.visibility = android.view.View.GONE
                             } else {
@@ -925,6 +942,11 @@ object DialogUtils {
                 }
             }
             bottomSheetDialog.dismiss()
+        }
+
+        bottomSheetDialog.setOnDismissListener {
+            sheetPreviewJob?.cancel()
+            sheetPreviewJob = null
         }
 
         ThemeEngine.styleBottomSheet(bottomSheetDialog, sheetPalette)

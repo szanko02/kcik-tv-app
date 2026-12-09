@@ -55,6 +55,8 @@ class WebViewManager(
         const val KPSDK_MAX_WAIT_MS = 5000L
         const val KPSDK_MIN_WAIT_MS = 300L
         const val DEEP_SUSPEND_DELAY_MS = 2 * 60 * 1000L // 2 minutes
+        const val WAKE_TIMEOUT_MS = 12_000L
+        const val TOKEN_FETCH_TIMEOUT_MS = 10_000L
     }
 
     // Callback for history fetching via WebView
@@ -101,10 +103,34 @@ class WebViewManager(
     private val deepSuspendHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val deepSuspendRunnable = Runnable { deepSuspendAuthWebView() }
 
+    // Watchdogs for wake-up and viewer token fetches so UI spinners never hang indefinitely
+    private var wakeTimeoutRunnable: Runnable? = null
+    private val tokenTimeoutHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var tokenTimeoutRunnable: Runnable? = null
+    private var viewerSocketGeneration = 0
+
     private fun jsQuote(value: String): String =
         org.json.JSONObject.quote(value)
             .replace("\u2028", "\\u2028")
             .replace("\u2029", "\\u2029")
+
+    private fun hasInFlightBridgeWork(): Boolean =
+        isWakingFromDeepSuspend ||
+            historyCallback != null ||
+            viewerTokenCallback != null ||
+            followResultCallback != null ||
+            clipCreateCallback != null ||
+            clipFinalizeCallback != null
+
+    private fun clearWakeTimeout() {
+        wakeTimeoutRunnable?.let { kpsdkPollHandler.removeCallbacks(it) }
+        wakeTimeoutRunnable = null
+    }
+
+    private fun clearTokenTimeout() {
+        tokenTimeoutRunnable?.let { tokenTimeoutHandler.removeCallbacks(it) }
+        tokenTimeoutRunnable = null
+    }
 
     /**
      * Suspends the authWebView to conserve RAM when not in use.
@@ -112,8 +138,16 @@ class WebViewManager(
      * Phase 2 (after 2min): loads about:blank to free DOM/JS heap/GPU (~50MB saved)
      */
     private fun suspendAuthWebView() {
+        // Never pause Chromium JS while another concurrent bridge operation (e.g. fetchToken
+        // alongside fetchHistory) is still awaiting its JS Promise callback.
+        if (hasInFlightBridgeWork()) {
+            Log.d(TAG, "Deferring authWebView suspend — bridge operation still in flight")
+            return
+        }
         if (isAuthWebViewSuspended && !isDeepSuspended) {
-            // Already in light suspend, just reschedule deep suspend timer
+            // Already in light suspend, reschedule deep suspend timer
+            deepSuspendHandler.removeCallbacks(deepSuspendRunnable)
+            deepSuspendHandler.postDelayed(deepSuspendRunnable, DEEP_SUSPEND_DELAY_MS)
             return
         }
         if (isDeepSuspended) return
@@ -144,9 +178,14 @@ class WebViewManager(
     fun resetForAuthStateChange() {
         // Cancel any pending deep-suspend so we don't trip over ourselves.
         deepSuspendHandler.removeCallbacks(deepSuspendRunnable)
+        clearWakeTimeout()
+        clearTokenTimeout()
         kpsdkPollHandler.removeCallbacksAndMessages(null)
         isWakingFromDeepSuspend = false
         pendingWakeCallbacks.clear()
+        val staleTokenCb = viewerTokenCallback
+        viewerTokenCallback = null
+        staleTokenCb?.invoke("")
         try {
             val webView = activity.binding.authWebView
             // onResume first so loadUrl actually progresses if we were light-suspended.
@@ -171,15 +210,59 @@ class WebViewManager(
      */
     private fun deepSuspendAuthWebView() {
         if (isDeepSuspended) return
+        if (hasInFlightBridgeWork()) {
+            // Reschedule instead of aborting an in-flight bridge request
+            deepSuspendHandler.removeCallbacks(deepSuspendRunnable)
+            deepSuspendHandler.postDelayed(deepSuspendRunnable, DEEP_SUSPEND_DELAY_MS)
+            return
+        }
+        deepSuspendHandler.removeCallbacks(deepSuspendRunnable)
+        clearWakeTimeout()
+        kpsdkPollHandler.removeCallbacksAndMessages(null)
         try {
             val webView = activity.binding.authWebView
-            webView.loadUrl("about:blank")
+            // Resume briefly if light-suspended so Chromium actually processes loadUrl("about:blank")
+            if (isAuthWebViewSuspended) {
+                try { webView.onResume() } catch (_: Exception) {}
+            }
+            webView.stopLoading()
+            webView.webViewClient = object : android.webkit.WebViewClient() {
+                override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    if (url == "about:blank" && !isWakingFromDeepSuspend && isDeepSuspended) {
+                        try {
+                            view?.clearHistory()
+                            val clearDisk = dev.xacnio.kciktv.shared.util.AppStorageOptimizer
+                                .consumePendingWebViewCacheClear()
+                            view?.clearCache(clearDisk)
+                            view?.onPause()
+                        } catch (_: Exception) {}
+                    }
+                }
+            }
+            isAuthWebViewSuspended = true
             isDeepSuspended = true
             isBridgeInjected = false
             isAuthWebViewReady = false
-            Log.d(TAG, "authWebView deep-suspended (about:blank) — ~50MB freed")
+            webView.loadUrl("about:blank")
+            Log.d(TAG, "authWebView deep-suspended (about:blank) — DOM/JS/BFCache freed")
         } catch (e: Exception) {
             Log.w(TAG, "Failed to deep suspend authWebView", e)
+        }
+    }
+
+    /**
+     * Reacts to app backgrounding by deep-suspending the hidden authWebView when idle.
+     * Never triggers on foreground RUNNING_LOW/RUNNING_CRITICAL so active stream/token
+     * operations on mobile networks are never interrupted.
+     */
+    fun onTrimMemory(level: Int) {
+        if (isDeepSuspended || hasInFlightBridgeWork()) return
+        if (level < android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) return
+        activity.runOnUiThread {
+            if (!isDeepSuspended && !hasInFlightBridgeWork()) {
+                deepSuspendAuthWebView()
+            }
         }
     }
 
@@ -210,37 +293,82 @@ class WebViewManager(
             isBridgeInjected = false
 
             val webView = activity.binding.authWebView
+            if (webView.visibility != View.VISIBLE) {
+                webView.visibility = View.VISIBLE
+                webView.alpha = 0.01f
+            }
             webView.onResume()
             restoreSavedCookies()
 
             var pageFinishedHandled = false
+            fun drainWakeCallbacks() {
+                clearWakeTimeout()
+                isWakingFromDeepSuspend = false
+                val callbacks = pendingWakeCallbacks.toList()
+                pendingWakeCallbacks.clear()
+                callbacks.forEach { it() }
+            }
+
+            // Watchdog in case kick.com stalls or drops on slow mobile data
+            clearWakeTimeout()
+            val watchdog = Runnable {
+                if (!isWakingFromDeepSuspend) return@Runnable
+                Log.w(TAG, "authWebView wake watchdog timed out after ${WAKE_TIMEOUT_MS}ms")
+                pageFinishedHandled = true
+                isAuthWebViewReady = true
+                drainWakeCallbacks()
+            }
+            wakeTimeoutRunnable = watchdog
+            kpsdkPollHandler.postDelayed(watchdog, WAKE_TIMEOUT_MS)
+
             webView.webViewClient = object : android.webkit.WebViewClient() {
                 override fun shouldInterceptRequest(
                     view: android.webkit.WebView?,
                     request: android.webkit.WebResourceRequest?
                 ): android.webkit.WebResourceResponse? = interceptFollowRequest(request)
 
+                override fun onReceivedError(
+                    view: android.webkit.WebView?,
+                    request: android.webkit.WebResourceRequest?,
+                    error: android.webkit.WebResourceError?
+                ) {
+                    super.onReceivedError(view, request, error)
+                    if (request?.isForMainFrame == true && isWakingFromDeepSuspend && !pageFinishedHandled) {
+                        Log.w(TAG, "authWebView main-frame error while waking: ${error?.description}")
+                        pageFinishedHandled = true
+                        isAuthWebViewReady = false
+                        isDeepSuspended = true
+                        drainWakeCallbacks()
+                    }
+                }
+
                 override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
                     super.onPageFinished(view, url)
+                    if (url.isNullOrEmpty() || url == "about:blank") return
                     if (pageFinishedHandled) return
                     pageFinishedHandled = true
                     Log.d(TAG, "WebView reloaded after deep suspend: $url")
 
                     pollKpsdkAndExecute(view) {
+                        if (!isWakingFromDeepSuspend) return@pollKpsdkAndExecute
                         try {
-                            view?.evaluateJavascript(bridgeScript, null)
-                            isBridgeInjected = true
-                            isAuthWebViewReady = true
-                            Log.d(TAG, "AppBridge re-injected after deep suspend")
+                            if (view != null) {
+                                // Wait for bridgeScript evaluation to finish before firing queued bridge calls
+                                view.evaluateJavascript(bridgeScript) {
+                                    isBridgeInjected = true
+                                    isAuthWebViewReady = true
+                                    Log.d(TAG, "AppBridge re-injected after deep suspend")
+                                    cookieManager.flush()
+                                    drainWakeCallbacks()
+                                }
+                                return@pollKpsdkAndExecute
+                            }
                         } catch (e: Exception) {
                             Log.e(TAG, "Failed to re-inject bridge", e)
-                            isAuthWebViewReady = true
                         }
+                        isAuthWebViewReady = true
                         cookieManager.flush()
-                        isWakingFromDeepSuspend = false
-                        val callbacks = pendingWakeCallbacks.toList()
-                        pendingWakeCallbacks.clear()
-                        callbacks.forEach { it() }
+                        drainWakeCallbacks()
                     }
                 }
             }
@@ -443,38 +571,17 @@ class WebViewManager(
             }
         }, "AndroidBridge")
 
-        var pageFinishedHandled = false
-        webView.webViewClient = object : android.webkit.WebViewClient() {
-            override fun shouldInterceptRequest(
-                view: android.webkit.WebView?,
-                request: android.webkit.WebResourceRequest?
-            ): android.webkit.WebResourceResponse? = interceptFollowRequest(request)
-
-            override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
-                super.onPageFinished(view, url)
-                if (pageFinishedHandled) return
-                pageFinishedHandled = true
-                Log.d(TAG, "WebView loaded: $url")
-
-                // Wait for KPSDK to initialize, then inject the bridge
-                pollKpsdkAndExecute(view) {
-                    try {
-                        view?.evaluateJavascript(bridgeScript, null)
-                        isBridgeInjected = true
-                        isAuthWebViewReady = true
-                        Log.d(TAG, "AppBridge injected - WebView fully ready")
-                    } catch (e: Exception) {
-                        Log.e(TAG, "Failed to inject bridge", e)
-                        // Still mark as ready even without bridge for fallback paths
-                        isAuthWebViewReady = true
-                    }
-                    cookieManager.flush()
-                    suspendAuthWebView()
-                }
-            }
-        }
-        // Load a minimal page to initialize KPSDK environment
-        webView.loadUrl(KICK_TOKEN_URL)
+        // Stay lazy / deep-suspended on cold startup so we don't spawn a ~300MB Chromium
+        // renderer on Home before any bridge operation (token/follow/history/clip) is needed.
+        // ensureAuthWebViewReady() wakes and loads KICK_TOKEN_URL on demand.
+        isDeepSuspended = true
+        isAuthWebViewSuspended = true
+        isAuthWebViewReady = false
+        isBridgeInjected = false
+        try {
+            webView.onPause()
+        } catch (_: Exception) {}
+        Log.d(TAG, "authWebView configured lazily (deferred load until first bridge use)")
     }
 
     /**
@@ -996,19 +1103,29 @@ class WebViewManager(
 
     // ==================== VIEWER TOKEN FETCHING ====================
 
+    fun cancelPendingViewerSocketStart() {
+        viewerSocketGeneration++
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     fun startViewerWebSocket(channelId: String, @Suppress("UNUSED_PARAMETER") channelSlug: String, livestreamId: String?) {
+        val generation = ++viewerSocketGeneration
         activity.binding.viewerConnectionContainer.visibility = View.VISIBLE
         activity.binding.viewerConnectionProgress.visibility = View.VISIBLE
 
         fetchViewerTokenInternal { token ->
+            if (generation != viewerSocketGeneration || activity.isFinishing || activity.isDestroyed) {
+                return@fetchViewerTokenInternal
+            }
             if (token != null) {
                 activity.overlayManager.connectViewerWebSocket(token, channelId, livestreamId)
             } else {
                 Log.e(TAG, "Failed to fetch viewer token for WebSocket")
                 activity.runOnUiThread {
-                    activity.binding.viewerConnectionContainer.visibility = View.GONE
-                    activity.binding.viewerConnectionProgress.visibility = View.GONE
+                    if (generation == viewerSocketGeneration) {
+                        activity.binding.viewerConnectionContainer.visibility = View.GONE
+                        activity.binding.viewerConnectionProgress.visibility = View.GONE
+                    }
                 }
             }
         }
@@ -1026,30 +1143,63 @@ class WebViewManager(
     /**
      * Shared implementation for viewer token fetching.
      * Uses ensureAuthWebViewReady to handle all states (active, light suspend, deep suspend).
-     * The WebView is guaranteed to be ready with KPSDK + bridge before the token fetch executes.
+     * Guarantees [callback] is invoked exactly once (including timeout/supersede protection)
+     * so viewerConnectionContainer never spins indefinitely.
      */
     @SuppressLint("SetJavaScriptEnabled")
     private fun fetchViewerTokenInternal(callback: (String?) -> Unit) {
+        val completed = java.util.concurrent.atomic.AtomicBoolean(false)
+        fun completeOnce(token: String?) {
+            if (!completed.compareAndSet(false, true)) return
+            clearTokenTimeout()
+            callback(token)
+        }
+
         activity.runOnUiThread {
             try {
                 if (activity.isFinishing || activity.isDestroyed) {
-                    callback(null)
+                    completeOnce(null)
                     return@runOnUiThread
                 }
 
                 ensureAuthWebViewReady {
+                    if (activity.isFinishing || activity.isDestroyed) {
+                        completeOnce(null)
+                        return@ensureAuthWebViewReady
+                    }
                     restoreSavedCookies()
                     Log.d(TAG, "Fetching viewer token via bridge")
-                    
-                    // Set callback
-                    viewerTokenCallback = { json ->
+
+                    // Unblock any superseded in-flight token caller cleanly before replacing slot
+                    val previousCallback = viewerTokenCallback
+                    viewerTokenCallback = null
+                    previousCallback?.invoke("")
+
+                    lateinit var currentTokenCb: (String) -> Unit
+                    currentTokenCb = { json ->
                         activity.runOnUiThread {
-                            viewerTokenCallback = null
-                            val token = parseTokenFromJson(json)
-                            callback(token)
+                            if (viewerTokenCallback === currentTokenCb) {
+                                viewerTokenCallback = null
+                            }
+                            val token = if (json.isNotEmpty()) parseTokenFromJson(json) else null
+                            completeOnce(token)
                             suspendAuthWebView()
                         }
                     }
+                    viewerTokenCallback = currentTokenCb
+
+                    // Guard against silent JS/network hangs so the viewer indicator never gets stuck
+                    clearTokenTimeout()
+                    val timeout = Runnable {
+                        if (viewerTokenCallback === currentTokenCb) {
+                            Log.w(TAG, "Viewer token fetch timed out after ${TOKEN_FETCH_TIMEOUT_MS}ms")
+                            viewerTokenCallback = null
+                            completeOnce(null)
+                            suspendAuthWebView()
+                        }
+                    }
+                    tokenTimeoutRunnable = timeout
+                    tokenTimeoutHandler.postDelayed(timeout, TOKEN_FETCH_TIMEOUT_MS)
 
                     // Generate request params
                     val authToken = prefs.authToken ?: ""
@@ -1068,7 +1218,7 @@ class WebViewManager(
 
             } catch (e: Exception) {
                 Log.e(TAG, "Error fetching viewer token", e)
-                callback(null)
+                completeOnce(null)
             }
         }
     }
@@ -1268,7 +1418,10 @@ class WebViewManager(
     }
 
     fun destroy() {
+        viewerSocketGeneration++
         deepSuspendHandler.removeCallbacksAndMessages(null)
+        clearWakeTimeout()
+        clearTokenTimeout()
         kpsdkPollHandler.removeCallbacksAndMessages(null)
         isWakingFromDeepSuspend = false
         pendingWakeCallbacks.clear()
@@ -1280,7 +1433,9 @@ class WebViewManager(
         clipCreateCallback = null
         clipFinalizeCallback?.invoke(Result.failure(cancelled))
         clipFinalizeCallback = null
+        val pendingToken = viewerTokenCallback
         viewerTokenCallback = null
+        pendingToken?.invoke("")
         followResultCallback = null
 
         isBridgeInjected = false
@@ -1289,10 +1444,13 @@ class WebViewManager(
             val webView = activity.binding.authWebView
             webView.stopLoading()
             webView.loadUrl("about:blank")
+            webView.clearHistory()
             webView.onPause()
             webView.removeJavascriptInterface("Android")
             webView.removeJavascriptInterface("AndroidToken")
             webView.removeJavascriptInterface("AndroidBridge")
+            (webView.parent as? android.view.ViewGroup)?.removeView(webView)
+            webView.removeAllViews()
             webView.destroy()
         } catch (_: Throwable) {}
     }

@@ -10,11 +10,14 @@ object MentionStore {
     private val gson = Gson()
     private val listType = object : TypeToken<List<ChatMessage>>() {}.type
     private const val MAX_MENTIONS = 200
+    internal const val MAX_CACHED_CHANNELS = 40
 
     fun save(context: Context, username: String, channelSlug: String, messages: List<ChatMessage>) {
         try {
+            val appCtx = context.applicationContext
             val limited = messages.takeLast(MAX_MENTIONS)
-            cacheFile(context, username, channelSlug).writeText(gson.toJson(limited))
+            cacheFile(appCtx, username, channelSlug).writeText(gson.toJson(limited))
+            AppStorageOptimizer.pruneMentionFiles(appCtx.filesDir, MAX_CACHED_CHANNELS)
         } catch (_: Exception) {}
     }
 

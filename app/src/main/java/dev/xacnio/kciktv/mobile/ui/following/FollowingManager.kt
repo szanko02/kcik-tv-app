@@ -20,7 +20,6 @@ import android.widget.Toast
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
-import com.bumptech.glide.load.engine.DiskCacheStrategy
 import dev.xacnio.kciktv.shared.util.Constants
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.R
@@ -370,7 +369,7 @@ class FollowingManager(private val activity: MobilePlayerActivity) {
             }
         }
         
-        recyclerView.setItemViewCacheSize(10)
+        recyclerView.setItemViewCacheSize(6)
         recyclerView.setHasFixedSize(true)
         
         if (followingLiveAdapter == null) {
@@ -423,12 +422,14 @@ class FollowingManager(private val activity: MobilePlayerActivity) {
                         val factory = com.bumptech.glide.request.transition.DrawableCrossFadeFactory.Builder().setCrossFadeEnabled(true).build()
                         Glide.with(activity)
                             .load(thumbToLoad)
+                            .override(640, 360)
                             .signature(ThumbnailCacheHelper.getCacheSignature())
                             .placeholder(ShimmerDrawable(isCircle = false))
                             .transition(com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions.withCrossFade(factory))
                             .error(
                                 Glide.with(activity)
                                     .load(defaultThumb)
+                                    .override(240, 135)
                                     .transform(BlurTransformation(25, 3))
                             )
                             .into(holder.thumbnail)

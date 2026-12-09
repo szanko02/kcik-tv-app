@@ -299,6 +299,7 @@ class BrowseClipsManager(private val activity: MobilePlayerActivity) {
                     val factory = com.bumptech.glide.request.transition.DrawableCrossFadeFactory.Builder().setCrossFadeEnabled(true).build()
                     Glide.with(holder.itemView.context)
                         .load(thumbUrl)
+                        .override(640, 360)
                         .signature(ThumbnailCacheHelper.getCacheSignature())
                         .placeholder(ShimmerDrawable(isCircle = false))
                         .transition(com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions.withCrossFade(factory))
@@ -333,8 +334,8 @@ class BrowseClipsManager(private val activity: MobilePlayerActivity) {
         
         recycler.adapter = browseClipsAdapter
         
-        // Increase view cache to prevent re-binding when scrolling back
-        recycler.setItemViewCacheSize(20)
+        // Keep offscreen view cache bounded to reduce RAM usage
+        recycler.setItemViewCacheSize(6)
         
         recycler.clearOnScrollListeners()
         recycler.addOnScrollListener(object : RecyclerView.OnScrollListener() {

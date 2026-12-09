@@ -64,6 +64,16 @@ class MiniChatAdapter(
         bindMessage(holder.text, msg)
     }
 
+    override fun onViewRecycled(holder: MsgVH) {
+        holder.text.animate().cancel()
+        holder.text.alpha = 1f
+        holder.text.translationY = 0f
+        holder.text.tag = null
+        EmoteManager.unregisterViewer(holder.text)
+        holder.text.text = null
+        super.onViewRecycled(holder)
+    }
+
     private fun bindMessage(tv: TextView, msg: ChatMessage) {
         val sender = msg.sender
         val palette = cachedPalette ?: ThemeEngine.resolve(tv.context).also { cachedPalette = it }

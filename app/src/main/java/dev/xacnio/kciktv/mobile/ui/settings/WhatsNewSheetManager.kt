@@ -35,6 +35,9 @@ import dev.xacnio.kciktv.shared.ui.theme.MaterialYouPalette
 import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.util.WhatsNewParser
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -71,7 +74,9 @@ class WhatsNewSheetManager(
                         return@launch
                     }
 
-                    createAndShowDialog(unseen, true)
+                    val friendlyUnseen = enrichMissingNotesRemotely(unseen, bundled)
+                    if (activity.isFinishing || activity.isDestroyed) return@launch
+                    createAndShowDialog(friendlyUnseen, true)
                 }
             }
         } else {
@@ -80,23 +85,52 @@ class WhatsNewSheetManager(
         }
     }
 
+    private fun findBundledNotes(
+        release: GithubRelease,
+        bundled: Map<String, String>
+    ): String? {
+        if (bundled.isEmpty()) return null
+        val normalized = WhatsNewParser.normalizeVersion(release.safeTagName)
+        return bundled[normalized]?.takeIf { it.isNotBlank() }
+            ?: bundled.entries.firstOrNull { it.key.equals(normalized, ignoreCase = true) }
+                ?.value
+                ?.takeIf { it.isNotBlank() }
+    }
+
     private fun applyBundledNotes(
         releases: List<GithubRelease>,
         bundled: Map<String, String>
     ): List<GithubRelease> {
         if (bundled.isEmpty()) return releases
         return releases.map { release ->
-            val normalized = WhatsNewParser.normalizeVersion(release.safeTagName)
-            val friendlyBody = bundled[normalized]?.takeIf { it.isNotBlank() }
-                ?: bundled.entries.firstOrNull { it.key.equals(normalized, ignoreCase = true) }
-                    ?.value
-                    ?.takeIf { it.isNotBlank() }
+            val friendlyBody = findBundledNotes(release, bundled)
             if (friendlyBody != null) {
                 release.copy(body = friendlyBody)
             } else {
                 release
             }
         }
+    }
+
+    private suspend fun enrichMissingNotesRemotely(
+        releases: List<GithubRelease>,
+        bundled: Map<String, String>
+    ): List<GithubRelease> = coroutineScope {
+        releases.mapIndexed { index, release ->
+            async {
+                if (findBundledNotes(release, bundled) != null) return@async release
+                val hasWhatsNewAsset = release.safeAssets.any {
+                    it.safeName.equals(UpdateRepository.WHATS_NEW_ASSET_NAME, ignoreCase = true)
+                }
+                if (!hasWhatsNewAsset && index >= 3) return@async release
+                val friendly = repository.getFriendlyReleaseNotes(activity, release)
+                if (friendly.isNotBlank() && friendly != release.safeBody) {
+                    release.copy(body = friendly)
+                } else {
+                    release
+                }
+            }
+        }.awaitAll()
     }
 
     private fun bundledFallbackReleases(bundled: Map<String, String>): List<GithubRelease> {
@@ -190,9 +224,27 @@ class WhatsNewSheetManager(
 
         closeBtn.setOnClickListener { activeDialog?.dismiss() }
 
-        if (isAutoPopup) {
-            activeDialog?.setOnDismissListener {
+        var isDismissed = false
+        val dialogRef = activeDialog
+        dialogRef?.setOnDismissListener {
+            isDismissed = true
+            if (isAutoPopup) {
                 activity.prefs.lastSeenWhatsNewVersion = BuildConfig.VERSION_NAME
+            }
+            if (dialogRef is BottomSheetDialog) {
+                activity.activeBottomSheets.remove(dialogRef)
+            }
+            try {
+                webView.stopLoading()
+                webView.loadUrl("about:blank")
+                webView.clearHistory()
+                webView.onPause()
+                (webView.parent as? ViewGroup)?.removeView(webView)
+                webView.removeAllViews()
+                webView.destroy()
+            } catch (_: Exception) {}
+            if (activeDialog === dialogRef) {
+                activeDialog = null
             }
         }
 
@@ -209,7 +261,7 @@ class WhatsNewSheetManager(
                 val bundled = withContext(Dispatchers.IO) {
                     WhatsNewParser.loadBundledSections(activity)
                 }
-                if (activity.isFinishing || activity.isDestroyed) return@launch
+                if (isDismissed || activity.isFinishing || activity.isDestroyed) return@launch
                 val latestPalette = ThemeEngine.resolve(activity, activity.prefs)
                 webView.setBackgroundColor(latestPalette.surface)
                 if (result.isSuccess) {
@@ -225,6 +277,8 @@ class WhatsNewSheetManager(
                     if (startIndex != -1) {
                         releases = releases.drop(startIndex)
                     }
+                    releases = enrichMissingNotesRemotely(releases, bundled)
+                    if (isDismissed || activity.isFinishing || activity.isDestroyed) return@launch
 
                     val html = if (releases.isEmpty()) {
                         generateEmptyHtml(activity.getString(R.string.whats_new_empty), latestPalette)

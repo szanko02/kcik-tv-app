@@ -248,4 +248,11 @@ class LiveDvrManager(
             pendingSeekPosition = null
         }
     }
+
+    fun cleanup() {
+        mainHandler.removeCallbacksAndMessages(null)
+        rewindAccumulator = 0
+        pendingSeekPosition = null
+        pendingRewindSeconds = 0
+    }
 }

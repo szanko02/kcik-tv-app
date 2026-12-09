@@ -8,6 +8,7 @@
  */
 package dev.xacnio.kciktv.shared.ui.utils
 
+import android.content.ComponentCallbacks2
 import android.graphics.drawable.Drawable
 import android.os.Handler
 import android.os.Looper
@@ -128,5 +129,14 @@ object ApngBadgeManager {
 
     fun clearCache() {
         synchronized(bytesCache) { bytesCache.clear() }
+    }
+
+    fun trimMemory(level: Int) {
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+        ) {
+            clearCache()
+        }
     }
 }

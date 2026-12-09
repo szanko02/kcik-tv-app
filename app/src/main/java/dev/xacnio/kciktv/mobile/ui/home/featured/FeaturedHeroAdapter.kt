@@ -69,12 +69,14 @@ class FeaturedHeroAdapter(
             holder.thumbnail.tag = thumbnailUrl
             Glide.with(activity)
                 .load(thumbnailUrl)
+                .override(854, 480)
                 .signature(ThumbnailCacheHelper.getCacheSignature())
                 .placeholder(ShimmerDrawable(isCircle = false))
                 .thumbnail(Glide.with(activity).load(thumbnailUrl).override(100))
                 .error(
                     Glide.with(activity)
                         .load(Constants.Urls.DEFAULT_LIVESTREAM_THUMBNAIL)
+                        .override(240, 135)
                         .transform(jp.wasabeef.glide.transformations.BlurTransformation(25, 3))
                 )
                 .into(holder.thumbnail)
