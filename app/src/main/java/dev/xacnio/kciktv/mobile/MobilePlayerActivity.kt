@@ -352,6 +352,20 @@ class MobilePlayerActivity : FragmentActivity() {
     internal val playbackControlManager: dev.xacnio.kciktv.mobile.ui.player.PlaybackControlManager by lazy {
         dev.xacnio.kciktv.mobile.ui.player.PlaybackControlManager(this, binding, mainHandler)
     }
+    internal val sleepTimerManager: dev.xacnio.kciktv.mobile.ui.player.SleepTimerManager by lazy {
+        dev.xacnio.kciktv.mobile.ui.player.SleepTimerManager(this, prefs)
+    }
+
+    internal fun isPlayerBindingReady(): Boolean = ::binding.isInitialized
+
+    internal fun pauseActiveFeedsIfVisible() {
+        if (::streamFeedManager.isInitialized && streamFeedManager.isFeedVisible) {
+            streamFeedManager.onPause()
+        }
+        if (::clipFeedManager.isInitialized && clipFeedManager.isFeedVisible) {
+            clipFeedManager.onPause()
+        }
+    }
 
     // Missing Fields
     internal var miniPlayerTranslationX = 0f
@@ -1690,6 +1704,8 @@ class MobilePlayerActivity : FragmentActivity() {
         chatRulesManager.applyThemeIfShowing(palette)
         if (::overlayManager.isInitialized) overlayManager.applyTheme(palette)
         if (::videoSettingsDialogManager.isInitialized) videoSettingsDialogManager.applyThemeIfShowing(palette)
+        if (::playerStatsSheetManager.isInitialized) playerStatsSheetManager.applyThemeIfShowing(palette)
+        sleepTimerManager.applyThemeIfShowing(palette)
         if (::homeScreenManager.isInitialized) homeScreenManager.applyTheme(palette)
         if (::collectiblesManager.isInitialized) collectiblesManager.applyTheme(palette)
     }
@@ -1918,7 +1934,9 @@ class MobilePlayerActivity : FragmentActivity() {
                     // Portrait mode
                     if (::fullscreenToggleManager.isInitialized) {
                         val isSideChatPhysicallyVisible = binding.sideChatContainer.visibility == View.VISIBLE
-                        if (fullscreenToggleManager.isSideChatVisible || isSideChatPhysicallyVisible || isFullscreen || fullscreenToggleManager.isTheatreMode) {
+                        if (fullscreenToggleManager.isTheatreMode) {
+                            fullscreenToggleManager.refreshTheatreLayoutIfActive()
+                        } else if (fullscreenToggleManager.isSideChatVisible || isSideChatPhysicallyVisible || isFullscreen) {
                             fullscreenToggleManager.exitFullscreen(fromConfigChange = true)
 
                             if (isSideChatPhysicallyVisible) {
@@ -2196,6 +2214,17 @@ class MobilePlayerActivity : FragmentActivity() {
         binding.mobileDailyRewardBtn.setOnClickListener {
             dailyRewardManager.showDailyRewardDialog()
         }
+        // Sleep timer pill on video overlay (Top Right, visible only when active)
+        binding.sleepTimerBadge.setOnClickListener {
+            sleepTimerManager.showTimerDialog()
+        }
+        // Landscape Side Chat show/hide toggle & layout mode switch (Top Right)
+        binding.sideChatToggleButton.setOnClickListener {
+            fullscreenToggleManager.toggleSideChat()
+        }
+        binding.sideChatModeButton.setOnClickListener {
+            fullscreenToggleManager.toggleLandscapeChatMode(true)
+        }
         // PiP button on video overlay (Top Right)
         binding.pipButton.setOnClickListener {
             pipManager.enterPipMode()
@@ -2210,16 +2239,20 @@ class MobilePlayerActivity : FragmentActivity() {
         }
         // Fullscreen button long press - Theatre Mode (portrait viewing mode)
         binding.fullscreenButton.setOnLongClickListener {
+            if (!prefs.theatreModeEnabled) return@setOnLongClickListener false
             fullscreenToggleManager.enterTheatreMode()
             true
         }
         
         binding.theatreModeButton.setOnClickListener {
-            if (!fullscreenToggleManager.isTheatreMode) {
-                fullscreenToggleManager.enterTheatreMode()
-            } else {
+            if (fullscreenToggleManager.isTheatreMode) {
                 fullscreenToggleManager.exitTheatreMode()
+            } else if (prefs.theatreModeEnabled) {
+                fullscreenToggleManager.enterTheatreMode()
             }
+        }
+        if (::fullscreenToggleManager.isInitialized) {
+            fullscreenToggleManager.updateTheatreModeButtonState()
         }
         // Mute button
         binding.muteButton.setOnClickListener {
@@ -2583,6 +2616,9 @@ class MobilePlayerActivity : FragmentActivity() {
         
         val wasPlayerVisible = binding.playerScreenContainer.visibility == View.VISIBLE
         binding.playerScreenContainer.visibility = View.VISIBLE
+        if (::fullscreenToggleManager.isInitialized) {
+            fullscreenToggleManager.updateTheatreModeButtonState()
+        }
         setAllowedOrientation()
         // Cover the video area the instant the container appears — no gap for a stale frame.
         binding.loadingOverlay.visibility = View.VISIBLE
@@ -2645,7 +2681,14 @@ class MobilePlayerActivity : FragmentActivity() {
             .load(thumbUrl)
             .into(object : com.bumptech.glide.request.target.CustomTarget<android.graphics.Bitmap>() {
                 override fun onResourceReady(resource: android.graphics.Bitmap, transition: com.bumptech.glide.request.transition.Transition<in android.graphics.Bitmap>?) {
-                        if (resource.height > resource.width && !isFullscreen && !fullscreenToggleManager.isTheatreMode) {
+                        if (prefs.theatreModeEnabled &&
+                            resource.height > resource.width &&
+                            !isFullscreen &&
+                            !fullscreenToggleManager.isTheatreMode &&
+                            currentChannel?.slug == channel.slug &&
+                            binding.playerScreenContainer.visibility == View.VISIBLE &&
+                            !miniPlayerManager.isMiniPlayerMode
+                        ) {
                             fullscreenToggleManager.hasAutoEnteredTheatreMode = true
                             fullscreenToggleManager.updateVideoSize(resource.width, resource.height)
                             fullscreenToggleManager.enterTheatreMode()
@@ -3220,6 +3263,12 @@ class MobilePlayerActivity : FragmentActivity() {
             viewerCountHandler.removeCallbacks(viewerCountRunnable)
             viewerCountHandler.post(viewerCountRunnable)
         }
+        if (::playerStatsSheetManager.isInitialized) {
+            playerStatsSheetManager.setHostSuppressed(
+                dev.xacnio.kciktv.mobile.ui.player.PlayerStatsOverlayPolicy.HostSuppressionReason.ACTIVITY_STOPPED,
+                false
+            )
+        }
         
         // Resume chat if paused for low battery mode (Legacy/Safety check)
         if (isChatPausedForLowBattery) {
@@ -3235,6 +3284,12 @@ class MobilePlayerActivity : FragmentActivity() {
         playbackStatusManager.stopUptimeUpdater()
         viewerCountHandler.removeCallbacks(viewerCountRunnable)
         chatUiManager.stopFlushing()
+        if (::playerStatsSheetManager.isInitialized) {
+            playerStatsSheetManager.setHostSuppressed(
+                dev.xacnio.kciktv.mobile.ui.player.PlayerStatsOverlayPolicy.HostSuppressionReason.ACTIVITY_STOPPED,
+                true
+            )
+        }
 
         if (isFinishing) {
             stopBlerpEarnTicker()
@@ -3576,6 +3631,7 @@ class MobilePlayerActivity : FragmentActivity() {
         super.onResume()
         isActivityResumed = true
         homeScreenManager.onResume()
+        sleepTimerManager.reconcileIfExpired()
 
         if (::settingsPanelManager.isInitialized) {
             settingsPanelManager.resumePendingApkInstallIfAllowed()
@@ -3712,6 +3768,7 @@ class MobilePlayerActivity : FragmentActivity() {
         }
         systemAutoRotateObserver = null
         if (::chatUiManager.isInitialized) chatUiManager.stopFlushing()
+        if (::playerStatsSheetManager.isInitialized) playerStatsSheetManager.cleanup()
         if (::pipStateManager.isInitialized) pipStateManager.cleanup()
         pipManager.detachLayoutListeners()
         if (::binding.isInitialized) {
@@ -3739,6 +3796,7 @@ class MobilePlayerActivity : FragmentActivity() {
         blerpCleanupHandler.removeCallbacks(blerpCleanupRunnable)
         stopBlerpEarnTicker()
         playbackStatusManager.stopUptimeUpdater()
+        sleepTimerManager.cleanup()
         mainHandler.removeCallbacksAndMessages(null)
         
         // Clean up managers
@@ -4398,7 +4456,9 @@ class MobilePlayerActivity : FragmentActivity() {
     }
 
     @SuppressLint("InflateParams")
-    internal fun showPlayerStatsSheet() = playerStatsSheetManager.showPlayerStatsSheet()
+    internal fun showPlayerStatsSheet() = playerStatsSheetManager.showPlayerStatsOverlay()
+
+    internal fun togglePlayerStatsOverlay() = playerStatsSheetManager.togglePlayerStatsOverlay()
     internal fun updateChatOverlayMargin() {
         binding.root.post {
             try {

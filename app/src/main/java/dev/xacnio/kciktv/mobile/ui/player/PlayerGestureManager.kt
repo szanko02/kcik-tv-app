@@ -182,9 +182,9 @@ class PlayerGestureManager(private val activity: MobilePlayerActivity) {
             override fun onLongPress(e: MotionEvent) {
                  if (isPinching || blockSingleFingerUntilUp) return
                  try {
-                     // Handle Theatre Mode resizing on long press
+                     // Handle Theatre Mode Fit/Fill resizing on long press
                      if (activity.fullscreenToggleManager.isTheatreMode) {
-                         activity.fullscreenToggleManager.toggleTheatreFitMode()
+                         activity.fullscreenToggleManager.toggleTheatreFitMode(showFeedback = true)
                      }
                  } catch (e: Exception) {
                      // Safety catch
@@ -203,11 +203,12 @@ class PlayerGestureManager(private val activity: MobilePlayerActivity) {
                 
                 val isLandscapeConfig = activity.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
                 val isFullscreen = activity.isFullscreen
+                val isTheatreMode = activity.fullscreenToggleManager.isTheatreMode
                 val isSideChatVisible = activity.fullscreenToggleManager.isSideChatVisible
 
                 val (screenWidth, screenHeight) = resolveScreenDimensions()
                 val isVisualLandscape = screenWidth > screenHeight
-                val effectiveLandscape = isLandscapeConfig || isFullscreen || isVisualLandscape
+                val effectiveLandscape = isLandscapeConfig || (isFullscreen && !isTheatreMode) || isVisualLandscape
                 val density = activity.resources.displayMetrics.density
 
                 if (effectiveLandscape) {
@@ -294,10 +295,11 @@ class PlayerGestureManager(private val activity: MobilePlayerActivity) {
 
                  val isLandscapeConfig = activity.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
                  val isFullscreen = activity.isFullscreen
+                 val isTheatreMode = activity.fullscreenToggleManager.isTheatreMode
 
                  val (screenWidth, screenHeight) = resolveScreenDimensions()
                  val isVisualLandscape = screenWidth > screenHeight
-                 val effectiveLandscape = isLandscapeConfig || isFullscreen || isVisualLandscape
+                 val effectiveLandscape = isLandscapeConfig || (isFullscreen && !isTheatreMode) || isVisualLandscape
                  val density = activity.resources.displayMetrics.density
 
                  if (effectiveLandscape) {
@@ -484,7 +486,9 @@ class PlayerGestureManager(private val activity: MobilePlayerActivity) {
                             playerGestureDetector.onTouchEvent(detectorEvent)
                             // Overlay auto-hide timer
                             if (action == MotionEvent.ACTION_UP) {
-                                if (activity.binding.videoOverlay.visibility == View.VISIBLE) {
+                                if (activity.binding.videoOverlay.visibility == View.VISIBLE ||
+                                    activity.binding.playPauseOverlay.visibility == View.VISIBLE
+                                ) {
                                     activity.mainHandler.removeCallbacks(activity.getHideOverlayRunnable())
                                     activity.mainHandler.postDelayed(activity.getHideOverlayRunnable(), 3000)
                                 }

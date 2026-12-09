@@ -210,6 +210,11 @@ class SettingsPanelManager(
     
     private fun showPlayerSettings() {
         showDetailSheet(activity.getString(R.string.settings_category_player)) { container ->
+            populatePlayerSettings(container)
+        }
+    }
+
+    private fun populatePlayerSettings(container: LinearLayout) {
             // Quality Setting
             addSettingItem(container, R.drawable.ic_hd, 
                 activity.getString(R.string.setting_mobile_quality),
@@ -233,6 +238,15 @@ class SettingsPanelManager(
                 prefs.backgroundAudioEnabled = isEnabled
             }
 
+            // Sleep Timer
+            addSettingItem(container, R.drawable.ic_timer,
+                activity.getString(R.string.sleep_timer),
+                getSleepTimerSummaryValue()) {
+                activity.sleepTimerManager.showTimerDialog {
+                    refreshPlayerSettingsSheet()
+                }
+            }
+
             // Picture-in-Picture (Auto PiP on Home) Toggle
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
                 activity.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
@@ -252,6 +266,15 @@ class SettingsPanelManager(
                 activity.getString(R.string.setting_stream_feed_desc),
                 prefs.streamFeedEnabled) { isEnabled ->
                 prefs.streamFeedEnabled = isEnabled
+            }
+
+            // Theatre Mode Toggle
+            addToggleSetting(container, R.drawable.ic_theatre_mode,
+                activity.getString(R.string.setting_theatre_mode),
+                activity.getString(R.string.setting_theatre_mode_desc),
+                prefs.theatreModeEnabled) { isEnabled ->
+                prefs.theatreModeEnabled = isEnabled
+                activity.fullscreenToggleManager.onTheatreModeSettingChanged(isEnabled)
             }
 
             // Player Screen Rotation Mode
@@ -295,13 +318,11 @@ class SettingsPanelManager(
                 }
             }
 
-            // Transparent Chat Overlay Toggle
-            addToggleSetting(container, R.drawable.ic_chat,
-                activity.getString(R.string.setting_transparent_chat_overlay),
-                activity.getString(R.string.setting_transparent_chat_overlay_desc),
-                prefs.transparentChatOverlayEnabled) { isEnabled ->
-                prefs.transparentChatOverlayEnabled = isEnabled
-                activity.fullscreenToggleManager.onTransparentChatOverlaySettingChanged()
+            // Landscape Chat Layout (Side-by-side vs Transparent Overlay)
+            addSettingItem(container, R.drawable.ic_chat,
+                activity.getString(R.string.setting_landscape_chat_mode),
+                getLandscapeChatModeValue()) {
+                showLandscapeChatModeDialog()
             }
 
             // Overlay Background Opacity
@@ -332,6 +353,67 @@ class SettingsPanelManager(
                 activity.getString(R.string.chat_reset_defaults_desc)) {
                 showResetChatDefaultsDialog()
             }
+    }
+
+    private fun refreshPlayerSettingsSheet() {
+        val dialog = detailDialog ?: return
+        val root = detailSheetView ?: return
+        val container = detailContainerView ?: return
+        applyDetailSheetTheme(dialog, root)
+        container.removeAllViews()
+        populatePlayerSettings(container)
+        activity.currentAppTypeface?.let { FontManager.applyToView(root, it) }
+    }
+
+    private fun getSleepTimerSummaryValue(): String {
+        val remaining = activity.sleepTimerManager.getFormattedRemaining()
+        val actionLabel = activity.getString(
+            if (dev.xacnio.kciktv.mobile.ui.player.SleepTimerPolicy.normalizeActionMode(prefs.sleepTimerActionMode) ==
+                dev.xacnio.kciktv.mobile.ui.player.SleepTimerPolicy.ACTION_PAUSE
+            ) {
+                R.string.sleep_timer_action_pause
+            } else {
+                R.string.sleep_timer_action_close_app
+            }
+        )
+        return if (remaining != null) {
+            "${activity.getString(R.string.sleep_timer_remaining, remaining)} • $actionLabel"
+        } else {
+            "${activity.getString(R.string.sleep_timer_off)} • $actionLabel"
+        }
+    }
+
+    private fun getLandscapeChatModeValue(): String = activity.getString(
+        if (prefs.transparentChatOverlayEnabled) {
+            R.string.landscape_chat_mode_overlay
+        } else {
+            R.string.landscape_chat_mode_side_by_side
+        }
+    )
+
+    private fun showLandscapeChatModeDialog() {
+        val options = listOf(
+            Triple(
+                "side_by_side",
+                R.string.landscape_chat_mode_side_by_side,
+                R.string.landscape_chat_mode_side_by_side_desc
+            ),
+            Triple(
+                "overlay",
+                R.string.landscape_chat_mode_overlay,
+                R.string.landscape_chat_mode_overlay_desc
+            )
+        )
+        val currentMode = if (prefs.transparentChatOverlayEnabled) "overlay" else "side_by_side"
+        showModeSelectionDialog(
+            titleRes = R.string.setting_landscape_chat_mode,
+            introRes = R.string.setting_transparent_chat_overlay_desc,
+            options = options,
+            currentMode = currentMode
+        ) { mode ->
+            prefs.transparentChatOverlayEnabled = (mode == "overlay")
+            activity.fullscreenToggleManager.onTransparentChatOverlaySettingChanged()
+            refreshPlayerSettingsSheet()
         }
     }
     

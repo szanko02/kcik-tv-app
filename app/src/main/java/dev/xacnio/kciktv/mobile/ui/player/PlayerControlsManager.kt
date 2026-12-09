@@ -96,6 +96,7 @@ class PlayerControlsManager(private val activity: MobilePlayerActivity) {
             // Stop all UI updaters
             activity.playbackStatusManager.stopUptimeUpdater()
             activity.playbackControlManager.stopProgressUpdater()
+            activity.playerStatsSheetManager.dismissPlayerStatsOverlay()
             
             // Stop chat flushing
             activity.chatUiManager.stopFlushing()

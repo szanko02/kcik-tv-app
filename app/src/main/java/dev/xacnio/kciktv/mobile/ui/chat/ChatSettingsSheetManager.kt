@@ -35,6 +35,8 @@ import androidx.appcompat.widget.SwitchCompat
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
+import dev.xacnio.kciktv.mobile.ui.player.ChatOverlayStyleUtils
+import dev.xacnio.kciktv.mobile.ui.player.LandscapeChatMode
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.model.ChatIdentityBadge
 import dev.xacnio.kciktv.shared.data.model.UserLevelData
@@ -86,6 +88,7 @@ class ChatSettingsSheetManager(
     private var renderBatteryRefreshChipsAction: (() -> Unit)? = null
     private var renderAppearanceRefreshChipsAction: (() -> Unit)? = null
     private var renderBatteryFpsChipsAction: (() -> Unit)? = null
+    private var renderLandscapeChatModeAction: (() -> Unit)? = null
     private var currentPage: Int = PAGE_ROOT
     private var navigateBackAction: (() -> Boolean)? = null
 
@@ -121,6 +124,7 @@ class ChatSettingsSheetManager(
         renderBatteryRefreshChipsAction = null
         renderAppearanceRefreshChipsAction = null
         renderBatteryFpsChipsAction = null
+        renderLandscapeChatModeAction = null
         isMountedOnPlayerScreen = false
         if (hasProfileChanges) saveProfileIdentity()
         scrimView?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }
@@ -396,7 +400,14 @@ class ChatSettingsSheetManager(
         val textValueQuickEmoteBarSize = view.findViewById<TextView>(R.id.textValueQuickEmoteBarSize)
         val seekBarSideChatWidth = view.findViewById<SeekBar>(R.id.seekBarSideChatWidth)
         val textValueSideChatWidth = view.findViewById<TextView>(R.id.textValueSideChatWidth)
-        val switchTransparentChatOverlay = view.findViewById<SwitchCompat>(R.id.switchTransparentChatOverlay)
+        val textLandscapeChatModeDesc = view.findViewById<TextView>(R.id.textLandscapeChatModeDesc)
+        val btnLandscapeChatSideBySide = view.findViewById<LinearLayout>(R.id.btnLandscapeChatSideBySide)
+        val iconLandscapeChatSideBySide = view.findViewById<ImageView>(R.id.iconLandscapeChatSideBySide)
+        val labelLandscapeChatSideBySide = view.findViewById<TextView>(R.id.labelLandscapeChatSideBySide)
+        val btnLandscapeChatOverlay = view.findViewById<LinearLayout>(R.id.btnLandscapeChatOverlay)
+        val iconLandscapeChatOverlay = view.findViewById<ImageView>(R.id.iconLandscapeChatOverlay)
+        val labelLandscapeChatOverlay = view.findViewById<TextView>(R.id.labelLandscapeChatOverlay)
+        val layoutChatOverlayOpacity = view.findViewById<View>(R.id.layoutChatOverlayOpacity)
         val seekBarChatOverlayOpacity = view.findViewById<SeekBar>(R.id.seekBarChatOverlayOpacity)
         val textValueChatOverlayOpacity = view.findViewById<TextView>(R.id.textValueChatOverlayOpacity)
         val layoutChatOverlayEdgeMargin = view.findViewById<View>(R.id.layoutChatOverlayEdgeMargin)
@@ -414,7 +425,6 @@ class ChatSettingsSheetManager(
             switchTimestamps,
             switchSeconds,
             switchQuickEmoteBar,
-            switchTransparentChatOverlay,
             switchPinnedGifts,
             switchEmoteCombo,
             switchFloatingEmotes,
@@ -634,19 +644,78 @@ class ChatSettingsSheetManager(
         })
 
         fun updateOverlayControlsEnabledState() {
-            val transparentOn = switchTransparentChatOverlay.isChecked
+            val transparentOn = prefs.transparentChatOverlayEnabled
+            val isTheatre = activity.fullscreenToggleManager.isTheatreMode
+            val opacityActive = transparentOn || isTheatre
+            seekBarChatOverlayOpacity.isEnabled = opacityActive
+            layoutChatOverlayOpacity.alpha = if (opacityActive) 1.0f else 0.45f
             seekBarChatOverlayEdgeMargin.isEnabled = transparentOn
             layoutChatOverlayEdgeMargin.alpha = if (transparentOn) 1.0f else 0.45f
         }
 
-        // Transparent Chat Overlay
-        switchTransparentChatOverlay.isChecked = prefs.transparentChatOverlayEnabled
-        switchTransparentChatOverlay.setOnCheckedChangeListener { _, isChecked ->
-            if (isSyncingControls) return@setOnCheckedChangeListener
-            prefs.transparentChatOverlayEnabled = isChecked
+        fun renderLandscapeChatModeSelector() {
+            val density = activity.resources.displayMetrics.density
+            val activePalette = ThemeEngine.resolve(activity, prefs)
+            val mode = ChatOverlayStyleUtils.modeFromTransparentOverlay(prefs.transparentChatOverlayEnabled)
+            val isSideBySide = mode == LandscapeChatMode.SIDE_BY_SIDE
+
+            textLandscapeChatModeDesc.setText(
+                if (isSideBySide) R.string.landscape_chat_mode_side_by_side_desc
+                else R.string.landscape_chat_mode_overlay_desc
+            )
+
+            fun styleOption(
+                container: LinearLayout,
+                icon: ImageView,
+                label: TextView,
+                selected: Boolean
+            ) {
+                val bgColor = if (selected) activePalette.accent else activePalette.surfaceElevated
+                val fgColor = if (selected) activePalette.onAccent else activePalette.textSecondary
+                val stroke = if (selected) null else activePalette.divider
+                container.background = makeChipBg(
+                    density = density,
+                    fillColor = bgColor,
+                    strokeColor = stroke,
+                    palette = activePalette
+                )
+                label.setTextColor(fgColor)
+                icon.imageTintList = ColorStateList.valueOf(fgColor)
+                container.isSelected = selected
+            }
+
+            styleOption(
+                btnLandscapeChatSideBySide,
+                iconLandscapeChatSideBySide,
+                labelLandscapeChatSideBySide,
+                selected = isSideBySide
+            )
+            styleOption(
+                btnLandscapeChatOverlay,
+                iconLandscapeChatOverlay,
+                labelLandscapeChatOverlay,
+                selected = !isSideBySide
+            )
+        }
+
+        fun applyLandscapeChatModeSelection(targetMode: LandscapeChatMode) {
+            if (isSyncingControls) return
+            val targetOverlay = ChatOverlayStyleUtils.isTransparentOverlay(targetMode)
+            if (prefs.transparentChatOverlayEnabled == targetOverlay) return
+            prefs.transparentChatOverlayEnabled = targetOverlay
+            renderLandscapeChatModeSelector()
             updateOverlayControlsEnabledState()
             activity.fullscreenToggleManager.onTransparentChatOverlaySettingChanged()
         }
+
+        renderLandscapeChatModeAction = ::renderLandscapeChatModeSelector
+        btnLandscapeChatSideBySide.setOnClickListener {
+            applyLandscapeChatModeSelection(LandscapeChatMode.SIDE_BY_SIDE)
+        }
+        btnLandscapeChatOverlay.setOnClickListener {
+            applyLandscapeChatModeSelection(LandscapeChatMode.OVERLAY)
+        }
+        renderLandscapeChatModeSelector()
 
         // Overlay Background Opacity Slider (0% to 100%)
         val initialOverlayOpacity = prefs.chatOverlayOpacityPercent.coerceIn(
@@ -935,7 +1004,7 @@ class ChatSettingsSheetManager(
                 seekBarSideChatWidth.progress = (currentSideChatWidth - AppPreferences.SIDE_CHAT_WIDTH_MIN).coerceIn(0, 55)
                 textValueSideChatWidth.text = "${currentSideChatWidth}%"
 
-                switchTransparentChatOverlay.isChecked = prefs.transparentChatOverlayEnabled
+                renderLandscapeChatModeSelector()
 
                 val opacity = prefs.chatOverlayOpacityPercent.coerceIn(
                     AppPreferences.CHAT_OVERLAY_OPACITY_MIN,
@@ -1077,6 +1146,7 @@ class ChatSettingsSheetManager(
         container.addView(view)
         view.elevation = panelElevation
         applyPanelTheme(view, palette)
+        renderLandscapeChatModeAction?.invoke()
 
         // Fade in
         view.alpha = 0f
@@ -1813,6 +1883,7 @@ class ChatSettingsSheetManager(
         renderBatteryFpsChipsAction?.invoke()
         renderAppearanceRefreshChipsAction?.invoke()
         renderBatteryRefreshChipsAction?.invoke()
+        renderLandscapeChatModeAction?.invoke()
         if (currentPage == PAGE_ANIMATIONS) {
             setupAnimationSettings(view)
         }

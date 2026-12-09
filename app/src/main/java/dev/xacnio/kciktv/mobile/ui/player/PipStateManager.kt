@@ -208,6 +208,10 @@ class PipStateManager(private val activity: MobilePlayerActivity) {
 
         // Dismiss all open bottom sheets and custom video/chat settings panels
         activity.dismissAllBottomSheets()
+        activity.playerStatsSheetManager.setHostSuppressed(
+            PlayerStatsOverlayPolicy.HostSuppressionReason.PIP,
+            true
+        )
         activity.videoSettingsDialogManager.dismissPanelImmediate()
         if (activity.chatSettingsSheetManager.isPanelShowing()) {
             activity.chatSettingsSheetManager.dismissPanel()
@@ -333,6 +337,10 @@ class PipStateManager(private val activity: MobilePlayerActivity) {
             if (wasMiniPlayerModeBeforePip && !activity.miniPlayerManager.isMiniPlayerMode) {
                 activity.enterMiniPlayerMode()
             }
+            activity.playerStatsSheetManager.setHostSuppressed(
+                PlayerStatsOverlayPolicy.HostSuppressionReason.PIP,
+                false
+            )
             resetSavedPipFlags()
             activity.updatePiPUi()
             return
@@ -479,6 +487,11 @@ class PipStateManager(private val activity: MobilePlayerActivity) {
         when (restoreMode) {
             PipTransitionPolicy.PipRestoreMode.CLOSE_MINI_PLAYER -> {
                 activity.miniPlayerManager.closeMiniPlayer()
+                activity.playerStatsSheetManager.dismissPlayerStatsOverlay()
+                activity.playerStatsSheetManager.setHostSuppressed(
+                    PlayerStatsOverlayPolicy.HostSuppressionReason.PIP,
+                    false
+                )
             }
             PipTransitionPolicy.PipRestoreMode.MINI_PLAYER -> {
                 activity.miniPlayerTranslationX = 0f
@@ -487,6 +500,10 @@ class PipStateManager(private val activity: MobilePlayerActivity) {
                 binding.videoContainer.translationY = 0f
                 activity.miniPlayerManager.isMiniPlayerMode = false
                 activity.enterMiniPlayerMode()
+                activity.playerStatsSheetManager.setHostSuppressed(
+                    PlayerStatsOverlayPolicy.HostSuppressionReason.PIP,
+                    false
+                )
                 binding.root.postDelayed({
                     if (activity.miniPlayerManager.isMiniPlayerMode) {
                         activity.miniPlayerManager.refreshInteractions()
@@ -494,6 +511,11 @@ class PipStateManager(private val activity: MobilePlayerActivity) {
                 }, 100)
             }
             PipTransitionPolicy.PipRestoreMode.BACKGROUND_SCREEN_ONLY -> {
+                activity.playerStatsSheetManager.dismissPlayerStatsOverlay()
+                activity.playerStatsSheetManager.setHostSuppressed(
+                    PlayerStatsOverlayPolicy.HostSuppressionReason.PIP,
+                    false
+                )
                 binding.playerScreenContainer.visibility = View.GONE
                 binding.playerScreenContainer.setBackgroundColor(palette.background)
                 binding.playerScreenContainer.elevation = 0f
@@ -505,6 +527,10 @@ class PipStateManager(private val activity: MobilePlayerActivity) {
                 // FullscreenToggleManager.onExitPipMode() already restored theatre views,
                 // savedVideoParams, orientation, and status bar hiding in-place.
                 restoreFullPlayerChatAndAudioState()
+                activity.playerStatsSheetManager.setHostSuppressed(
+                    PlayerStatsOverlayPolicy.HostSuppressionReason.PIP,
+                    false
+                )
             }
             PipTransitionPolicy.PipRestoreMode.FULLSCREEN_LANDSCAPE,
             PipTransitionPolicy.PipRestoreMode.FULLSCREEN_WITH_SIDE_CHAT -> {
@@ -518,6 +544,10 @@ class PipStateManager(private val activity: MobilePlayerActivity) {
                     scheduleSideChatRestore()
                 }
                 restoreFullPlayerChatAndAudioState()
+                activity.playerStatsSheetManager.setHostSuppressed(
+                    PlayerStatsOverlayPolicy.HostSuppressionReason.PIP,
+                    false
+                )
             }
             PipTransitionPolicy.PipRestoreMode.TABLET_SPLIT_SIDE_CHAT -> {
                 prepareFullPlayerContainer(palette.background)
@@ -530,6 +560,10 @@ class PipStateManager(private val activity: MobilePlayerActivity) {
                 ViewCompat.requestApplyInsets(binding.playerScreenContainer)
                 scheduleSideChatRestore()
                 restoreFullPlayerChatAndAudioState()
+                activity.playerStatsSheetManager.setHostSuppressed(
+                    PlayerStatsOverlayPolicy.HostSuppressionReason.PIP,
+                    false
+                )
             }
             PipTransitionPolicy.PipRestoreMode.PORTRAIT_PLAYER -> {
                 prepareFullPlayerContainer(palette.background)
@@ -541,14 +575,18 @@ class PipStateManager(private val activity: MobilePlayerActivity) {
                     } else {
                         View.VISIBLE
                     }
-                binding.theatreModeButton.visibility = View.VISIBLE
                 activity.fullscreenManager.isFullscreen = false
+                activity.fullscreenToggleManager.updateTheatreModeButtonState()
                 activity.setAllowedOrientation()
                 WindowInsetsControllerCompat(activity.window, activity.window.decorView)
                     .show(WindowInsetsCompat.Type.systemBars())
                 activity.fullscreenToggleManager.applyPortraitLayout()
                 ViewCompat.requestApplyInsets(binding.playerScreenContainer)
                 restoreFullPlayerChatAndAudioState()
+                activity.playerStatsSheetManager.setHostSuppressed(
+                    PlayerStatsOverlayPolicy.HostSuppressionReason.PIP,
+                    false
+                )
             }
         }
 

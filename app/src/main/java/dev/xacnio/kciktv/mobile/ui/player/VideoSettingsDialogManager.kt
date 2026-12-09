@@ -63,6 +63,7 @@ class VideoSettingsDialogManager(
     private var heightAnimator: ValueAnimator? = null
     private var hostContainer: ViewGroup? = null
     private var containerLayoutListener: View.OnLayoutChangeListener? = null
+    private var sleepTimerListener: (() -> Unit)? = null
 
     private companion object {
         const val PAGE_ROOT = 0
@@ -91,8 +92,16 @@ class VideoSettingsDialogManager(
             currentDesiredHeightPx.takeIf { it > 0 } ?: dpToPx(240)
         )
         applyPanelBackground(view, metrics.isFloatingCard, palette)
+        applyStatsToggleValueStyle(view, palette)
         view.findViewById<RecyclerView>(R.id.qualityRecyclerView)?.adapter?.notifyDataSetChanged()
         view.findViewById<RecyclerView>(R.id.speedRecyclerView)?.adapter?.notifyDataSetChanged()
+    }
+
+    private fun applyStatsToggleValueStyle(view: View, palette: AppThemePalette) {
+        val statsValue = view.findViewById<TextView>(R.id.videoSettingStatsValue) ?: return
+        val enabled = activity.playerStatsSheetManager.isUserEnabled
+        statsValue.text = activity.getString(if (enabled) R.string.on else R.string.off)
+        statsValue.setTextColor(if (enabled) palette.accent else Color.parseColor("#888888"))
     }
 
     /**
@@ -187,6 +196,10 @@ class VideoSettingsDialogManager(
         if (listener != null) {
             hostContainer?.removeOnLayoutChangeListener(listener)
             containerLayoutListener = null
+        }
+        sleepTimerListener?.let {
+            activity.sleepTimerManager.removeListener(it)
+            sleepTimerListener = null
         }
     }
 
@@ -357,7 +370,7 @@ class VideoSettingsDialogManager(
         realQualities.forEach { q -> qualityItems.add(Triple(q, "${q.height}p${q.framerate.toInt()}", false)) }
         audioOnlyTarget?.let { qualityItems.add(Triple(it, activity.getString(R.string.quality_audio_only), true)) }
 
-        var rootItemCount = 4 // Quality, Chat Settings, Refresh, Stats always visible
+        var rootItemCount = 6 // Quality, Chat Settings, Landscape Chat Layout, Sleep Timer, Refresh, Stats always visible
         if (isVodOrClip) rootItemCount++
         if (hasAudio) rootItemCount++
         if (hasPip) rootItemCount++
@@ -435,14 +448,55 @@ class VideoSettingsDialogManager(
             activity.chatSettingsSheetManager.showChatSettingsSheet()
         }
 
+        // Landscape Chat Layout (Side-by-side vs Overlay)
+        val landscapeChatModeValue = view.findViewById<TextView>(R.id.videoSettingLandscapeChatModeValue)
+        fun updateLandscapeChatModeValue() {
+            landscapeChatModeValue.text = activity.getString(
+                if (prefs.transparentChatOverlayEnabled) {
+                    R.string.landscape_chat_mode_overlay
+                } else {
+                    R.string.landscape_chat_mode_side_by_side
+                }
+            )
+        }
+        updateLandscapeChatModeValue()
+        view.findViewById<View>(R.id.videoSettingLandscapeChatMode).setOnClickListener {
+            activity.fullscreenToggleManager.toggleLandscapeChatMode(showFeedback = true)
+            updateLandscapeChatModeValue()
+        }
+
+        // Sleep Timer (live remaining countdown when active)
+        val sleepTimerValueText = view.findViewById<TextView>(R.id.videoSettingSleepTimerValue)
+        fun updateSleepTimerValue() {
+            val remaining = activity.sleepTimerManager.getFormattedRemaining()
+            sleepTimerValueText.text = if (remaining != null) {
+                activity.getString(R.string.sleep_timer_remaining, remaining)
+            } else {
+                activity.getString(R.string.sleep_timer_off)
+            }
+        }
+        updateSleepTimerValue()
+        val timerObserver: () -> Unit = {
+            if (currentPanelView === view && !isDismissing) {
+                updateSleepTimerValue()
+            }
+        }
+        sleepTimerListener = timerObserver
+        activity.sleepTimerManager.addListener(timerObserver)
+        view.findViewById<View>(R.id.videoSettingSleepTimer).setOnClickListener {
+            dismissPanelImmediate()
+            activity.sleepTimerManager.showTimerDialog()
+        }
+
         view.findViewById<View>(R.id.videoSettingRefresh).setOnClickListener {
             dismissPanel()
             activity.refreshCurrentPlayback()
         }
 
+        applyStatsToggleValueStyle(view, ThemeEngine.resolve(activity, prefs))
         view.findViewById<View>(R.id.videoSettingStats).setOnClickListener {
             dismissPanel()
-            activity.showPlayerStatsSheet()
+            activity.togglePlayerStatsOverlay()
         }
 
         // Speed option

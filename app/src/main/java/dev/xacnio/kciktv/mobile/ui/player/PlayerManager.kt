@@ -250,8 +250,8 @@ class PlayerManager(
                 activity.pipManager.updateVideoDimensions(width, height)
                 activity.fullscreenToggleManager.updateVideoSize(width, height)
                 
-                // Auto-enter Theatre Mode for Portrait (Only once per session)
-                if (!activity.fullscreenToggleManager.hasAutoEnteredTheatreMode) {
+                // Auto-enter Theatre Mode for Portrait (Only once per session, when enabled)
+                if (activity.prefs.theatreModeEnabled && !activity.fullscreenToggleManager.hasAutoEnteredTheatreMode) {
                     val isPortrait = height > width
                     if (isPortrait && !activity.isFullscreen && !activity.fullscreenToggleManager.isTheatreMode) {
                          activity.fullscreenToggleManager.hasAutoEnteredTheatreMode = true

@@ -11,6 +11,11 @@ package dev.xacnio.kciktv.mobile.ui.player
 
 import kotlin.math.roundToInt
 
+enum class LandscapeChatMode {
+    SIDE_BY_SIDE,
+    OVERLAY
+}
+
 object ChatOverlayStyleUtils {
     const val DEFAULT_OPACITY_PERCENT = 50
     const val MIN_OPACITY_PERCENT = 0
@@ -77,6 +82,34 @@ object ChatOverlayStyleUtils {
         isSideChatVisible: Boolean,
         transparentChatOverlayEnabled: Boolean
     ): Boolean = isSideChatVisible && !transparentChatOverlayEnabled
+
+    fun modeFromTransparentOverlay(transparentChatOverlayEnabled: Boolean): LandscapeChatMode =
+        if (transparentChatOverlayEnabled) LandscapeChatMode.OVERLAY else LandscapeChatMode.SIDE_BY_SIDE
+
+    fun isTransparentOverlay(mode: LandscapeChatMode): Boolean =
+        mode == LandscapeChatMode.OVERLAY
+
+    fun toggleMode(current: LandscapeChatMode): LandscapeChatMode =
+        when (current) {
+            LandscapeChatMode.SIDE_BY_SIDE -> LandscapeChatMode.OVERLAY
+            LandscapeChatMode.OVERLAY -> LandscapeChatMode.SIDE_BY_SIDE
+        }
+
+    fun shouldShowLandscapeChatToggleButton(
+        isFullscreen: Boolean,
+        isLandscape: Boolean,
+        isTheatreMode: Boolean,
+        isInPip: Boolean,
+        isMiniPlayer: Boolean
+    ): Boolean = (isFullscreen || isLandscape) && !isTheatreMode && !isInPip && !isMiniPlayer
+
+    fun shouldShowLandscapeChatModeButton(
+        isSideChatVisible: Boolean,
+        isLandscape: Boolean,
+        isTheatreMode: Boolean,
+        isInPip: Boolean,
+        isMiniPlayer: Boolean
+    ): Boolean = isSideChatVisible && isLandscape && !isTheatreMode && !isInPip && !isMiniPlayer
 
     fun theatreGradientAlpha(opacityPercent: Int): Float {
         val clamped = clampOpacityPercent(opacityPercent)

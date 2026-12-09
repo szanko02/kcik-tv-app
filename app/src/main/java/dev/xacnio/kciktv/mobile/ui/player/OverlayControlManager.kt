@@ -33,7 +33,8 @@ class OverlayControlManager(private val activity: MobilePlayerActivity) {
      * Toggles overlay visibility.
      */
     fun toggleOverlay() {
-        val isVisible = binding.videoOverlay.visibility == View.VISIBLE
+        val isVisible = binding.videoOverlay.visibility == View.VISIBLE ||
+            binding.playPauseOverlay.visibility == View.VISIBLE
         if (isVisible) {
             hideOverlay()
         } else {
@@ -51,8 +52,17 @@ class OverlayControlManager(private val activity: MobilePlayerActivity) {
         // Don't show overlay in mini player or PiP mode
         if (miniPlayerManager.isMiniPlayerMode || activity.isInPictureInPictureMode) return
 
-        binding.videoOverlay.visibility = View.VISIBLE
-        binding.videoTopBar.visibility = View.VISIBLE
+        val isTheatreMode = try { activity.fullscreenToggleManager.isTheatreMode } catch (e: Exception) { false }
+
+        if (isTheatreMode) {
+            // In Theatre Mode, theatreTopBar hosts all active top controls; videoOverlay/videoTopBar
+            // have their controls reparented out so keep them hidden to avoid empty bars.
+            binding.videoOverlay.visibility = View.GONE
+            binding.videoTopBar.visibility = View.GONE
+        } else {
+            binding.videoOverlay.visibility = View.VISIBLE
+            binding.videoTopBar.visibility = View.VISIBLE
+        }
 
         // Handle error/offline state visibility
         if (activity.isErrorStateActive) {
@@ -65,7 +75,6 @@ class OverlayControlManager(private val activity: MobilePlayerActivity) {
             binding.playPauseOverlay.visibility = if (showControls) View.VISIBLE else View.GONE
         }
 
-        val isTheatreMode = try { activity.fullscreenToggleManager.isTheatreMode } catch (e: Exception) { false }
         val isTablet = activity.resources.getBoolean(R.bool.is_tablet)
         val isSideChatVisible = try { activity.fullscreenToggleManager.isSideChatVisible } catch (e: Exception) { false }
 

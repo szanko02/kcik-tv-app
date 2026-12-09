@@ -123,6 +123,7 @@ class MobilePlayerBroadcastManager(private val activity: MobilePlayerActivity) {
                 }
                 Intent.ACTION_SCREEN_ON -> {
                     EmoteManager.resumeAllAnimations()
+                    activity.sleepTimerManager.reconcileIfExpired()
                 }
             }
         }

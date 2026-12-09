@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Overlay landscape chat icon: fullscreen video with translucent chat floating on right -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Fullscreen video outer frame -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M21,4H3C1.9,4 1,4.9 1,6v12c0,1.1 0.9,2 2,2h18c1.1,0 2,-0.9 2,-2V6C23,4.9 22.1,4 21,4zM21,18H3V6h18V18z" />
+    <!-- Semi-transparent floating chat overlay card inside the video frame -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillAlpha="0.32"
+        android:pathData="M13.5,7.2h6.3c0.4,0 0.7,0.3 0.7,0.7v8.2c0,0.4 -0.3,0.7 -0.7,0.7h-6.3c-0.4,0 -0.7,-0.3 -0.7,-0.7V7.9C12.8,7.5 13.1,7.2 13.5,7.2z" />
+    <!-- Chat lines floating over the video -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M14.2,9h4.6v1.4h-4.6zM14.2,11.5h3.6v1.4h-3.6zM14.2,14h4.6v1.4h-4.6z" />
+</vector>

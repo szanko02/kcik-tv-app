@@ -6,6 +6,17 @@
 
 ## [Unreleased]
 
+## [2.6.8] - 2026-12-09
+
+### Добавлено
+- **Таймер сна (`SleepTimerPolicy` + `SleepTimerManager`):** Добавлен полноценный таймер сна с пресетами `15/30/45/60/90/120` мин, произвольным вводом времени `Ч:ММ` и продлением `+15 мин`. В `AppPreferences` добавлен выбор действия по истечении (`sleep_timer_action_mode` с поддержкой JSON-бэкапа): `pause` (снятие `FLAG_KEEP_SCREEN_ON`, пауза плеера и лент, остановка `PlaybackService`) либо `close_app` (остановка плеера, WebSocket-чата, уведомления и `finishAndRemoveTask()`). Дедлайн рассчитывается через `SystemClock.elapsedRealtime()` с проверкой при `ACTION_SCREEN_ON` (`MobilePlayerBroadcastManager`) после Doze. Добавлена живая плашка `sleepTimerBadge` в `videoTopBar`, вызов из `VideoSettingsDialogManager` и `SettingsPanelManager`, а также юнит-тесты `SleepTimerPolicyTest`.
+- **Боковой чат сбоку от видео без перекрытия стрима (Xtra-style):** В `ChatOverlayStyleUtils` (+ `ChatOverlayStyleUtilsTest`) и `FullscreenToggleManager` добавлен режим `LandscapeChatMode` (`SIDE_BY_SIDE` / `OVERLAY`) с разделением экрана, честным сужением `videoContainer`, `clipChildren`/`clipToOutline`, `forceIvsPlayerSurfaceRelayout()` и защитой `activeSideChatAnimator == null`. В `videoTopBar` добавлены быстрые кнопки `sideChatToggleButton` и `sideChatModeButton`, а в `ChatSettingsSheetManager` (с приглушением слайдеров прозрачности/отступа в режиме «Сбоку»), `VideoSettingsDialogManager` и `SettingsPanelManager` — явный 2-вариантный селектор режима.
+- **Плавающее окно статистики плеера в стиле ReTwitch (`PlayerStatsOverlayPolicy` + `PlayerStatsSheetManager`):** Модальный `BottomSheetDialog` заменён на компактную полупрозрачную перетаскиваемую карточку `overlay_player_stats.xml` внутри `playerScreenContainer` с кнопкой закрытия `✕` (`btnCloseStats` + `TouchDelegate`), сохранением видимости при автоскрытии HUD, обновлением раз в `1 с` через прямые геттеры IVS `Player`/`Statistics` (разрешение и метка `auto`, FPS, битрейт, задержка эфира и метка `low`, запас буфера, оценка пропускной способности сети `bandwidthEstimate`, пропущенные кадры, состояние и скорость) и статусом `Вкл`/`Выкл` в `VideoSettingsDialogManager`. Обеспечены безопасные границы для `SIDE_BY_SIDE`-чата, `theatreTopBar` и вырезов камеры, автоскрытие и восстановление в PiP и мини-плеере (+ 12 юнит-тестов `PlayerStatsOverlayPolicyTest`).
+- **Настройка отключения театрального режима (`theatre_mode_enabled`):** В **Настройки -> Плеер** добавлен переключатель `setting_theatre_mode` (`AppPreferences` + JSON-бэкап, защита ключа в `ChatDefaultsResetTest`). При отключении блокируются кнопка театрального режима, долгий тап по `fullscreenButton` и автовход на вертикальных стримах.
+
+### Исправлено
+- **Разметка, кнопка выхода и переходы в театральном режиме:** В `theatreTopBar` сохранена подсвеченная акцентом кнопка `theatreModeButton` для выхода в 1 тап, обеспечено чистое вписывание `Fit` между `theatreTopBar` и `chatContainer` без перекрытия видео чатом и заполнение `Fill` через `ResizeMode.FILL` на `MATCH_PARENT`. Исправлен Z-порядок чата (`110f`/`120f` ниже `VideoSettingsDialogManager`), выход переведён на `FOLLOW_SYSTEM`, а также устранено ложное самопроизвольное завершение театрального режима при переходе из альбомной ориентации.
+
 ## [2.6.7] - 2026-12-07
 
 ### Добавлено

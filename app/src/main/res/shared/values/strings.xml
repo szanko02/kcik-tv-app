@@ -379,6 +379,10 @@
     <string name="stat_volume">Volume</string>
     <string name="stat_muted">Muted</string>
     <string name="player_statistics">Player Statistics</string>
+    <string name="stat_network">Network</string>
+    <string name="stat_quality_auto_suffix">auto</string>
+    <string name="stat_low_latency_suffix">low</string>
+    <string name="player_stats_close_cd">Close player statistics</string>
 
     <!-- Updates -->
     <string name="stable">Stable</string>
@@ -1633,4 +1637,45 @@
     <string name="profile_live_notifications_unmuted_toast">Live notifications enabled for %1$s</string>
     <string name="profile_link_copied">Channel link copied</string>
     <string name="profile_share_text">Check out %1$s on Kick!\n%2$s</string>
+
+    <!-- Sleep Timer -->
+    <string name="sleep_timer">Sleep timer</string>
+    <string name="sleep_timer_desc">Stop playback automatically after a set time</string>
+    <string name="sleep_timer_off">Off</string>
+    <string name="sleep_timer_remaining">Remaining: %s</string>
+    <string name="sleep_timer_preset_min">%d min</string>
+    <string name="sleep_timer_extend_15">+15 min</string>
+    <string name="sleep_timer_cancel">Cancel timer</string>
+    <string name="sleep_timer_custom_title">Custom duration</string>
+    <string name="sleep_timer_hours_hint">Hours</string>
+    <string name="sleep_timer_minutes_hint">Minutes</string>
+    <string name="sleep_timer_start">Start</string>
+    <string name="sleep_timer_invalid_duration">Enter a duration between 1 min and 12 h</string>
+    <string name="sleep_timer_action_label">When timer ends</string>
+    <string name="sleep_timer_action_pause">Pause playback</string>
+    <string name="sleep_timer_action_close_app">Close app</string>
+    <string name="sleep_timer_pause_instead_of_close">Pause instead of closing app</string>
+    <string name="sleep_timer_started">Sleep timer set for %s</string>
+    <string name="sleep_timer_cancelled">Sleep timer cancelled</string>
+    <string name="sleep_timer_expired_paused">Sleep timer ended — playback paused</string>
+
+    <!-- Landscape Chat Layout -->
+    <string name="setting_landscape_chat_mode">Landscape Chat Layout</string>
+    <string name="landscape_chat_mode_side_by_side">Side by side (next to video)</string>
+    <string name="landscape_chat_mode_side_by_side_desc">Video resizes cleanly beside chat with no overlap</string>
+    <string name="landscape_chat_mode_overlay">Overlay (over video)</string>
+    <string name="landscape_chat_mode_overlay_desc">Semi-transparent chat floats over fullscreen video</string>
+    <string name="landscape_chat_mode_switched_side_by_side">Chat: Side by side (next to video)</string>
+    <string name="landscape_chat_mode_switched_overlay">Chat: Overlay over video</string>
+    <string name="side_chat_toggle_show">Show chat</string>
+    <string name="side_chat_toggle_hide">Hide chat</string>
+    <string name="side_chat_mode_switch_cd">Switch chat layout (side by side / overlay)</string>
+
+    <!-- Theatre Mode Settings & Controls -->
+    <string name="setting_theatre_mode">Theatre Mode</string>
+    <string name="setting_theatre_mode_desc">Show Theatre Mode button and allow portrait full-height viewing</string>
+    <string name="theatre_mode_enter_cd">Enter Theatre Mode</string>
+    <string name="theatre_mode_exit_cd">Exit Theatre Mode</string>
+    <string name="theatre_mode_fit_toast">Theatre Mode: Fit</string>
+    <string name="theatre_mode_fill_toast">Theatre Mode: Fill</string>
 </resources>

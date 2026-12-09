@@ -113,6 +113,10 @@ class MiniPlayerManager(private val activity: MobilePlayerActivity) {
         cancelPendingRunnables()
         activity.homeScreenManager.exitThumbnailMode()
         activity.stopPlayer()
+        activity.playerStatsSheetManager.setHostSuppressed(
+            PlayerStatsOverlayPolicy.HostSuppressionReason.MINI_PLAYER,
+            false
+        )
         
         // CRITICAL: Reset side chat state to prevent "Stuck Split Screen" bug
         activity.fullscreenToggleManager.cleanupSideChat(forceReset = true)
@@ -172,8 +176,15 @@ class MiniPlayerManager(private val activity: MobilePlayerActivity) {
         if (!activity.isStreamActive) return
 
         activity.videoZoomController.resetZoom(animate = false)
+        activity.playerStatsSheetManager.setHostSuppressed(
+            PlayerStatsOverlayPolicy.HostSuppressionReason.MINI_PLAYER,
+            true
+        )
 
-        // CRITICAL: Reset side chat state when entering mini player
+        // CRITICAL: Exit theatre mode & reset side chat state before shrinking to mini player
+        if (activity.fullscreenToggleManager.isTheatreMode) {
+            activity.fullscreenToggleManager.exitTheatreMode()
+        }
         activity.fullscreenToggleManager.cleanupSideChat(forceReset = true)
 
         // Hide chat rules if visible
@@ -409,6 +420,10 @@ class MiniPlayerManager(private val activity: MobilePlayerActivity) {
 
         // Re-apply the audio-only placeholder/shrink — the 16:9 restore above resets it.
         activity.playerManager.updateAudioOnlyVisual(activity.playerManager.isAudioOnlyActive)
+        activity.playerStatsSheetManager.setHostSuppressed(
+            PlayerStatsOverlayPolicy.HostSuppressionReason.MINI_PLAYER,
+            false
+        )
         binding.videoContainer.post { activity.updatePiPUi() }
     }
 

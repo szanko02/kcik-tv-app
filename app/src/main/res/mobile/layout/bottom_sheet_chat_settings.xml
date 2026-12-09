@@ -917,38 +917,96 @@
                             android:layout_height="1dp"
                             android:background="#2C2C2E" />
 
-                        <!-- Transparent Chat Overlay -->
+                        <!-- Landscape Chat Layout (Side-by-side vs Overlay) -->
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:minHeight="52dp"
-                            android:paddingVertical="8dp"
-                            android:orientation="horizontal"
-                            android:gravity="center_vertical">
-                            <LinearLayout
-                                android:layout_width="0dp"
-                                android:layout_weight="1"
-                                android:layout_height="wrap_content"
-                                android:orientation="vertical"
-                                android:layout_marginEnd="12dp">
-                                <TextView
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:text="@string/setting_transparent_chat_overlay"
-                                    android:textColor="#FFFFFF"
-                                    android:textSize="14sp" />
-                                <TextView
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:layout_marginTop="2dp"
-                                    android:text="@string/setting_transparent_chat_overlay_desc"
-                                    android:textColor="#5A5A5E"
-                                    android:textSize="12sp" />
-                            </LinearLayout>
-                            <androidx.appcompat.widget.SwitchCompat
-                                android:id="@+id/switchTransparentChatOverlay"
+                            android:paddingVertical="10dp"
+                            android:orientation="vertical">
+                            <TextView
                                 android:layout_width="wrap_content"
-                                android:layout_height="wrap_content" />
+                                android:layout_height="wrap_content"
+                                android:text="@string/setting_landscape_chat_mode"
+                                android:textColor="#FFFFFF"
+                                android:textSize="14sp" />
+                            <TextView
+                                android:id="@+id/textLandscapeChatModeDesc"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:text="@string/landscape_chat_mode_side_by_side_desc"
+                                android:textColor="#8A8A8E"
+                                android:textSize="12sp" />
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="10dp"
+                                android:orientation="horizontal"
+                                android:baselineAligned="false">
+
+                                <LinearLayout
+                                    android:id="@+id/btnLandscapeChatSideBySide"
+                                    android:layout_width="0dp"
+                                    android:layout_weight="1"
+                                    android:layout_height="wrap_content"
+                                    android:minHeight="44dp"
+                                    android:layout_marginEnd="6dp"
+                                    android:gravity="center"
+                                    android:orientation="horizontal"
+                                    android:paddingHorizontal="10dp"
+                                    android:paddingVertical="8dp"
+                                    android:clickable="true"
+                                    android:focusable="true">
+                                    <ImageView
+                                        android:id="@+id/iconLandscapeChatSideBySide"
+                                        android:layout_width="16dp"
+                                        android:layout_height="16dp"
+                                        android:layout_marginEnd="6dp"
+                                        android:src="@drawable/ic_side_chat_docked" />
+                                    <TextView
+                                        android:id="@+id/labelLandscapeChatSideBySide"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:text="@string/landscape_chat_mode_side_by_side"
+                                        android:textSize="12sp"
+                                        android:textStyle="bold"
+                                        android:maxLines="2"
+                                        android:ellipsize="end"
+                                        android:gravity="center" />
+                                </LinearLayout>
+
+                                <LinearLayout
+                                    android:id="@+id/btnLandscapeChatOverlay"
+                                    android:layout_width="0dp"
+                                    android:layout_weight="1"
+                                    android:layout_height="wrap_content"
+                                    android:minHeight="44dp"
+                                    android:layout_marginStart="6dp"
+                                    android:gravity="center"
+                                    android:orientation="horizontal"
+                                    android:paddingHorizontal="10dp"
+                                    android:paddingVertical="8dp"
+                                    android:clickable="true"
+                                    android:focusable="true">
+                                    <ImageView
+                                        android:id="@+id/iconLandscapeChatOverlay"
+                                        android:layout_width="16dp"
+                                        android:layout_height="16dp"
+                                        android:layout_marginEnd="6dp"
+                                        android:src="@drawable/ic_side_chat_overlay" />
+                                    <TextView
+                                        android:id="@+id/labelLandscapeChatOverlay"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:text="@string/landscape_chat_mode_overlay"
+                                        android:textSize="12sp"
+                                        android:textStyle="bold"
+                                        android:maxLines="2"
+                                        android:ellipsize="end"
+                                        android:gravity="center" />
+                                </LinearLayout>
+                            </LinearLayout>
                         </LinearLayout>
 
                         <View

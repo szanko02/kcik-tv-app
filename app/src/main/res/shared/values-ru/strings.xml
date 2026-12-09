@@ -379,6 +379,10 @@
     <string name="stat_volume">Громкость</string>
     <string name="stat_muted">Без звука</string>
     <string name="player_statistics">Статистика плеера</string>
+    <string name="stat_network">Сеть</string>
+    <string name="stat_quality_auto_suffix">авто</string>
+    <string name="stat_low_latency_suffix">низк.</string>
+    <string name="player_stats_close_cd">Закрыть статистику плеера</string>
 
     <!-- Updates -->
     <string name="stable">Стабильный</string>
@@ -1633,4 +1637,45 @@
     <string name="profile_live_notifications_unmuted_toast">Уведомления о стримах для %1$s включены</string>
     <string name="profile_link_copied">Ссылка на канал скопирована</string>
     <string name="profile_share_text">Смотрите %1$s на Kick!\n%2$s</string>
+
+    <!-- Sleep Timer -->
+    <string name="sleep_timer">Таймер сна</string>
+    <string name="sleep_timer_desc">Автоматическая остановка воспроизведения по таймеру</string>
+    <string name="sleep_timer_off">Выкл</string>
+    <string name="sleep_timer_remaining">Осталось: %s</string>
+    <string name="sleep_timer_preset_min">%d мин</string>
+    <string name="sleep_timer_extend_15">+15 мин</string>
+    <string name="sleep_timer_cancel">Отменить таймер</string>
+    <string name="sleep_timer_custom_title">Своё время</string>
+    <string name="sleep_timer_hours_hint">Часы</string>
+    <string name="sleep_timer_minutes_hint">Минуты</string>
+    <string name="sleep_timer_start">Запустить</string>
+    <string name="sleep_timer_invalid_duration">Укажите время от 1 мин до 12 ч</string>
+    <string name="sleep_timer_action_label">По истечении таймера</string>
+    <string name="sleep_timer_action_pause">Пауза воспроизведения</string>
+    <string name="sleep_timer_action_close_app">Закрыть приложение</string>
+    <string name="sleep_timer_pause_instead_of_close">Пауза вместо закрытия приложения</string>
+    <string name="sleep_timer_started">Таймер сна установлен на %s</string>
+    <string name="sleep_timer_cancelled">Таймер сна отменён</string>
+    <string name="sleep_timer_expired_paused">Таймер сна сработал — воспроизведение на паузе</string>
+
+    <!-- Landscape Chat Layout -->
+    <string name="setting_landscape_chat_mode">Чат в альбомном режиме</string>
+    <string name="landscape_chat_mode_side_by_side">Сбоку от видео</string>
+    <string name="landscape_chat_mode_side_by_side_desc">Видео сжимается рядом с чатом без перекрытия</string>
+    <string name="landscape_chat_mode_overlay">Поверх видео (прозрачный)</string>
+    <string name="landscape_chat_mode_overlay_desc">Полупрозрачный чат поверх полноэкранного видео</string>
+    <string name="landscape_chat_mode_switched_side_by_side">Чат: сбоку от видео</string>
+    <string name="landscape_chat_mode_switched_overlay">Чат: поверх видео</string>
+    <string name="side_chat_toggle_show">Показать чат</string>
+    <string name="side_chat_toggle_hide">Скрыть чат</string>
+    <string name="side_chat_mode_switch_cd">Переключить режим чата (сбоку / поверх видео)</string>
+
+    <!-- Theatre Mode Settings & Controls -->
+    <string name="setting_theatre_mode">Театральный режим</string>
+    <string name="setting_theatre_mode_desc">Показывать кнопку театрального режима и разрешить просмотр на весь вертикальный экран</string>
+    <string name="theatre_mode_enter_cd">Включить театральный режим</string>
+    <string name="theatre_mode_exit_cd">Выйти из театрального режима</string>
+    <string name="theatre_mode_fit_toast">Театральный режим: вписать</string>
+    <string name="theatre_mode_fill_toast">Театральный режим: заполнить</string>
 </resources>

@@ -200,6 +200,10 @@ class DragToMiniPlayerManager(private val activity: MobilePlayerActivity) {
         // Stop overlay auto-hide
         activity.hideOverlay()
         activity.stopProgressUpdater()
+        activity.playerStatsSheetManager.setHostSuppressed(
+            PlayerStatsOverlayPolicy.HostSuppressionReason.DRAG_TO_MINI,
+            true
+        )
 
         // Bring player container to front to prevent background views (like Feed) from overlapping 
         // when they become visible during drag animation
@@ -387,6 +391,10 @@ class DragToMiniPlayerManager(private val activity: MobilePlayerActivity) {
                 // 1. Entering mini player mode
                 // 2. Restoring the previous screen (home, browse, following, etc.)
                 activity.closePlayerToProfile()
+                activity.playerStatsSheetManager.setHostSuppressed(
+                    PlayerStatsOverlayPolicy.HostSuppressionReason.DRAG_TO_MINI,
+                    false
+                )
 
                 isDragToMiniActive = false
             }
@@ -412,6 +420,10 @@ class DragToMiniPlayerManager(private val activity: MobilePlayerActivity) {
             override fun onAnimationEnd(animation: Animator) {
                 resetVideoTransforms()
                 restoreUIState()
+                activity.playerStatsSheetManager.setHostSuppressed(
+                    PlayerStatsOverlayPolicy.HostSuppressionReason.DRAG_TO_MINI,
+                    false
+                )
                 isDragToMiniActive = false
             }
         })
@@ -427,6 +439,10 @@ class DragToMiniPlayerManager(private val activity: MobilePlayerActivity) {
         isDragToMiniActive = false
         resetVideoTransforms()
         restoreUIState()
+        activity.playerStatsSheetManager.setHostSuppressed(
+            PlayerStatsOverlayPolicy.HostSuppressionReason.DRAG_TO_MINI,
+            false
+        )
     }
 
     /**

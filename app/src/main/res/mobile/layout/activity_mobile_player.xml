@@ -703,6 +703,38 @@
             android:gravity="end|center_vertical"
             android:visibility="gone">
 
+            <LinearLayout
+                android:id="@+id/sleepTimerBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/bg_pill_dark"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="10dp"
+                android:visibility="gone"
+                android:clickable="true"
+                android:focusable="true"
+                android:contentDescription="@string/sleep_timer">
+
+                <ImageView
+                    android:layout_width="14dp"
+                    android:layout_height="14dp"
+                    android:src="@drawable/ic_timer"
+                    app:tint="#53FC18" />
+
+                <TextView
+                    android:id="@+id/sleepTimerBadgeText"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="5dp"
+                    android:fontFamily="monospace"
+                    android:textColor="#FFFFFF"
+                    android:textSize="11sp"
+                    android:textStyle="bold"
+                    tools:text="14:52" />
+            </LinearLayout>
+
             <TextView
                 android:id="@+id/videoQualityBadge"
                 android:layout_width="wrap_content"
@@ -741,6 +773,34 @@
                     android:indeterminateTint="#53FC18"
                     android:visibility="gone" />
             </FrameLayout>
+
+            <!-- Landscape Side Chat Mode (Side-by-side vs Overlay) -->
+            <ImageButton
+                android:id="@+id/sideChatModeButton"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/bg_item_ripple"
+                android:padding="8dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_side_chat_docked"
+                android:visibility="gone"
+                android:contentDescription="@string/side_chat_mode_switch_cd"
+                app:tint="#FFFFFF" />
+
+            <!-- Landscape Side Chat Show/Hide Toggle -->
+            <ImageButton
+                android:id="@+id/sideChatToggleButton"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/bg_item_ripple"
+                android:padding="8dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_chat"
+                android:visibility="gone"
+                android:contentDescription="@string/side_chat_toggle_show"
+                app:tint="#FFFFFF" />
 
             <!-- Fullscreen video scale (Fit / Zoom / Fill), shown only in landscape fullscreen -->
             <ImageButton

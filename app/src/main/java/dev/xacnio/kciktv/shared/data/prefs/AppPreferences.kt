@@ -19,6 +19,7 @@ import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.mobile.ui.player.FullscreenSwipeGesturePolicy
 import dev.xacnio.kciktv.mobile.ui.player.PlayerOrientationPolicy
+import dev.xacnio.kciktv.mobile.ui.player.SleepTimerPolicy
 import dev.xacnio.kciktv.mobile.ui.player.VideoCutoutScalingPolicy
 import dev.xacnio.kciktv.shared.ui.adapter.ChatSizingMath
 import dev.xacnio.kciktv.shared.ui.chat.ChatFlushPolicy
@@ -1160,6 +1161,19 @@ class AppPreferences(private val context: Context) {
             FullscreenSwipeGesturePolicy.normalizeMode(value)
         ).apply()
 
+    var theatreModeEnabled: Boolean
+        get() = prefs.getBoolean("theatre_mode_enabled", true)
+        set(value) = prefs.edit().putBoolean("theatre_mode_enabled", value).apply()
+
+    var sleepTimerActionMode: String
+        get() = SleepTimerPolicy.normalizeActionMode(
+            prefs.getString("sleep_timer_action_mode", SleepTimerPolicy.ACTION_PAUSE)
+        )
+        set(value) = prefs.edit().putString(
+            "sleep_timer_action_mode",
+            SleepTimerPolicy.normalizeActionMode(value)
+        ).apply()
+
     var uiMode: String
         get() = TvModeRoutingPolicy.normalizeUiMode(
             prefs.getString("ui_mode", UI_MODE_AUTO)
@@ -1266,6 +1280,8 @@ class AppPreferences(private val context: Context) {
         out["fullscreen_resize_mode"] = fullscreenResizeMode
         out["video_pinch_to_zoom_enabled"] = videoPinchToZoomEnabled
         out["fullscreen_swipe_down_mode"] = fullscreenSwipeDownMode
+        out["theatre_mode_enabled"] = theatreModeEnabled
+        out["sleep_timer_action_mode"] = sleepTimerActionMode
         out["zap_delay"] = zapDelay
         out["noise_reduction_level"] = noiseReductionLevel
         out["eq_bass_gain"] = eqBassGain
@@ -1449,6 +1465,8 @@ class AppPreferences(private val context: Context) {
                 "fullscreen_resize_mode" -> asStr(rawValue)?.let { fullscreenResizeMode = it; applied++ }
                 "video_pinch_to_zoom_enabled" -> asBool(rawValue)?.let { videoPinchToZoomEnabled = it; applied++ }
                 "fullscreen_swipe_down_mode" -> asStr(rawValue)?.takeIf { it.isNotBlank() }?.let { fullscreenSwipeDownMode = it; applied++ }
+                "theatre_mode_enabled" -> asBool(rawValue)?.let { theatreModeEnabled = it; applied++ }
+                "sleep_timer_action_mode" -> asStr(rawValue)?.takeIf { it in SleepTimerPolicy.VALID_ACTION_MODES }?.let { sleepTimerActionMode = it; applied++ }
                 "zap_delay" -> asInt(rawValue)?.takeIf { it in 0..5000 }?.let { zapDelay = it; applied++ }
                 "noise_reduction_level" -> asInt(rawValue)?.let { noiseReductionLevel = it; applied++ }
                 "eq_bass_gain" -> asFloat(rawValue)?.takeIf { it in -24f..24f }?.let { eqBassGain = it; applied++ }

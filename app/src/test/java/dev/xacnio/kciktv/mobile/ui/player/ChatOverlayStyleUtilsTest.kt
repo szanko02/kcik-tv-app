@@ -130,4 +130,148 @@ class ChatOverlayStyleUtilsTest {
         // Non-positive rootWidthPx leaves inset uncapped
         assertEquals(700, ChatOverlayStyleUtils.computeRightControlsOverlapInsetPx(true, 500, 200, 0))
     }
+
+    @Test
+    fun landscapeChatMode_mapsAndTogglesBetweenSideBySideAndOverlay() {
+        assertEquals(
+            LandscapeChatMode.SIDE_BY_SIDE,
+            ChatOverlayStyleUtils.modeFromTransparentOverlay(false)
+        )
+        assertEquals(
+            LandscapeChatMode.OVERLAY,
+            ChatOverlayStyleUtils.modeFromTransparentOverlay(true)
+        )
+        assertFalse(ChatOverlayStyleUtils.isTransparentOverlay(LandscapeChatMode.SIDE_BY_SIDE))
+        assertTrue(ChatOverlayStyleUtils.isTransparentOverlay(LandscapeChatMode.OVERLAY))
+        assertEquals(
+            LandscapeChatMode.OVERLAY,
+            ChatOverlayStyleUtils.toggleMode(LandscapeChatMode.SIDE_BY_SIDE)
+        )
+        assertEquals(
+            LandscapeChatMode.SIDE_BY_SIDE,
+            ChatOverlayStyleUtils.toggleMode(LandscapeChatMode.OVERLAY)
+        )
+    }
+
+    @Test
+    fun shouldShowLandscapeChatToggleButton_onlyVisibleInLandscapeOrFullscreenWithoutBlockers() {
+        // Phone landscape fullscreen -> visible
+        assertTrue(
+            ChatOverlayStyleUtils.shouldShowLandscapeChatToggleButton(
+                isFullscreen = true,
+                isLandscape = true,
+                isTheatreMode = false,
+                isInPip = false,
+                isMiniPlayer = false
+            )
+        )
+        // Tablet landscape split-view (non-fullscreen) -> visible
+        assertTrue(
+            ChatOverlayStyleUtils.shouldShowLandscapeChatToggleButton(
+                isFullscreen = false,
+                isLandscape = true,
+                isTheatreMode = false,
+                isInPip = false,
+                isMiniPlayer = false
+            )
+        )
+        // Portrait standard -> hidden
+        assertFalse(
+            ChatOverlayStyleUtils.shouldShowLandscapeChatToggleButton(
+                isFullscreen = false,
+                isLandscape = false,
+                isTheatreMode = false,
+                isInPip = false,
+                isMiniPlayer = false
+            )
+        )
+        // Theatre mode -> hidden
+        assertFalse(
+            ChatOverlayStyleUtils.shouldShowLandscapeChatToggleButton(
+                isFullscreen = true,
+                isLandscape = true,
+                isTheatreMode = true,
+                isInPip = false,
+                isMiniPlayer = false
+            )
+        )
+        // PiP -> hidden
+        assertFalse(
+            ChatOverlayStyleUtils.shouldShowLandscapeChatToggleButton(
+                isFullscreen = true,
+                isLandscape = true,
+                isTheatreMode = false,
+                isInPip = true,
+                isMiniPlayer = false
+            )
+        )
+        // Mini-player -> hidden
+        assertFalse(
+            ChatOverlayStyleUtils.shouldShowLandscapeChatToggleButton(
+                isFullscreen = true,
+                isLandscape = true,
+                isTheatreMode = false,
+                isInPip = false,
+                isMiniPlayer = true
+            )
+        )
+    }
+
+    @Test
+    fun shouldShowLandscapeChatModeButton_onlyVisibleWhenSideChatOpenInLandscapeWithoutBlockers() {
+        assertTrue(
+            ChatOverlayStyleUtils.shouldShowLandscapeChatModeButton(
+                isSideChatVisible = true,
+                isLandscape = true,
+                isTheatreMode = false,
+                isInPip = false,
+                isMiniPlayer = false
+            )
+        )
+        assertFalse(
+            ChatOverlayStyleUtils.shouldShowLandscapeChatModeButton(
+                isSideChatVisible = false,
+                isLandscape = true,
+                isTheatreMode = false,
+                isInPip = false,
+                isMiniPlayer = false
+            )
+        )
+        assertFalse(
+            ChatOverlayStyleUtils.shouldShowLandscapeChatModeButton(
+                isSideChatVisible = true,
+                isLandscape = false,
+                isTheatreMode = false,
+                isInPip = false,
+                isMiniPlayer = false
+            )
+        )
+        assertFalse(
+            ChatOverlayStyleUtils.shouldShowLandscapeChatModeButton(
+                isSideChatVisible = true,
+                isLandscape = true,
+                isTheatreMode = true,
+                isInPip = false,
+                isMiniPlayer = false
+            )
+        )
+        assertFalse(
+            ChatOverlayStyleUtils.shouldShowLandscapeChatModeButton(
+                isSideChatVisible = true,
+                isLandscape = true,
+                isTheatreMode = false,
+                isInPip = true,
+                isMiniPlayer = false
+            )
+        )
+        assertFalse(
+            ChatOverlayStyleUtils.shouldShowLandscapeChatModeButton(
+                isSideChatVisible = true,
+                isLandscape = true,
+                isTheatreMode = false,
+                isInPip = false,
+                isMiniPlayer = true
+            )
+        )
+    }
 }
