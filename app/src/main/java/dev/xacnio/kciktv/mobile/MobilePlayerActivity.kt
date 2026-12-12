@@ -367,6 +367,15 @@ class MobilePlayerActivity : FragmentActivity() {
         }
     }
 
+    internal fun pauseActiveFeedsForSleepTimer() {
+        if (::streamFeedManager.isInitialized && streamFeedManager.isFeedVisible) {
+            streamFeedManager.pauseForSleepTimer()
+        }
+        if (::clipFeedManager.isInitialized && clipFeedManager.isFeedVisible) {
+            clipFeedManager.pauseForSleepTimer()
+        }
+    }
+
     // Missing Fields
     internal var miniPlayerTranslationX = 0f
     internal var miniPlayerTranslationY = 0f
@@ -2496,6 +2505,7 @@ class MobilePlayerActivity : FragmentActivity() {
         channelUiManager.updateContextualChannelInfo(username, verified, followers, isFollowing)
 
     internal fun playChannel(channel: ChannelItem, originScreen: AppScreen? = null) {
+        sleepTimerManager.clearSleepTimerPause()
         fullscreenToggleManager.hasAutoEnteredTheatreMode = false
         Log.d(TAG, "playChannel() called: slug=${channel.slug}, originScreen=$originScreen")
         Log.d(TAG, "  returnToProfileSlug=$returnToProfileSlug, isChannelProfileVisible=${channelProfileManager.isChannelProfileVisible}")
@@ -3636,6 +3646,14 @@ class MobilePlayerActivity : FragmentActivity() {
         isActivityResumed = true
         homeScreenManager.onResume()
         sleepTimerManager.reconcileIfExpired()
+        if (dev.xacnio.kciktv.mobile.ui.player.SleepTimerPolicy.shouldAbortResumeForSleepTimer(
+                isClosingAppForSleepTimer = sleepTimerManager.isClosingAppForSleepTimer,
+                isFinishing = isFinishing,
+                isDestroyed = isDestroyed
+            )
+        ) {
+            return
+        }
 
         if (::settingsPanelManager.isInitialized) {
             settingsPanelManager.resumePendingApkInstallIfAllowed()
@@ -3732,12 +3750,14 @@ class MobilePlayerActivity : FragmentActivity() {
         // unless the user specifically clicks it again
         binding.chatInput.clearFocus()
         
-        // Resume feed videos if they were paused by lifecycle
-        if (::clipFeedManager.isInitialized) {
-            clipFeedManager.onResume()
-        }
-        if (::streamFeedManager.isInitialized) {
-            streamFeedManager.onResume()
+        // Resume feed videos if they were paused by lifecycle (never override sleep-timer pause)
+        if (!sleepTimerManager.isPausedBySleepTimer) {
+            if (::clipFeedManager.isInitialized) {
+                clipFeedManager.onResume()
+            }
+            if (::streamFeedManager.isInitialized) {
+                streamFeedManager.onResume()
+            }
         }
         
         // Resume chat UI - ensures chat works after screen lock/unlock
@@ -3754,8 +3774,14 @@ class MobilePlayerActivity : FragmentActivity() {
             }, 200)
         }
         
-        // Only auto-play if the player UI is visible and we have a valid stream
-        if (binding.playerScreenContainer.visibility == View.VISIBLE && currentStreamUrl != null) {
+        // Only auto-play if the player UI is visible, we have a valid stream, and sleep timer did not pause/close it
+        if (dev.xacnio.kciktv.mobile.ui.player.SleepTimerPolicy.shouldAutoPlayMainPlayerOnResume(
+                isPlayerVisible = binding.playerScreenContainer.visibility == View.VISIBLE,
+                hasStreamUrl = currentStreamUrl != null,
+                isPausedBySleepTimer = sleepTimerManager.isPausedBySleepTimer,
+                isClosingAppForSleepTimer = sleepTimerManager.isClosingAppForSleepTimer
+            )
+        ) {
             if (::playerManager.isInitialized) {
                 playerManager.ensurePlayerViewAttached()
             }

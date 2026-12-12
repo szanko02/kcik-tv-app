@@ -147,6 +147,9 @@ class ClipFeedManager(private val activity: MobilePlayerActivity) {
     
     // Track if playback was paused by lifecycle (app going to background)
     private var wasPausedByLifecycle = false
+
+    // Preserves clip position across pauseAndHideFeed() -> resumeFeed() (FEED-2)
+    private val resumeTracker = FeedPlaybackPolicy.ClipFeedResumeTracker()
     
     /**
      * Called when the activity goes to background. Pauses video playback.
@@ -160,6 +163,17 @@ class ClipFeedManager(private val activity: MobilePlayerActivity) {
                 wasPausedByLifecycle = true
                 android.util.Log.d("ClipFeedManager", "Paused playback due to lifecycle")
             }
+        }
+    }
+
+    /**
+     * Called when the sleep timer expires in Pause mode.
+     * Pauses playback without arming lifecycle auto-resume.
+     */
+    fun pauseForSleepTimer() {
+        wasPausedByLifecycle = false
+        if (isFeedVisible && currentPosition >= 0) {
+            getPlayerForPosition(currentPosition)?.second?.pause()
         }
     }
     
@@ -259,7 +273,19 @@ class ClipFeedManager(private val activity: MobilePlayerActivity) {
             if (position == currentPosition) {
                 val viewHolder = getViewHolder(position)
                 when (state) {
+                    Player.State.READY -> {
+                        val activeClipId = clipsList.getOrNull(position)?.id
+                        val resumePos = resumeTracker.consumeForClip(activeClipId)
+                        if (resumePos != null) {
+                            runCatching { getPlayer(playerIndex)?.seekTo(resumePos) }
+                        }
+                    }
                     Player.State.PLAYING -> {
+                        val activeClipId = clipsList.getOrNull(position)?.id
+                        val resumePos = resumeTracker.consumeForClip(activeClipId)
+                        if (resumePos != null) {
+                            runCatching { getPlayer(playerIndex)?.seekTo(resumePos) }
+                        }
                         activity.runOnUiThread {
                             viewHolder?.hideLoading()
                             binding.root.postDelayed({
@@ -462,6 +488,7 @@ class ClipFeedManager(private val activity: MobilePlayerActivity) {
         val previousPosition = currentPosition
         val clip = clipsList[position]
         val clipUrl = clip.videoUrl ?: clip.clipUrl ?: return
+        resumeTracker.onActiveClipChanged(clip.id)
         
         // Capture last frame from previous position
         if (previousPosition >= 0 && previousPosition != position) {
@@ -484,7 +511,8 @@ class ClipFeedManager(private val activity: MobilePlayerActivity) {
             // Sync mute UI
             viewHolder?.updateMuteIcon(isMuted)
             
-            player.seekTo(0)
+            val resumePos = resumeTracker.consumeForClip(clip.id) ?: 0L
+            player.seekTo(resumePos)
             player.setLooping(false) // Ensure looping is disabled so ENDED state fires for Auto Scroll
             player.play()
             
@@ -853,6 +881,9 @@ class ClipFeedManager(private val activity: MobilePlayerActivity) {
      */
     fun pauseAndHideFeed() {
         if (currentPosition >= 0) {
+            val activeClipId = clipsList.getOrNull(currentPosition)?.id
+            val currentPosMs = getPlayerForPosition(currentPosition)?.second?.position ?: 0L
+            resumeTracker.save(activeClipId, currentPosMs)
             captureLastFrame(currentPosition)
         }
         // Release all 3 feed IVS players while feed is hidden so opening main player/profile
@@ -925,6 +956,7 @@ class ClipFeedManager(private val activity: MobilePlayerActivity) {
     }
     
     fun closeFeed() {
+        resumeTracker.clear()
         releasePlayers()
 
         currentPosition = -1

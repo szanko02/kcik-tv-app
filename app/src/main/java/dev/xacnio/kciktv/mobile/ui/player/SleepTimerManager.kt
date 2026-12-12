@@ -65,6 +65,16 @@ class SleepTimerManager(
     val isActive: Boolean
         get() = deadlineElapsedMs != null
 
+    var isPausedBySleepTimer: Boolean = false
+        private set
+
+    var isClosingAppForSleepTimer: Boolean = false
+        private set
+
+    fun clearSleepTimerPause() {
+        isPausedBySleepTimer = false
+    }
+
     fun getRemainingMs(): Long {
         val deadline = deadlineElapsedMs ?: return 0L
         return SleepTimerPolicy.computeRemainingMs(deadline, SystemClock.elapsedRealtime())
@@ -87,6 +97,8 @@ class SleepTimerManager(
     fun start(minutes: Int) {
         val now = SystemClock.elapsedRealtime()
         val deadline = SleepTimerPolicy.computeDeadlineElapsedMs(now, minutes) ?: return
+        isPausedBySleepTimer = false
+        isClosingAppForSleepTimer = false
         deadlineElapsedMs = deadline
         scheduleRunnables(now, deadline)
         updateUiSurfaces()
@@ -97,6 +109,7 @@ class SleepTimerManager(
     fun extend(minutes: Int = SleepTimerPolicy.EXTEND_MINUTES) {
         val now = SystemClock.elapsedRealtime()
         val newDeadline = SleepTimerPolicy.extendDeadlineElapsedMs(deadlineElapsedMs, now, minutes)
+        isPausedBySleepTimer = false
         deadlineElapsedMs = newDeadline
         scheduleRunnables(now, newDeadline)
         updateUiSurfaces()
@@ -117,14 +130,16 @@ class SleepTimerManager(
      * Re-evaluates the deadline against elapsedRealtime() after screen-on or activity resume,
      * firing immediately if the deadline passed while the CPU was suspended.
      */
-    fun reconcileIfExpired() {
-        val deadline = deadlineElapsedMs ?: return
+    fun reconcileIfExpired(): Boolean {
+        val deadline = deadlineElapsedMs ?: return false
         val now = SystemClock.elapsedRealtime()
-        if (SleepTimerPolicy.isExpired(deadline, now)) {
+        return if (SleepTimerPolicy.isExpired(deadline, now)) {
             onTimerExpired()
+            true
         } else {
             scheduleRunnables(now, deadline)
             updateUiSurfaces()
+            false
         }
     }
 
@@ -285,6 +300,8 @@ class SleepTimerManager(
 
         val actionMode = SleepTimerPolicy.normalizeActionMode(prefs.sleepTimerActionMode)
         if (actionMode == SleepTimerPolicy.ACTION_CLOSE_APP) {
+            isClosingAppForSleepTimer = true
+            isPausedBySleepTimer = false
             activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             activity.stopPlayer()
             activity.chatConnectionManager.disconnect()
@@ -295,9 +312,10 @@ class SleepTimerManager(
                 activity.finishAffinity()
             }
         } else {
+            isPausedBySleepTimer = true
             activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             activity.ivsPlayer?.pause()
-            activity.pauseActiveFeedsIfVisible()
+            activity.pauseActiveFeedsForSleepTimer()
             if (activity.isPlayerBindingReady()) {
                 activity.binding.playPauseButton.setImageResource(R.drawable.ic_play_arrow)
             }

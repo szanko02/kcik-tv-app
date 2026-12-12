@@ -586,6 +586,9 @@ GLOSSARY_BY_KEY: dict[str, str] = {
     "theatre_mode_exit_cd": "Выйти из театрального режима",
     "theatre_mode_fit_toast": "Театральный режим: вписать",
     "theatre_mode_fill_toast": "Театральный режим: заполнить",
+    # Mature Content Settings
+    "setting_hide_mature_warning": "Скрывать предупреждение 18+",
+    "setting_hide_mature_warning_desc": "Пропускать экран подтверждения возраста 18+ в режиме Android TV",
 }
 
 # Idiomatic Russian overrides for <string-array> items keyed by (array_name, 0-based index).

@@ -96,6 +96,7 @@ class ChatDefaultsResetTest {
             "theatre_mode_enabled",
             "auto_pip_enabled",
             "background_audio_enabled",
+            "hide_mature_warning",
             // App / UI / history / battery
             "ui_mode",
             "language",
@@ -149,6 +150,7 @@ class ChatDefaultsResetTest {
             "draw_under_cutout" to false,
             "fullscreen_resize_mode" to "ZOOM",
             "theatre_mode_enabled" to false,
+            "hide_mature_warning" to true,
             "blocked_categories" to setOf("Pools, Hot Tubs & Beaches"),
             "vod_watch_history" to "[{\"videoId\":\"123\"}]"
         )
@@ -168,6 +170,7 @@ class ChatDefaultsResetTest {
         assertEquals(false, store["draw_under_cutout"])
         assertEquals("ZOOM", store["fullscreen_resize_mode"])
         assertEquals(false, store["theatre_mode_enabled"])
+        assertEquals(true, store["hide_mature_warning"])
         assertEquals(setOf("Pools, Hot Tubs & Beaches"), store["blocked_categories"])
         assertEquals("[{\"videoId\":\"123\"}]", store["vod_watch_history"])
     }

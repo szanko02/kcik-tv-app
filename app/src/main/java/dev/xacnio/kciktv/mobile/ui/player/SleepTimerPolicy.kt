@@ -73,4 +73,24 @@ object SleepTimerPolicy {
             String.format(Locale.US, "%02d:%02d", minutes, seconds)
         }
     }
+
+    fun shouldAbortResumeForSleepTimer(
+        isClosingAppForSleepTimer: Boolean,
+        isFinishing: Boolean,
+        isDestroyed: Boolean
+    ): Boolean = isClosingAppForSleepTimer || isFinishing || isDestroyed
+
+    fun shouldAutoPlayMainPlayerOnResume(
+        isPlayerVisible: Boolean,
+        hasStreamUrl: Boolean,
+        isPausedBySleepTimer: Boolean,
+        isClosingAppForSleepTimer: Boolean
+    ): Boolean = isPlayerVisible && hasStreamUrl && !isPausedBySleepTimer && !isClosingAppForSleepTimer
+
+    fun shouldAutoResumeFeedOnResume(
+        isFeedVisible: Boolean,
+        wasPausedByLifecycle: Boolean,
+        isPausedBySleepTimer: Boolean,
+        isClosingAppForSleepTimer: Boolean
+    ): Boolean = isFeedVisible && wasPausedByLifecycle && !isPausedBySleepTimer && !isClosingAppForSleepTimer
 }

@@ -14,6 +14,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
 import android.widget.ScrollView
+import dev.xacnio.kciktv.shared.ui.tv.TvPlaybackAbrPolicy
 import dev.xacnio.kciktv.shared.util.DiagnosticExportManager
 import dev.xacnio.kciktv.shared.util.DiagnosticLogger
 import android.content.pm.PackageManager
@@ -276,6 +277,14 @@ class SettingsPanelManager(
                 prefs.theatreModeEnabled) { isEnabled ->
                 prefs.theatreModeEnabled = isEnabled
                 activity.fullscreenToggleManager.onTheatreModeSettingChanged(isEnabled)
+            }
+
+            // Hide 18+ Mature Content Warning Toggle
+            addToggleSetting(container, R.drawable.ic_visibility,
+                activity.getString(R.string.setting_hide_mature_warning),
+                activity.getString(R.string.setting_hide_mature_warning_desc),
+                prefs.hideMatureWarning) { isEnabled ->
+                prefs.hideMatureWarning = isEnabled
             }
 
             // Player Screen Rotation Mode
@@ -1938,12 +1947,13 @@ class SettingsPanelManager(
     // === Value Getters ===
     
     private fun getQualityLimitValue(): String {
-        return when (prefs.mobileQualityLimit) {
+        return when (TvPlaybackAbrPolicy.canonicalMobileQualityLimit(prefs.mobileQualityLimit)) {
             "none" -> activity.getString(R.string.quality_unlimited)
             "1080p" -> "1080p"
             "720p" -> "720p"
             "480p" -> "480p"
             "360p" -> "360p"
+            "160p" -> "160p"
             else -> activity.getString(R.string.quality_unlimited)
         }
     }
@@ -1988,7 +1998,8 @@ class SettingsPanelManager(
     private fun showQualityLimitDialog() {
         val qualities = arrayOf(activity.getString(R.string.quality_unlimited), "1080p", "720p", "480p", "360p")
         val qualityValues = arrayOf("none", "1080p", "720p", "480p", "360p")
-        val currentIndex = qualityValues.indexOf(prefs.mobileQualityLimit).takeIf { it >= 0 } ?: 0
+        val normalized = TvPlaybackAbrPolicy.canonicalMobileQualityLimit(prefs.mobileQualityLimit)
+        val currentIndex = qualityValues.indexOf(normalized).takeIf { it >= 0 } ?: 0
         
         showThemedAlertDialog(
             AlertDialog.Builder(activity)

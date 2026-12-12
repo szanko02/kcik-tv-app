@@ -1678,4 +1678,8 @@
     <string name="theatre_mode_exit_cd">Exit Theatre Mode</string>
     <string name="theatre_mode_fit_toast">Theatre Mode: Fit</string>
     <string name="theatre_mode_fill_toast">Theatre Mode: Fill</string>
+
+    <!-- Mature Content Settings -->
+    <string name="setting_hide_mature_warning">Hide 18+ content warning</string>
+    <string name="setting_hide_mature_warning_desc">Skip the 18+ age confirmation screen in Android TV mode</string>
 </resources>

@@ -106,4 +106,67 @@ class SleepTimerPolicyTest {
         assertEquals("1:00:00", SleepTimerPolicy.formatRemaining(3_599_001L))
         assertEquals("1:30:05", SleepTimerPolicy.formatRemaining((90 * 60 + 5) * 1000L))
     }
+
+    @Test
+    fun sleepTimerResumeGating_blocksAutoPlayAndFeedResumeWhenPausedOrClosing() {
+        // SLEEP-1: Normal resume without sleep timer -> main player and lifecycle-paused feed resume
+        assertFalse(
+            SleepTimerPolicy.shouldAbortResumeForSleepTimer(
+                isClosingAppForSleepTimer = false,
+                isFinishing = false,
+                isDestroyed = false
+            )
+        )
+        assertTrue(
+            SleepTimerPolicy.shouldAutoPlayMainPlayerOnResume(
+                isPlayerVisible = true,
+                hasStreamUrl = true,
+                isPausedBySleepTimer = false,
+                isClosingAppForSleepTimer = false
+            )
+        )
+        assertTrue(
+            SleepTimerPolicy.shouldAutoResumeFeedOnResume(
+                isFeedVisible = true,
+                wasPausedByLifecycle = true,
+                isPausedBySleepTimer = false,
+                isClosingAppForSleepTimer = false
+            )
+        )
+
+        // SLEEP-1: Timer expired in ACTION_PAUSE -> repeated lock/unlock MUST NOT auto-play main player or feed
+        assertFalse(
+            SleepTimerPolicy.shouldAutoPlayMainPlayerOnResume(
+                isPlayerVisible = true,
+                hasStreamUrl = true,
+                isPausedBySleepTimer = true,
+                isClosingAppForSleepTimer = false
+            )
+        )
+        assertFalse(
+            SleepTimerPolicy.shouldAutoResumeFeedOnResume(
+                isFeedVisible = true,
+                wasPausedByLifecycle = true,
+                isPausedBySleepTimer = true,
+                isClosingAppForSleepTimer = false
+            )
+        )
+
+        // SLEEP-1: Timer expired in ACTION_CLOSE_APP inside onResume() -> abort onResume immediately
+        assertTrue(
+            SleepTimerPolicy.shouldAbortResumeForSleepTimer(
+                isClosingAppForSleepTimer = true,
+                isFinishing = false,
+                isDestroyed = false
+            )
+        )
+        assertFalse(
+            SleepTimerPolicy.shouldAutoPlayMainPlayerOnResume(
+                isPlayerVisible = true,
+                hasStreamUrl = true,
+                isPausedBySleepTimer = false,
+                isClosingAppForSleepTimer = true
+            )
+        )
+    }
 }

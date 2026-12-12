@@ -1188,6 +1188,10 @@ class AppPreferences(private val context: Context) {
         get() = prefs.getBoolean("tv_exit_show_mobile_ui", false)
         set(value) = prefs.edit().putBoolean("tv_exit_show_mobile_ui", value).apply()
 
+    var hideMatureWarning: Boolean
+        get() = prefs.getBoolean("hide_mature_warning", false)
+        set(value) = prefs.edit().putBoolean("hide_mature_warning", value).apply()
+
     // ==================== Notifications & Background Checks ====================
 
     var updateNotifyEnabled: Boolean
@@ -1283,6 +1287,7 @@ class AppPreferences(private val context: Context) {
         out["theatre_mode_enabled"] = theatreModeEnabled
         out["sleep_timer_action_mode"] = sleepTimerActionMode
         out["zap_delay"] = zapDelay
+        out["hide_mature_warning"] = hideMatureWarning
         out["noise_reduction_level"] = noiseReductionLevel
         out["eq_bass_gain"] = eqBassGain
         out["eq_low_mid_gain"] = eqLowMidGain
@@ -1468,6 +1473,7 @@ class AppPreferences(private val context: Context) {
                 "theatre_mode_enabled" -> asBool(rawValue)?.let { theatreModeEnabled = it; applied++ }
                 "sleep_timer_action_mode" -> asStr(rawValue)?.takeIf { it in SleepTimerPolicy.VALID_ACTION_MODES }?.let { sleepTimerActionMode = it; applied++ }
                 "zap_delay" -> asInt(rawValue)?.takeIf { it in 0..5000 }?.let { zapDelay = it; applied++ }
+                "hide_mature_warning" -> asBool(rawValue)?.let { hideMatureWarning = it; applied++ }
                 "noise_reduction_level" -> asInt(rawValue)?.let { noiseReductionLevel = it; applied++ }
                 "eq_bass_gain" -> asFloat(rawValue)?.takeIf { it in -24f..24f }?.let { eqBassGain = it; applied++ }
                 "eq_low_mid_gain" -> asFloat(rawValue)?.takeIf { it in -24f..24f }?.let { eqLowMidGain = it; applied++ }

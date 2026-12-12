@@ -30,6 +30,7 @@ import com.amazonaws.ivs.player.Quality
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
+import dev.xacnio.kciktv.shared.ui.tv.TvPlaybackAbrPolicy
 import dev.xacnio.kciktv.databinding.ActivityMobilePlayerBinding
 import java.nio.ByteBuffer
 import dev.xacnio.kciktv.shared.data.model.ChannelItem
@@ -512,8 +513,8 @@ class PlayerManager(
          val mobileLimitPref = prefs.mobileQualityLimit
 
          val systemLimitHeight = when {
-             forced != null -> forced.replace("p", "").toIntOrNull()
-             isUsingMobileData() && mobileLimitPref != "none" -> mobileLimitPref.replace("p", "").toIntOrNull()
+             forced != null -> TvPlaybackAbrPolicy.parseQualityLimitHeight(forced)
+             isUsingMobileData() -> TvPlaybackAbrPolicy.parseQualityLimitHeight(mobileLimitPref)
              else -> null
          }
 
@@ -546,11 +547,10 @@ class PlayerManager(
              .filter { 
                  // Use short edge for limit comparison to handle Portrait video (9:16) correctly
                  // "360p" should mean 360 short edge (e.g. 640x360 or 360x640)
-                 // If we strictly checked height, 360x640 (Portrait) has height 640 > 360, so it would be filtered out!
-                 val shortEdge = Math.min(it.width, it.height)
-                 shortEdge <= effectiveLimitHeight 
+                 // Exclude 0x0 audio-only renditions from video ceiling selection
+                 it.width > 0 && it.height > 0 && Math.min(it.width, it.height) <= effectiveLimitHeight
              }
-             .maxByOrNull { it.height } // Still pick the highest resolution available within that limit
+             .maxByOrNull { Math.min(it.width, it.height) } // Still pick the highest resolution available within that limit
              ?.let { targetQuality ->
                  if (targetQuality != manualMaxQuality || (ivsPlayer?.quality?.height ?: 0) > effectiveLimitHeight) {
                       manualMaxQuality = targetQuality
@@ -760,7 +760,11 @@ class PlayerManager(
             val cm = activity.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
             val activeNetwork = cm.activeNetwork ?: return false
             val caps = cm.getNetworkCapabilities(activeNetwork) ?: return false
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+            TvPlaybackAbrPolicy.isMeteredMobileOrHotspot(
+                hasCellularTransport = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR),
+                isActiveNetworkMetered = cm.isActiveNetworkMetered,
+                hasNotMeteredCapability = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+            )
         } catch (e: Exception) {
             false
         }

@@ -46,7 +46,9 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
+import android.os.SystemClock
 import com.amazonaws.ivs.player.Cue
 import com.amazonaws.ivs.player.Player
 import com.amazonaws.ivs.player.PlayerException
@@ -150,10 +152,13 @@ import dev.xacnio.kciktv.shared.data.model.ListChannelVideoDetail
 import dev.xacnio.kciktv.shared.data.repository.ChannelListData
 import dev.xacnio.kciktv.shared.data.repository.UpdateReleaseSelector
 import dev.xacnio.kciktv.shared.data.util.PreloadCache
+import dev.xacnio.kciktv.shared.ui.chat.ChatFlushPolicy
 import dev.xacnio.kciktv.shared.ui.theme.AppThemePalette
 import dev.xacnio.kciktv.shared.ui.theme.MaterialYouPalette
 import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
+import dev.xacnio.kciktv.shared.ui.tv.TvMatureGatePolicy
 import dev.xacnio.kciktv.shared.ui.tv.TvModeRoutingPolicy
+import dev.xacnio.kciktv.shared.ui.tv.TvPlaybackAbrPolicy
 import dev.xacnio.kciktv.shared.util.DiagnosticExportManager
 import dev.xacnio.kciktv.shared.util.DiagnosticLogger
 import dev.xacnio.kciktv.shared.util.KickDeepLink
@@ -291,7 +296,11 @@ class PlayerActivity : FragmentActivity() {
     private var isStatsVisible = false
     
     private val hideHandler = Handler(Looper.getMainLooper())
-    private val hideRunnable = Runnable { hideAllOverlays() }
+    private val hideRunnable = Runnable {
+        if (TvMatureGatePolicy.shouldAutoHideInfoOverlay(currentState.name)) {
+            hideAllOverlays()
+        }
+    }
     private val statsHandler = Handler(Looper.getMainLooper())
     
     private enum class MenuState { NONE, INFO, QUICK_MENU, SIDEBAR, DRAWER, LOGIN, QUALITY, SEARCH, MATURE_WARNING, CHANNEL_PROFILE, VOD_CONTROLS }
@@ -323,60 +332,133 @@ class PlayerActivity : FragmentActivity() {
     private val retryDelayMs = 3000L
     private val retryHandler = Handler(Looper.getMainLooper())
     private var isManualQualitySelected = false
+    private var preferredManualQuality: TvPlaybackAbrPolicy.ManualQualityPreference? = null
     private var isMobileQualityLimitApplied = false
-    
+    private var lastAppliedAutoMaxQualityKey: String? = null
+    private var playbackSourceGeneration: Long = 0L
+    private var appliedQualitySourceGeneration: Long = -1L
+    private var pendingChannelSlug: String? = null
+    private var pendingMatureGateSlug: String? = null
+    private var loadedLiveSourceSlug: String? = null
+    private var appliedLiveHighStabilityBuffer: Boolean? = null
+    private var isSessionPromotedToHighStability = false
+    private val recentRebufferTimestampsMs = mutableListOf<Long>()
+    private var isNetworkCallbackRegistered = false
+    private var matureFocusGuardRunnable: Runnable? = null
+
+    private val tvNetworkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            stabilityHandler.post { onActiveNetworkChanged() }
+        }
+
+        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+            stabilityHandler.post { onActiveNetworkChanged() }
+        }
+
+        override fun onLost(network: Network) {
+            stabilityHandler.post { onActiveNetworkChanged() }
+        }
+    }
+
     // Stability Watchdog
     private val stabilityHandler = Handler(Looper.getMainLooper())
-    private var zeroBitrateCount = 0
+    private var consecutiveStallTicks = 0
+    private var lastWatchdogDecodedFrames = -1
+    private var lastWatchdogRenderedFrames = -1
+    private var lastWatchdogPositionMs = -1L
+    private var isStabilityWatchdogRunning = false
     private val stabilityRunnable = object : Runnable {
         override fun run() {
-            if (isVodPlaybackActive()) return
-            val mode = prefs.catchUpMode
+            if (!isStabilityWatchdogRunning || isVodPlaybackActive()) {
+                isStabilityWatchdogRunning = false
+                return
+            }
 
-            
-            // Check Network Change
+            // Re-check network state in case NetworkCallback was unavailable on older OEM builds
             val currentIsMobile = isMobileDataActive()
             if (lastIsMobile != currentIsMobile) {
-                checkAndApplyTrafficLimits(currentIsMobile)
                 lastIsMobile = currentIsMobile
+                checkAndApplyTrafficLimits(currentIsMobile)
+                applyLiveBufferConfigForCurrentSession(allowLowLatencyToggle = false)
             }
-            
+
             val player = ivsPlayer
             if (player != null && player.state == Player.State.PLAYING) {
-                    // IVS Catch-up
-                    if (mode != "off") {
-                        val latency = player.liveLatency
-                        val startThreshold = if (mode == "high") 2500L else 5000L
-                        val stopThreshold = if (mode == "high") 1500L else 2500L
+                val recentRebuffers = TvPlaybackAbrPolicy.pruneAndCountRecentRebuffers(
+                    recentRebufferTimestampsMs,
+                    SystemClock.elapsedRealtime()
+                )
+                val highStability = TvPlaybackAbrPolicy.shouldUseHighStabilityBuffer(
+                    isMeteredHotspot = currentIsMobile,
+                    recentRebufferCount = recentRebuffers
+                ) || isSessionPromotedToHighStability
 
-                        if (latency > startThreshold) {
-                            if (player.playbackRate != 1.1f) {
-                                Log.d("PlayerActivity", "IVS Catch-up ($mode): High Latency ($latency ms). Speeding up.")
-                                player.playbackRate = 1.1f
-                            }
-                        } else if (latency < stopThreshold && latency > 0) {
-                            if (player.playbackRate != 1.0f) {
-                                Log.d("PlayerActivity", "IVS Catch-up ($mode): Latency OK ($latency ms). Normal speed.")
-                                player.playbackRate = 1.0f
-                            }
-                        }
-                    }
+                val bufferHealthMs = (player.bufferedPosition - player.position).coerceAtLeast(0L)
+                val targetRate = TvPlaybackAbrPolicy.computeCatchUpPlaybackRate(
+                    catchUpMode = prefs.catchUpMode,
+                    highStability = highStability,
+                    liveLatencyMs = player.liveLatency,
+                    bufferHealthMs = bufferHealthMs,
+                    currentRate = player.playbackRate
+                )
+                if (abs(player.playbackRate - targetRate) > 0.005f) {
+                    Log.d(
+                        "PlayerActivity",
+                        "IVS Catch-up (${prefs.catchUpMode}, highStability=$highStability): latency=${player.liveLatency}ms buffer=${bufferHealthMs}ms -> ${targetRate}x"
+                    )
+                    player.playbackRate = targetRate
+                }
 
-                    val statsStr = player.statistics.toString()
-                    val bitrate = Regex("bitRate=([\\d.]+)").find(statsStr)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
-                    if (bitrate <= 0) {
-                        zeroBitrateCount++
-                        if (zeroBitrateCount >= 10) {
-                            Log.w("PlayerActivity", "IVS Stability watchdog triggered: 0 bitrate for 10s. Retrying...")
-                            zeroBitrateCount = 0
+                val stats = player.statistics
+                val decoded = stats.decodedFrames
+                val rendered = stats.renderedFrames
+                val posMs = player.position
+
+                if (lastWatchdogDecodedFrames >= 0 && lastWatchdogPositionMs >= 0L) {
+                    val decodedDelta = decoded - lastWatchdogDecodedFrames
+                    val renderedDelta = rendered - lastWatchdogRenderedFrames
+                    val posDelta = posMs - lastWatchdogPositionMs
+
+                    if (TvPlaybackAbrPolicy.isPlaybackFrozenTick(
+                            isPlayingState = true,
+                            decodedFramesDelta = decodedDelta,
+                            renderedFramesDelta = renderedDelta,
+                            positionDeltaMs = posDelta
+                        )
+                    ) {
+                        consecutiveStallTicks++
+                        if (TvPlaybackAbrPolicy.shouldTriggerStallRetry(
+                                isPlayingState = true,
+                                decodedFramesDelta = decodedDelta,
+                                renderedFramesDelta = renderedDelta,
+                                positionDeltaMs = posDelta,
+                                consecutiveStallTicks = consecutiveStallTicks
+                            )
+                        ) {
+                            Log.w(
+                                "PlayerActivity",
+                                "IVS Stability watchdog triggered: frozen frames & playhead for ${consecutiveStallTicks}s. Retrying..."
+                            )
+                            resetWatchdogProgressBaseline()
+                            isSessionPromotedToHighStability = true
                             scheduleRetry()
                             return
                         }
                     } else {
-                        zeroBitrateCount = 0
+                        consecutiveStallTicks = 0
                     }
-                    stabilityHandler.postDelayed(this, 1000L)
                 }
+
+                lastWatchdogDecodedFrames = decoded
+                lastWatchdogRenderedFrames = rendered
+                lastWatchdogPositionMs = posMs
+            } else {
+                resetWatchdogProgressBaseline()
+            }
+
+            if (isStabilityWatchdogRunning && !isVodPlaybackActive()) {
+                stabilityHandler.postDelayed(this, 1000L)
+            }
         }
     }
     private val zapHandler = Handler(Looper.getMainLooper())
@@ -407,6 +489,12 @@ class PlayerActivity : FragmentActivity() {
     private var mockChatSource: dev.xacnio.kciktv.shared.data.mock.MockChatSource? = null
     private val chatHandler = Handler(Looper.getMainLooper())
     private val pendingChatMessages = mutableListOf<ChatMessage>()
+    private var isChatFlushScheduled = false
+    private var lastChatFlushUptimeMs = 0L
+    private val flushChatRunnable = Runnable {
+        isChatFlushScheduled = false
+        flushPendingTvChatMessages()
+    }
     private var chatConnectJob: Job? = null
     private var lastSubscribedSlug: String? = null
     
@@ -1304,6 +1392,9 @@ class PlayerActivity : FragmentActivity() {
         
         if (isInPictureInPictureMode) {
             val wasMatureWarning = currentState == MenuState.MATURE_WARNING
+            cancelMatureFocusGuard()
+            clearPendingTvChatBuffer()
+            setInfoOverlayMarqueeActive(false)
             chatMarginAnimator?.cancel()
             chatMarginAnimator = null
             binding.chatPanel.animate().withEndAction(null).cancel()
@@ -1977,6 +2068,7 @@ class PlayerActivity : FragmentActivity() {
         // Hide only non-menu overlays
         binding.quickMenuOverlay.visibility = View.GONE
         binding.channelInfoOverlay.visibility = View.GONE
+        setInfoOverlayMarqueeActive(false)
         binding.qualityPopup.visibility = View.GONE
         binding.searchPanel.visibility = View.GONE
         binding.errorPanel.visibility = View.GONE
@@ -2005,6 +2097,7 @@ class PlayerActivity : FragmentActivity() {
         }
         
         binding.drawerPanel.postDelayed({
+            if (currentState != MenuState.DRAWER) return@postDelayed
             val target = when (focusType) {
                 "settings" -> binding.btnDrawerSettings
                 "login" -> binding.drawerUserContainer
@@ -3113,7 +3206,8 @@ class PlayerActivity : FragmentActivity() {
             tvVodPlaybackController.stopVod()
             ivsPlayer?.pause()
             ivsPlayer?.playbackRate = 1.0f
-            ivsPlayer?.setRebufferToLive(true)
+            appliedLiveHighStabilityBuffer = null
+            applyLiveBufferConfigForCurrentSession(allowLowLatencyToggle = true)
             if (currentState == MenuState.VOD_CONTROLS) {
                 currentState = MenuState.NONE
             }
@@ -3137,6 +3231,7 @@ class PlayerActivity : FragmentActivity() {
         // Stop live chat WebSocket
         chatConnectJob?.cancel()
         chatConnectJob = null
+        clearPendingTvChatBuffer()
         mockChatSource?.stop()
         mockChatSource = null
         chatWebSocket?.disconnect()
@@ -3189,7 +3284,9 @@ class PlayerActivity : FragmentActivity() {
             isUserPaused = false
             binding.playerView.visibility = View.VISIBLE
             ivsPlayer?.pause()
+            appliedLiveHighStabilityBuffer = null
             ivsPlayer?.setRebufferToLive(false)
+            ivsPlayer?.setLiveLowLatencyEnabled(false)
             ivsPlayer?.playbackRate = 1.0f
 
             val savedResumePos = tvVodPlaybackController.startVod(resolvedVideo, channel)
@@ -3203,6 +3300,7 @@ class PlayerActivity : FragmentActivity() {
             awaitPlayerSurfaceReady()
             if (isFinishing || isDestroyed) return@launch
             DiagnosticLogger.i("TvPlayer", "playVodInTv: loading VOD slug=${channel.slug} videoId=${resolvedVideo.id} resumeMs=$pendingVodResumePos")
+            onNewPlaybackSourceLoading(liveSlug = null)
             ivsPlayer?.load(Uri.parse(playbackSource))
             ivsPlayer?.play()
         }
@@ -3240,20 +3338,14 @@ class PlayerActivity : FragmentActivity() {
         val player = ivsPlayer ?: return
         val quality = player.quality
         val stats = player.statistics
-        
-        val statsStr = stats.toString()
+
         val resolution = "${quality.width}x${quality.height}"
-        
-        fun parseField(key: String): String {
-            return Regex("$key=([\\d.]+)").find(statsStr)?.groupValues?.get(1) ?: "0"
-        }
-        
-        val rawBitrate = parseField("bitRate").toDoubleOrNull() ?: 0.0
+        val rawBitrate = stats.videoBitRate.toDouble()
         val bitrate = String.format("%.2f Mbps", rawBitrate / 1000000.0)
-        val frameRate = parseField("frameRate")
-        val decoded = parseField("decodedFrames").toLongOrNull() ?: 0L
-        val dropped = parseField("droppedFrames").toLongOrNull() ?: 0L
-        val rendered = parseField("renderedFrames").toLongOrNull() ?: 0L
+        val frameRate = stats.frameRate.toString()
+        val decoded = stats.decodedFrames.toLong()
+        val dropped = stats.droppedFrames.toLong()
+        val rendered = stats.renderedFrames.toLong()
         
         val dropPercent = if (decoded > 0) String.format("%.2f%%", (dropped.toDouble() / (decoded + dropped).toDouble()) * 100.0) else "0.00%"
         val latency = String.format("%.2fs", player.liveLatency / 1000.0)
@@ -3298,8 +3390,9 @@ class PlayerActivity : FragmentActivity() {
         // Disable auto-pause when surface visibility changes (for PIP support)
         ivsPlayer = binding.playerView.player
         ivsPlayer?.setAutoQualityMode(true)
-        ivsPlayer?.setRebufferToLive(true) // Crucial for low-latency stability: jumps to live edge instead of buffering
-        ivsPlayer?.playbackRate = 1.0f    // Ensure normal speed by default (IVS auto-adjusts to catch up)
+        ivsPlayer?.playbackRate = 1.0f
+        appliedLiveHighStabilityBuffer = null
+        applyLiveBufferConfigForCurrentSession(allowLowLatencyToggle = true)
         
         ivsPlayer?.addListener(object : Player.Listener() {
             override fun onStateChanged(state: Player.State) {
@@ -3327,9 +3420,10 @@ class PlayerActivity : FragmentActivity() {
                         } catch (_: Exception) {}
                     }
                     
-                    // Check Mobile Data Limit
-                    checkAndApplyTrafficLimits(isMobileDataActive())
-                    lastIsMobile = isMobileDataActive()
+                    // Check Manual Quality / Mobile Data ABR Limit once new source manifest is available
+                    val isMetered = isMobileDataActive()
+                    applyQualityPolicyForCurrentSource(isMetered)
+                    lastIsMobile = isMetered
 
                     hideError()
                     resetRetryCount()
@@ -3360,6 +3454,9 @@ class PlayerActivity : FragmentActivity() {
                     binding.playerView.visibility = View.VISIBLE
                     binding.sidebarLoadingBar.visibility = View.GONE
                     stopStabilityWatchdog()
+                    val isMetered = isMobileDataActive()
+                    applyQualityPolicyForCurrentSource(isMetered)
+                    lastIsMobile = isMetered
                     if (isVodPlaybackActive() && pendingVodResumePos > 0L) {
                         val seekPos = pendingVodResumePos
                         pendingVodResumePos = 0L
@@ -3405,17 +3502,30 @@ class PlayerActivity : FragmentActivity() {
                 scheduleRetry()
             }
             override fun onQualityChanged(quality: Quality) {
-                // Resolution Badge
-                if (quality.height > 0) {
-                    binding.qualityBadge.text = if (quality.height >= 1080) "1080P" 
-                                              else if (quality.height >= 720) "720P"
-                                              else "${quality.height}P"
-                    binding.qualityBadge.visibility = View.VISIBLE
+                // Resolution Badge (deduplicated to avoid redundant layout passes during ABR steps)
+                val qText = TvPlaybackAbrPolicy.formatQualityBadge(quality.width, quality.height)
+                if (qText != null) {
+                    if (binding.qualityBadge.text?.toString() != qText) {
+                        binding.qualityBadge.text = qText
+                    }
+                    if (binding.qualityBadge.visibility != View.VISIBLE) {
+                        binding.qualityBadge.visibility = View.VISIBLE
+                    }
+                } else {
+                    if (binding.qualityBadge.visibility != View.GONE) {
+                        binding.qualityBadge.visibility = View.GONE
+                    }
                 }
-                
+
                 // FPS Badge
-                binding.fpsBadge.text = String.format("%.0f FPS", quality.framerate)
-                binding.fpsBadge.visibility = if (quality.framerate > 0) View.VISIBLE else View.GONE
+                val fpsVisibility = if (quality.framerate > 0 && qText != null) View.VISIBLE else View.GONE
+                val fpsText = String.format("%.0f FPS", quality.framerate)
+                if (binding.fpsBadge.text?.toString() != fpsText) {
+                    binding.fpsBadge.text = fpsText
+                }
+                if (binding.fpsBadge.visibility != fpsVisibility) {
+                    binding.fpsBadge.visibility = fpsVisibility
+                }
             }
             override fun onCue(cue: Cue) {}
             override fun onDurationChanged(duration: Long) {}
@@ -3465,7 +3575,34 @@ class PlayerActivity : FragmentActivity() {
                     }
                 }
             }
-            override fun onRebuffering() {}
+            override fun onRebuffering() {
+                if (isVodPlaybackActive()) return
+                ivsPlayer?.let { player ->
+                    if (player.playbackRate > TvPlaybackAbrPolicy.CATCH_UP_RATE_NORMAL) {
+                        player.playbackRate = TvPlaybackAbrPolicy.CATCH_UP_RATE_NORMAL
+                    }
+                }
+                val nowMs = SystemClock.elapsedRealtime()
+                recentRebufferTimestampsMs.add(nowMs)
+                val recentCount = TvPlaybackAbrPolicy.pruneAndCountRecentRebuffers(
+                    recentRebufferTimestampsMs,
+                    nowMs
+                )
+                if (!isSessionPromotedToHighStability &&
+                    TvPlaybackAbrPolicy.shouldUseHighStabilityBuffer(
+                        isMeteredHotspot = isMobileDataActive(),
+                        recentRebufferCount = recentCount
+                    )
+                ) {
+                    isSessionPromotedToHighStability = true
+                    DiagnosticLogger.i(
+                        "TvPlayer",
+                        "Deferring high-stability buffer settings until next load (recentRebuffers=$recentCount)"
+                    )
+                    // IVS restarts a playing stream if low latency changes. The watchdog already
+                    // respects the session flag. Apply the new buffer profile before the next load.
+                }
+            }
             override fun onSeekCompleted(position: Long) {}
             override fun onVideoSizeChanged(width: Int, height: Int) {}
             override fun onAnalyticsEvent(name: String, properties: String) {}
@@ -3517,9 +3654,9 @@ class PlayerActivity : FragmentActivity() {
                     allChannels.clear()
                     allChannels.addAll(filtered)
                     
-                    // On initial load, prefer the first live non-mature channel if mature warning is not accepted
+                    // On initial load, prefer the first live non-mature channel if mature warning is active
                     currentChannelIndex = 0
-                    if (!isMatureAcceptedForSession) {
+                    if (TvMatureGatePolicy.shouldSkipMatureOnInitialLoad(prefs.hideMatureWarning, isMatureAcceptedForSession)) {
                         val firstLiveNonMature = allChannels.indexOfFirst { it.isLive && !it.isMature }
                         val firstNonMature = allChannels.indexOfFirst { !it.isMature }
                         if (firstLiveNonMature != -1) {
@@ -3536,7 +3673,9 @@ class PlayerActivity : FragmentActivity() {
                 
                     channelSidebarAdapter?.replaceChannels(allChannels, currentChannelIndex, nextCursor != null)
                     playCurrentChannel(useZapDelay = false)
-                    showInfoOverlay() // Show info for the first channel automatically
+                    if (currentState != MenuState.MATURE_WARNING) {
+                        showInfoOverlay() // Show info for the first channel automatically
+                    }
                 } else if (data.nextCursor != null && currentListMode == ListMode.GLOBAL && hopCount < 3) {
                     loadInitialChannels(cursor = data.nextCursor, hopCount = hopCount + 1)
                 } else {
@@ -3603,6 +3742,10 @@ class PlayerActivity : FragmentActivity() {
         if (!isRetry) {
             hideError()
             resetRetryCount()
+            recentRebufferTimestampsMs.clear()
+            isSessionPromotedToHighStability = false
+        } else {
+            isSessionPromotedToHighStability = true
         }
         
         // Reset refresh timer
@@ -3623,15 +3766,29 @@ class PlayerActivity : FragmentActivity() {
             "playCurrentChannel: slug=${channel.slug} live=${channel.isLive} mature=${channel.isMature} zap=$useZapDelay retry=$isRetry"
         )
 
-        // Mature Content Check: stop active stream first before showing overlay
-        if (channel.isMature && !isMatureAcceptedForSession) {
+        // Mature Content Check: pause active stream and cover SurfaceView with black placeholder
+        // without setting playerView = GONE (preserves ANativeWindow Surface for HW decoders like Allwinner H616).
+        if (TvMatureGatePolicy.shouldShowMatureWarning(channel.isMature, prefs.hideMatureWarning, isMatureAcceptedForSession)) {
+            stopStabilityWatchdog()
+            pendingChannelSlug = null
+            pendingMatureGateSlug = channel.slug
             ivsPlayer?.pause()
-            binding.playerView.visibility = View.GONE
-            binding.loadingThumbnailView.visibility = View.GONE
-            showMatureWarning()
+            binding.playerView.visibility = View.VISIBLE
+            Glide.with(this).clear(binding.loadingThumbnailView)
+            binding.loadingThumbnailView.visibility = View.VISIBLE
+            binding.loadingThumbnailView.setImageDrawable(ColorDrawable(Color.BLACK))
+            updateChannelUI(channel)
+            if (useZapDelay) {
+                if (showInfo) showInfoOverlay()
+                zapHandler.postDelayed({ showMatureWarning() }, zapDelayMs)
+            } else {
+                showMatureWarning()
+            }
             return
         }
 
+        pendingMatureGateSlug = null
+        pendingChannelSlug = if (channel.isLive) channel.slug else null
         lastSafeChannelIndex = currentChannelIndex
         isUserPaused = false
         
@@ -3700,6 +3857,11 @@ class PlayerActivity : FragmentActivity() {
                         return@launch
                     }
                     DiagnosticLogger.i("TvPlayer", "playCurrentChannel: loading stream slug=${channel.slug} fromApi=${fetchedUrl != null}")
+                    appliedLiveHighStabilityBuffer = null
+                    applyLiveBufferConfigForCurrentSession(allowLowLatencyToggle = true)
+                    val isMetered = isMobileDataActive()
+                    lastIsMobile = isMetered
+                    onNewPlaybackSourceLoading(liveSlug = channel.slug)
                     ivsPlayer?.pause()
                     ivsPlayer?.load(Uri.parse(resolvedUrl))
                     ivsPlayer?.play()
@@ -3758,11 +3920,10 @@ class PlayerActivity : FragmentActivity() {
         
         // Initialize Quality/FPS badges from current player state
         ivsPlayer?.quality?.let { quality ->
-            binding.qualityBadge.text = if (quality.height >= 1080) "1080P" 
-                                      else if (quality.height >= 720) "720P"
-                                      else "${quality.height}P"
+            val qText = TvPlaybackAbrPolicy.formatQualityBadge(quality.width, quality.height)
+            binding.qualityBadge.text = qText ?: "AUTO"
             binding.fpsBadge.text = String.format("%.0f FPS", quality.framerate)
-            binding.fpsBadge.visibility = if (quality.framerate > 0) View.VISIBLE else View.GONE
+            binding.fpsBadge.visibility = if (quality.framerate > 0 && qText != null) View.VISIBLE else View.GONE
         } ?: run {
             binding.qualityBadge.text = "AUTO"
             binding.fpsBadge.visibility = View.GONE
@@ -3792,10 +3953,8 @@ class PlayerActivity : FragmentActivity() {
         // Start tag scroll marquee if needed
         startTagMarquee()
         
-        // Enable Marquee
-        binding.channelName.isSelected = true
-        binding.streamTitle.isSelected = true
-        binding.categoryName.isSelected = true
+        // Enable Marquee only while info overlay is visible (avoids perpetual Choreographer invalidation on hidden views)
+        setInfoOverlayMarqueeActive(binding.channelInfoOverlay.visibility == View.VISIBLE)
 
         // Initialize uptime from initial channel data if available
         channel.startTimeMillis?.let {
@@ -3882,6 +4041,7 @@ class PlayerActivity : FragmentActivity() {
         }
         
         binding.channelInfoOverlay.visibility = View.VISIBLE
+        setInfoOverlayMarqueeActive(true)
         binding.channelInfoOverlay.translationX = 0f // Reset horizontal translation
         
         if (isAlreadyVisible) {
@@ -3973,7 +4133,9 @@ class PlayerActivity : FragmentActivity() {
                 .alpha(1f)
                 .setDuration(300)
                 .withEndAction {
-                    targetButton?.requestFocus()
+                    if (currentState == MenuState.QUICK_MENU) {
+                        targetButton?.requestFocus()
+                    }
                 }
                 .start()
         } else {
@@ -3994,6 +4156,7 @@ class PlayerActivity : FragmentActivity() {
         // Hide only non-menu overlays
         binding.quickMenuOverlay.visibility = View.GONE
         binding.channelInfoOverlay.visibility = View.GONE
+        setInfoOverlayMarqueeActive(false)
         binding.qualityPopup.visibility = View.GONE
         binding.searchPanel.visibility = View.GONE
         
@@ -4034,11 +4197,13 @@ class PlayerActivity : FragmentActivity() {
             
             if (requestFocus) {
                 post {
+                    if (currentState != MenuState.SIDEBAR) return@post
                     val vh = findViewHolderForAdapterPosition(currentChannelIndex)
                     if (vh != null) {
                         vh.itemView.requestFocus()
                     } else {
                         postDelayed({
+                            if (currentState != MenuState.SIDEBAR) return@postDelayed
                             findViewHolderForAdapterPosition(currentChannelIndex)?.itemView?.requestFocus()
                         }, 50)
                     }
@@ -4114,11 +4279,13 @@ class PlayerActivity : FragmentActivity() {
                     lm.scrollToPositionWithOffset(index, 200)
                     
                     post {
+                        if (currentState != MenuState.SIDEBAR) return@post
                         val holder = findViewHolderForAdapterPosition(index)
                         if (holder != null) {
                             holder.itemView.requestFocus()
                         } else {
                             postDelayed({
+                                if (currentState != MenuState.SIDEBAR) return@postDelayed
                                 findViewHolderForAdapterPosition(index)?.itemView?.requestFocus()
                             }, 50)
                         }
@@ -4132,13 +4299,37 @@ class PlayerActivity : FragmentActivity() {
         }
     }
 
+    private fun setInfoOverlayMarqueeActive(active: Boolean) {
+        if (binding.channelName.isSelected != active) binding.channelName.isSelected = active
+        if (binding.streamTitle.isSelected != active) binding.streamTitle.isSelected = active
+        if (binding.categoryName.isSelected != active) binding.categoryName.isSelected = active
+    }
+
+    private fun cancelMatureFocusGuard() {
+        matureFocusGuardRunnable?.let { hideHandler.removeCallbacks(it) }
+        matureFocusGuardRunnable = null
+    }
+
     private fun dismissMatureWarningAndRestoreSafeChannel() {
+        cancelMatureFocusGuard()
+        binding.matureWarningOverlay.animate().withEndAction(null).cancel()
         binding.matureWarningOverlay.visibility = View.GONE
+        binding.playerContainer.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+        currentState = MenuState.NONE
+        val skipMature = TvMatureGatePolicy.shouldSkipMatureOnInitialLoad(
+            prefs.hideMatureWarning,
+            isMatureAcceptedForSession
+        )
         val restored = lastSafeChannelIndex.takeIf {
-            it in allChannels.indices && !allChannels[it].isMature
-        } ?: allChannels.indexOfFirst { !it.isMature }
+            it in allChannels.indices && (!skipMature || !allChannels[it].isMature)
+        } ?: allChannels.indexOfFirst { it.isLive && (!skipMature || !it.isMature) }
+            .takeIf { it >= 0 }
+            ?: allChannels.indexOfFirst { !skipMature || !it.isMature }
         currentChannelIndex = if (restored >= 0) restored else -1
         channelSidebarAdapter?.setCurrentIndex(currentChannelIndex)
+        if (currentChannelIndex in allChannels.indices) {
+            playCurrentChannel(useZapDelay = false, showInfo = false)
+        }
         showChannelSidebar()
     }
 
@@ -4160,27 +4351,65 @@ class PlayerActivity : FragmentActivity() {
 
 
     private fun showMatureWarning() {
+        hideHandler.removeCallbacks(hideRunnable)
+        cancelMatureFocusGuard()
         hideAllOverlays()
+        // Force-cancel any ongoing hide fade animations so no stale view/withEndAction steals focus
+        listOf(
+            binding.sidebarMenu,
+            binding.quickMenuOverlay,
+            binding.drawerPanel,
+            binding.qualityPopup,
+            binding.channelInfoOverlay,
+            binding.menuScrim
+        ).forEach { overlay ->
+            overlay.animate().withEndAction(null).cancel()
+            overlay.visibility = View.GONE
+        }
+        setInfoOverlayMarqueeActive(false)
+        binding.playerContainer.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        binding.btnMatureAccept.isFocusable = true
+        binding.btnMatureAccept.isFocusableInTouchMode = false
+        binding.btnMatureExit.isFocusable = true
+        binding.btnMatureExit.isFocusableInTouchMode = false
+
+        binding.matureWarningOverlay.animate().withEndAction(null).cancel()
         binding.matureWarningOverlay.visibility = View.VISIBLE
         currentState = MenuState.MATURE_WARNING
-        
+
         if (prefs.animationsEnabled) {
             binding.matureWarningOverlay.alpha = 0f
-            binding.matureWarningOverlay.animate().alpha(1f).setDuration(400).start()
+            binding.matureWarningOverlay.animate().alpha(1f).setDuration(300).start()
         } else {
             binding.matureWarningOverlay.alpha = 1f
         }
-        
+
         binding.btnMatureAccept.requestFocus()
+        binding.matureWarningOverlay.post {
+            if (currentState == MenuState.MATURE_WARNING) {
+                binding.btnMatureAccept.requestFocus()
+            }
+        }
+        val guard = Runnable {
+            matureFocusGuardRunnable = null
+            if (currentState == MenuState.MATURE_WARNING && binding.matureWarningOverlay.findFocus() == null) {
+                binding.btnMatureAccept.requestFocus()
+            }
+        }
+        matureFocusGuardRunnable = guard
+        hideHandler.postDelayed(guard, 320L)
     }
 
     internal fun hideAllOverlays() {
+        cancelMatureFocusGuard()
+        setInfoOverlayMarqueeActive(false)
         val profileVisible = ::tvChannelProfileOverlay.isInitialized && tvChannelProfileOverlay.isVisible
         val vodControlsVisible = ::tvVodPlaybackController.isInitialized && tvVodPlaybackController.isControlsVisible
         if (currentState == MenuState.NONE && !profileVisible && !vodControlsVisible) {
             sidebarContext = ""
             tagScrollAnimator?.cancel()
             binding.tagScrollView.scrollTo(0, 0)
+            binding.playerContainer.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
             return
         }
         
@@ -4270,13 +4499,26 @@ class PlayerActivity : FragmentActivity() {
             adapter = GenericSelectionAdapter(items, accentColor) { item ->
                 if (item.id == "auto") {
                     isManualQualitySelected = false
+                    preferredManualQuality = null
                     isMobileQualityLimitApplied = false
+                    lastAppliedAutoMaxQualityKey = null
+                    appliedQualitySourceGeneration = -1L
+                    ivsPlayer?.setAutoMaxQuality(null)
                     ivsPlayer?.setAutoQualityMode(true)
+                    applyQualityPolicyForCurrentSource(isMobileDataActive(), forceReapply = true)
                     DiagnosticLogger.i("TvPlayer", "Quality set to Auto")
                 } else {
                     (item.payload as? Quality)?.let { quality ->
                         isManualQualitySelected = true
+                        preferredManualQuality = TvPlaybackAbrPolicy.ManualQualityPreference(
+                            name = quality.name,
+                            shortEdge = TvPlaybackAbrPolicy.qualityShortEdge(quality.width, quality.height),
+                            framerate = quality.framerate
+                        )
                         isMobileQualityLimitApplied = false
+                        lastAppliedAutoMaxQualityKey = null
+                        appliedQualitySourceGeneration = playbackSourceGeneration
+                        ivsPlayer?.setAutoMaxQuality(null)
                         ivsPlayer?.setAutoQualityMode(false)
                         ivsPlayer?.setQuality(quality)
                         DiagnosticLogger.i("TvPlayer", "Manual quality selected: ${quality.name} (${quality.width}x${quality.height}@${quality.framerate})")
@@ -4556,7 +4798,13 @@ class PlayerActivity : FragmentActivity() {
 
             SelectionItem("catch_up", getString(R.string.setting_catch_up)),
             SelectionItem("mobile_quality", getString(R.string.setting_mobile_quality)),
-            SelectionItem("zap", getString(R.string.setting_zap_delay))
+            SelectionItem("zap", getString(R.string.setting_zap_delay)),
+            SelectionItem(
+                "hide_mature_warning",
+                getString(R.string.setting_hide_mature_warning),
+                isSelected = prefs.hideMatureWarning,
+                showCheckbox = true
+            )
         )
         
         if (!isTvDevice()) {
@@ -4570,6 +4818,20 @@ class PlayerActivity : FragmentActivity() {
                 "catch_up" -> { lastSubSettingsFocusId = null; showCatchUpSidebar() }
                 "mobile_quality" -> { lastSubSettingsFocusId = null; showMobileQualitySidebar() }
                 "zap" -> { lastSubSettingsFocusId = null; showZapDelaySidebar() }
+                "hide_mature_warning" -> {
+                    prefs.hideMatureWarning = !prefs.hideMatureWarning
+                    (binding.sidebarRecyclerView.adapter as? GenericSelectionAdapter)
+                        ?.toggleItemSelection("hide_mature_warning")
+                    if (prefs.hideMatureWarning &&
+                        (currentState == MenuState.MATURE_WARNING || binding.matureWarningOverlay.visibility == View.VISIBLE)
+                    ) {
+                        cancelMatureFocusGuard()
+                        binding.matureWarningOverlay.animate().withEndAction(null).cancel()
+                        binding.matureWarningOverlay.visibility = View.GONE
+                        binding.playerContainer.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+                        playCurrentChannel(useZapDelay = false, showInfo = false)
+                    }
+                }
                 "background" -> { lastSubSettingsFocusId = null; showBackgroundAudioSidebar() }
                 "auto_pip" -> { lastSubSettingsFocusId = null; showAutoPipSidebar() }
             }
@@ -4577,17 +4839,18 @@ class PlayerActivity : FragmentActivity() {
     }
 
     private fun showMobileQualitySidebar() {
-        val current = prefs.mobileQualityLimit
+        val currentHeight = TvPlaybackAbrPolicy.parseQualityLimitHeight(prefs.mobileQualityLimit)
         val items = listOf(
-            SelectionItem("none", getString(R.string.quality_unlimited), isSelected = current == "none"),
-            SelectionItem("1080", "1080p", isSelected = current == "1080"),
-            SelectionItem("720", "720p", isSelected = current == "720"),
-            SelectionItem("480", "480p", isSelected = current == "480"),
-            SelectionItem("360", "360p", isSelected = current == "360")
+            SelectionItem("none", getString(R.string.quality_unlimited), isSelected = currentHeight == null),
+            SelectionItem("1080p", "1080p", isSelected = currentHeight == 1080),
+            SelectionItem("720p", "720p", isSelected = currentHeight == 720),
+            SelectionItem("480p", "480p", isSelected = currentHeight == 480),
+            SelectionItem("360p", "360p", isSelected = currentHeight == 360)
         )
         
         showSidebar(getString(R.string.sidebar_title_mobile_quality), items, "settings_sub") { item ->
             prefs.mobileQualityLimit = item.id
+            checkAndApplyTrafficLimits(isMobileDataActive())
             showMobileQualitySidebar()
         }
     }
@@ -5443,6 +5706,11 @@ class PlayerActivity : FragmentActivity() {
         tagScrollAnimator?.cancel()
         tagScrollAnimator = null
 
+        cancelMatureFocusGuard()
+        clearPendingTvChatBuffer()
+        unregisterTvNetworkCallback()
+        stopStabilityWatchdog()
+
         hideHandler.removeCallbacksAndMessages(null)
         channelInputHandler.removeCallbacksAndMessages(null)
         powerSavingHandler.removeCallbacksAndMessages(null)
@@ -5690,8 +5958,61 @@ class PlayerActivity : FragmentActivity() {
             return true
         }
 
+        // Dedicated D-pad focus trap & zap escape for the 18+ Mature Warning overlay
+        if (currentState == MenuState.MATURE_WARNING) {
+            return when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    binding.btnMatureAccept.requestFocus()
+                    true
+                }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    binding.btnMatureExit.requestFocus()
+                    true
+                }
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (!binding.btnMatureAccept.hasFocus() && !binding.btnMatureExit.hasFocus()) {
+                        binding.btnMatureAccept.requestFocus()
+                    }
+                    true
+                }
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                    if ((event?.repeatCount ?: 0) == 0) {
+                        val targetBtn = if (binding.btnMatureExit.hasFocus()) {
+                            binding.btnMatureExit
+                        } else {
+                            binding.btnMatureAccept
+                        }
+                        targetBtn.performClick()
+                    }
+                    true
+                }
+                KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                    val targetIdx = resolveAdjacentChannelIndex(forward = true)
+                    if (TvMatureGatePolicy.canZapFromMatureWarning(targetIdx, currentChannelIndex, isVodPlaybackActive())) {
+                        hideAllOverlays()
+                        currentChannelIndex = targetIdx!!
+                        playCurrentChannel(useZapDelay = true)
+                    }
+                    true
+                }
+                KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                    val targetIdx = resolveAdjacentChannelIndex(forward = false)
+                    if (TvMatureGatePolicy.canZapFromMatureWarning(targetIdx, currentChannelIndex, isVodPlaybackActive())) {
+                        hideAllOverlays()
+                        currentChannelIndex = targetIdx!!
+                        playCurrentChannel(useZapDelay = true)
+                    }
+                    true
+                }
+                KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE -> {
+                    super.onKeyDown(keyCode, event)
+                }
+                else -> true
+            }
+        }
+
         // Isolate Drawer, Login, and Quality states from global interactions
-        if (currentState == MenuState.DRAWER || currentState == MenuState.LOGIN || currentState == MenuState.QUALITY || currentState == MenuState.SEARCH || currentState == MenuState.MATURE_WARNING) {
+        if (currentState == MenuState.DRAWER || currentState == MenuState.LOGIN || currentState == MenuState.QUALITY || currentState == MenuState.SEARCH) {
             when (keyCode) {
                 KeyEvent.KEYCODE_MENU -> {
                     if (currentState == MenuState.DRAWER) {
@@ -5766,7 +6087,6 @@ class PlayerActivity : FragmentActivity() {
                         MenuState.LOGIN -> binding.loginPanel
                         MenuState.QUALITY -> binding.qualityPopup
                         MenuState.SEARCH -> binding.searchPanel
-                        MenuState.MATURE_WARNING -> binding.matureWarningOverlay
                         else -> binding.root
                     }
                     val focused = root.findFocus()
@@ -6089,45 +6409,40 @@ class PlayerActivity : FragmentActivity() {
         return super.onGenericMotionEvent(event)
     }
 
-    private fun nextChannel() {
-        if (currentListMode == ListMode.SEARCH || allChannels.isEmpty()) return
+    private fun resolveAdjacentChannelIndex(forward: Boolean): Int? {
+        if (currentListMode == ListMode.SEARCH || allChannels.isEmpty()) return null
         val hasLive = allChannels.any { it.isLive }
         var candidate = currentChannelIndex
-        var nextIdx: Int? = null
         for (step in 0 until allChannels.size) {
-            candidate = TvModeRoutingPolicy.nextChannelIndex(
-                currentIndex = candidate,
-                channelCount = allChannels.size,
-                isSearchMode = false
-            ) ?: return
+            candidate = if (forward) {
+                TvModeRoutingPolicy.nextChannelIndex(
+                    currentIndex = candidate,
+                    channelCount = allChannels.size,
+                    isSearchMode = false
+                )
+            } else {
+                TvModeRoutingPolicy.previousChannelIndex(
+                    currentIndex = candidate,
+                    channelCount = allChannels.size,
+                    isSearchMode = false
+                )
+            } ?: return null
             if (!hasLive || allChannels[candidate].isLive) {
-                nextIdx = candidate
-                break
+                return candidate
             }
         }
-        val resolvedIdx = nextIdx ?: return
+        return null
+    }
+
+    private fun nextChannel() {
+        val resolvedIdx = resolveAdjacentChannelIndex(forward = true) ?: return
         if (resolvedIdx == currentChannelIndex && !isVodPlaybackActive()) return
         currentChannelIndex = resolvedIdx
         playCurrentChannel(useZapDelay = true)
     }
 
     private fun previousChannel() {
-        if (currentListMode == ListMode.SEARCH || allChannels.isEmpty()) return
-        val hasLive = allChannels.any { it.isLive }
-        var candidate = currentChannelIndex
-        var prevIdx: Int? = null
-        for (step in 0 until allChannels.size) {
-            candidate = TvModeRoutingPolicy.previousChannelIndex(
-                currentIndex = candidate,
-                channelCount = allChannels.size,
-                isSearchMode = false
-            ) ?: return
-            if (!hasLive || allChannels[candidate].isLive) {
-                prevIdx = candidate
-                break
-            }
-        }
-        val resolvedIdx = prevIdx ?: return
+        val resolvedIdx = resolveAdjacentChannelIndex(forward = false) ?: return
         if (resolvedIdx == currentChannelIndex && !isVodPlaybackActive()) return
         currentChannelIndex = resolvedIdx
         playCurrentChannel(useZapDelay = true)
@@ -6164,8 +6479,8 @@ class PlayerActivity : FragmentActivity() {
                     streamCreatedAtMillis = parseIsoDate(dateStr)
                 }
 
-                // Re-enable Marquee
-                binding.streamTitle.isSelected = true
+                // Re-enable Marquee only when info overlay is currently visible
+                binding.streamTitle.isSelected = binding.channelInfoOverlay.visibility == View.VISIBLE
             }
         }
     }
@@ -6215,8 +6530,16 @@ class PlayerActivity : FragmentActivity() {
                         binding.categoryName.text = currentChannel.categoryName ?: getString(R.string.live_stream)
                         binding.channelNumber.text = String.format("%02d", currentChannelIndex + 1)
                     } else {
-                        // Find first safe channel (non-mature)
-                        val safeIndex = allChannels.indexOfFirst { !it.isMature }
+                        // Find first safe channel (respecting hideMatureWarning & session acceptance)
+                        val skipMature = TvMatureGatePolicy.shouldSkipMatureOnInitialLoad(
+                            prefs.hideMatureWarning,
+                            isMatureAcceptedForSession
+                        )
+                        val safeIndex = if (skipMature) {
+                            allChannels.indexOfFirst { !it.isMature }
+                        } else {
+                            allChannels.indexOfFirst { it.isLive }
+                        }
                         currentChannelIndex = if (safeIndex != -1) safeIndex else 0
                         
                         if (allChannels.isNotEmpty()) {
@@ -6551,6 +6874,7 @@ class PlayerActivity : FragmentActivity() {
         binding.chatPanel.animate().withEndAction(null).cancel()
 
         isChatVisible = false
+        clearPendingTvChatBuffer()
         
         // Unsubscribe from chat to save data, but keep connection for channel events
         chatWebSocket?.unsubscribeFromChat()
@@ -6604,6 +6928,7 @@ class PlayerActivity : FragmentActivity() {
         // If slug changed, disconnect WebSocket completely and clear messages
         if (slugChanged) {
             Log.d("PlayerActivity", "Slug changed - disconnecting WebSocket and clearing messages")
+            clearPendingTvChatBuffer()
             mockChatSource?.stop()
             mockChatSource = null
             chatWebSocket?.disconnect()
@@ -6697,12 +7022,61 @@ class PlayerActivity : FragmentActivity() {
         }
     }
     
+    private fun clearPendingTvChatBuffer() {
+        chatHandler.removeCallbacks(flushChatRunnable)
+        isChatFlushScheduled = false
+        synchronized(pendingChatMessages) {
+            pendingChatMessages.clear()
+        }
+    }
+
+    private fun enqueueTvChatMessage(message: ChatMessage) {
+        if (!isChatVisible || isPipMode) return
+        synchronized(pendingChatMessages) {
+            pendingChatMessages.add(message)
+            if (pendingChatMessages.size > 120) {
+                pendingChatMessages.subList(0, pendingChatMessages.size - 120).clear()
+            }
+        }
+        if (!isChatFlushScheduled) {
+            val intervalMs = maxOf(
+                ChatFlushPolicy.DEFAULT_REFRESH_RATE_MS,
+                ChatFlushPolicy.normalizeRefreshRateMs(prefs.chatRefreshRate)
+            )
+            val delayMs = ChatFlushPolicy.computeNextFlushDelayMs(
+                effectiveIntervalMs = intervalMs,
+                nowMs = SystemClock.uptimeMillis(),
+                lastFlushMs = lastChatFlushUptimeMs
+            )
+            isChatFlushScheduled = true
+            chatHandler.postDelayed(flushChatRunnable, delayMs)
+        }
+    }
+
+    private fun flushPendingTvChatMessages() {
+        if (!isChatVisible || isPipMode) {
+            synchronized(pendingChatMessages) { pendingChatMessages.clear() }
+            return
+        }
+        val batch = synchronized(pendingChatMessages) {
+            if (pendingChatMessages.isEmpty()) return
+            val copy = ArrayList(pendingChatMessages)
+            pendingChatMessages.clear()
+            copy
+        }
+        lastChatFlushUptimeMs = SystemClock.uptimeMillis()
+        chatAdapter?.addMessages(batch, onCommit = {
+            if (isChatVisible && !isPipMode) {
+                val count = chatAdapter?.itemCount ?: 0
+                if (count > 0) {
+                    binding.chatRecyclerView.scrollToPosition(count - 1)
+                }
+            }
+        })
+    }
+
     private fun addChatMessage(message: ChatMessage) {
-        chatAdapter?.addMessages(listOf(message))
-        // Scroll to bottom
-        chatHandler.postDelayed({
-            binding.chatRecyclerView.scrollToPosition(chatAdapter?.itemCount?.minus(1) ?: 0)
-        }, 50)
+        enqueueTvChatMessage(message)
     }
     
     private fun updateChatConnectionIndicator() {
@@ -6716,6 +7090,7 @@ class PlayerActivity : FragmentActivity() {
     
     override fun onResume() { 
         super.onResume()
+        registerTvNetworkCallback()
         resumePendingApkInstallIfAllowed()
         // Restore high quality when returning to foreground (service keeps running)
         setPowerSavingPlayback(false)
@@ -6723,8 +7098,36 @@ class PlayerActivity : FragmentActivity() {
         if (isPipMode) {
             return
         }
-        if (currentState != MenuState.MATURE_WARNING && !isUserPaused && (isVodPlaybackActive() || allChannels.getOrNull(currentChannelIndex)?.isLive == true)) {
-            ivsPlayer?.play()
+        val selectedChannel = allChannels.getOrNull(currentChannelIndex)
+        when (
+            TvMatureGatePolicy.resolveResumePlaybackAction(
+                isVodPlaybackActive = isVodPlaybackActive(),
+                isMatureWarningVisible = currentState == MenuState.MATURE_WARNING,
+                isUserPaused = isUserPaused,
+                selectedChannelSlug = selectedChannel?.slug,
+                selectedChannelIsLive = selectedChannel?.isLive == true,
+                selectedChannelIsMature = selectedChannel?.isMature == true,
+                hideMatureWarningPref = prefs.hideMatureWarning,
+                isMatureAcceptedForSession = isMatureAcceptedForSession,
+                loadedLiveSourceSlug = loadedLiveSourceSlug,
+                pendingChannelSlug = pendingChannelSlug,
+                pendingMatureGateSlug = pendingMatureGateSlug
+            )
+        ) {
+            TvMatureGatePolicy.ResumePlaybackAction.SHOW_MATURE_WARNING -> {
+                ivsPlayer?.pause()
+                binding.playerView.visibility = View.VISIBLE
+                binding.loadingThumbnailView.visibility = View.VISIBLE
+                binding.loadingThumbnailView.setImageDrawable(ColorDrawable(Color.BLACK))
+                showMatureWarning()
+            }
+            TvMatureGatePolicy.ResumePlaybackAction.LOAD_SELECTED_CHANNEL -> {
+                playCurrentChannel(useZapDelay = false, showInfo = true)
+            }
+            TvMatureGatePolicy.ResumePlaybackAction.RESUME_LOADED_PLAYER -> {
+                ivsPlayer?.play()
+            }
+            TvMatureGatePolicy.ResumePlaybackAction.NONE -> Unit
         }
         startRefreshTimer()
         // Reconnect chat if it was visible
@@ -6792,16 +7195,25 @@ class PlayerActivity : FragmentActivity() {
         }
     }
 
+    private fun resetWatchdogProgressBaseline() {
+        consecutiveStallTicks = 0
+        lastWatchdogDecodedFrames = -1
+        lastWatchdogRenderedFrames = -1
+        lastWatchdogPositionMs = -1L
+    }
+
     private fun startStabilityWatchdog() {
         if (isVodPlaybackActive()) return
         stabilityHandler.removeCallbacks(stabilityRunnable)
-        zeroBitrateCount = 0
+        resetWatchdogProgressBaseline()
+        isStabilityWatchdogRunning = true
         stabilityHandler.postDelayed(stabilityRunnable, 5000L) // Wait 5s before first check
     }
 
     private fun stopStabilityWatchdog() {
+        isStabilityWatchdogRunning = false
         stabilityHandler.removeCallbacks(stabilityRunnable)
-        zeroBitrateCount = 0
+        resetWatchdogProgressBaseline()
     }
 
     private fun getStreamLanguages(): List<Pair<String, String>> {
@@ -7092,6 +7504,10 @@ class PlayerActivity : FragmentActivity() {
 
             refreshHandler.removeCallbacksAndMessages(null)
             stopRecoveryPolling()
+            stopStabilityWatchdog()
+            unregisterTvNetworkCallback()
+            clearPendingTvChatBuffer()
+            setInfoOverlayMarqueeActive(false)
             stabilityHandler.removeCallbacksAndMessages(null)
             statsHandler.removeCallbacksAndMessages(null)
             uptimeHandler.removeCallbacksAndMessages(null)
@@ -7122,54 +7538,219 @@ class PlayerActivity : FragmentActivity() {
     private fun stopRecoveryPolling() {
         recoveryHandler.removeCallbacks(recoveryRunnable)
     }
+    private fun registerTvNetworkCallback() {
+        if (isNetworkCallbackRegistered || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            cm.registerDefaultNetworkCallback(tvNetworkCallback)
+            isNetworkCallbackRegistered = true
+        } catch (e: Exception) {
+            Log.w(TAG, "registerDefaultNetworkCallback failed: ${e.message}")
+        }
+    }
+
+    private fun unregisterTvNetworkCallback() {
+        if (!isNetworkCallbackRegistered) return
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            cm.unregisterNetworkCallback(tvNetworkCallback)
+        } catch (_: Exception) {
+        } finally {
+            isNetworkCallbackRegistered = false
+        }
+    }
+
+    private fun onNewPlaybackSourceLoading(liveSlug: String?) {
+        playbackSourceGeneration++
+        appliedQualitySourceGeneration = -1L
+        lastAppliedAutoMaxQualityKey = null
+        isMobileQualityLimitApplied = false
+        loadedLiveSourceSlug = liveSlug
+        if (liveSlug != null) {
+            pendingChannelSlug = null
+            pendingMatureGateSlug = null
+        }
+    }
+
+    private fun onActiveNetworkChanged() {
+        if (isFinishing || isDestroyed) return
+        val currentIsMobile = isMobileDataActive()
+        if (lastIsMobile == currentIsMobile) return
+        lastIsMobile = currentIsMobile
+        DiagnosticLogger.i("TvPlayer", "Active network metered/mobile changed -> $currentIsMobile")
+        applyQualityPolicyForCurrentSource(currentIsMobile)
+        if (!isVodPlaybackActive()) {
+            applyLiveBufferConfigForCurrentSession(allowLowLatencyToggle = false)
+        }
+    }
+
+    private fun applyLiveBufferConfigForCurrentSession(allowLowLatencyToggle: Boolean) {
+        if (isVodPlaybackActive()) return
+        val player = ivsPlayer ?: return
+        val recentRebuffers = TvPlaybackAbrPolicy.pruneAndCountRecentRebuffers(
+            recentRebufferTimestampsMs,
+            SystemClock.elapsedRealtime()
+        )
+        val highStability = isSessionPromotedToHighStability || TvPlaybackAbrPolicy.shouldUseHighStabilityBuffer(
+            isMeteredHotspot = isMobileDataActive(),
+            recentRebufferCount = recentRebuffers
+        )
+        val config = TvPlaybackAbrPolicy.resolveLiveBufferConfig(highStability)
+        val modeChanged = appliedLiveHighStabilityBuffer != highStability
+
+        player.setRebufferToLive(config.rebufferToLive)
+        player.setNetworkRecoveryMode(
+            if (config.resumeNetworkRecovery) Player.NetworkRecoveryMode.RESUME
+            else Player.NetworkRecoveryMode.NONE
+        )
+
+        if (modeChanged) {
+            player.setInitialBufferDuration(config.initialBufferDurationMs)
+            if (allowLowLatencyToggle) {
+                player.setLiveLowLatencyEnabled(config.liveLowLatencyEnabled)
+                appliedLiveHighStabilityBuffer = highStability
+                DiagnosticLogger.i(
+                    "TvPlayer",
+                    "Applied live buffer config: highStability=$highStability lowLatency=${config.liveLowLatencyEnabled} initialBufferMs=${config.initialBufferDurationMs} rebufferToLive=${config.rebufferToLive}"
+                )
+            }
+            if (highStability && player.playbackRate > TvPlaybackAbrPolicy.CATCH_UP_RATE_NORMAL) {
+                player.playbackRate = TvPlaybackAbrPolicy.CATCH_UP_RATE_NORMAL
+            }
+        }
+    }
+
     private fun isMobileDataActive(): Boolean {
         return try {
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
             val activeNetwork = cm.activeNetwork ?: return false
             val caps = cm.getNetworkCapabilities(activeNetwork) ?: return false
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+            TvPlaybackAbrPolicy.isMeteredMobileOrHotspot(
+                hasCellularTransport = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR),
+                isActiveNetworkMetered = cm.isActiveNetworkMetered,
+                hasNotMeteredCapability = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+            )
         } catch (e: Exception) {
             false
         }
     }
-    
-    private fun checkAndApplyTrafficLimits(isMobile: Boolean) {
-        val limitStr = prefs.mobileQualityLimit
-        
-        // If not mobile OR limit is "none", only restore Auto if a mobile traffic limit was previously applied.
-        // Never overwrite a user's manual quality selection (e.g. 1080p on Android TV).
-        if (!isMobile || limitStr == "none") {
-            if (isMobileQualityLimitApplied && !isManualQualitySelected) {
+
+    private fun applyQualityPolicyForCurrentSource(isMobile: Boolean, forceReapply: Boolean = false) {
+        val player = ivsPlayer ?: return
+        val qualities = player.qualities?.toList().orEmpty()
+
+        // Respect explicit manual quality selection by the user (v2.6.4 invariant):
+        // keep manual quality across network changes, and reapply on retry/new source manifest.
+        if (isManualQualitySelected) {
+            if (!forceReapply && appliedQualitySourceGeneration == playbackSourceGeneration) {
+                return
+            }
+            if (qualities.isEmpty()) return
+            val pref = preferredManualQuality
+            val matchedQuality = if (pref != null) {
+                val candidates = qualities.map {
+                    TvPlaybackAbrPolicy.QualityCandidate(it.name, it.width, it.height, it.bitrate, it.framerate)
+                }
+                val resolved = TvPlaybackAbrPolicy.resolveManualQuality(candidates, pref)
+                resolved?.let { target ->
+                    qualities.firstOrNull {
+                        it.name == target.name &&
+                            it.width == target.width &&
+                            it.height == target.height &&
+                            it.bitrate == target.bitrate &&
+                            it.framerate == target.framerate
+                    }
+                }
+            } else {
+                null
+            }
+
+            if (matchedQuality != null) {
+                player.setAutoMaxQuality(null)
+                player.setAutoQualityMode(false)
+                player.setQuality(matchedQuality)
                 isMobileQualityLimitApplied = false
-                if (ivsPlayer?.isAutoQualityMode == false) {
-                    Log.d("PlayerActivity", "Network Changed to WiFi/Unlimited: Enabling Auto Quality")
-                    ivsPlayer?.setAutoQualityMode(true)
+                lastAppliedAutoMaxQualityKey = null
+                appliedQualitySourceGeneration = playbackSourceGeneration
+                DiagnosticLogger.i("TvPlayer", "Reapplied manual quality for source gen=$playbackSourceGeneration: ${matchedQuality.name}")
+                return
+            }
+
+            // Requested manual rendition does not exist on the new source: cleanly fall back to Auto.
+            DiagnosticLogger.i("TvPlayer", "Manual quality '${pref?.name}' unavailable on source gen=$playbackSourceGeneration; falling back to Auto")
+            isManualQualitySelected = false
+            preferredManualQuality = null
+            player.setAutoMaxQuality(null)
+            player.setAutoQualityMode(true)
+        }
+
+        checkAndApplyTrafficLimits(isMobile, forceReapply)
+    }
+
+    private fun checkAndApplyTrafficLimits(isMobile: Boolean, forceReapply: Boolean = false) {
+        val player = ivsPlayer ?: return
+        val limitHeight = TvPlaybackAbrPolicy.parseQualityLimitHeight(prefs.mobileQualityLimit)
+
+        // Respect explicit manual quality selection by the user (v2.6.4 invariant)
+        if (isManualQualitySelected) return
+
+        // If not metered/mobile OR limit is unlimited, clear any ABR ceiling we previously applied.
+        if (!isMobile || limitHeight == null) {
+            if (isMobileQualityLimitApplied || lastAppliedAutoMaxQualityKey != null || !player.isAutoQualityMode) {
+                isMobileQualityLimitApplied = false
+                lastAppliedAutoMaxQualityKey = null
+                player.setAutoMaxQuality(null)
+                if (!player.isAutoQualityMode) {
+                    Log.d("PlayerActivity", "Network WiFi/Unlimited: Restoring Auto Quality")
+                    player.setAutoQualityMode(true)
                 }
             }
+            appliedQualitySourceGeneration = playbackSourceGeneration
             return
         }
 
-        // Respect explicit manual quality selection by the user
-        if (isManualQualitySelected) return
+        val qualities = player.qualities?.toList().orEmpty()
+        if (qualities.isEmpty()) return
 
-        // We are Mobile AND have a limit
-        val limit = limitStr.toIntOrNull() ?: 1080
-        
-        // Apply IVS
-        ivsPlayer?.let { player ->
-             val qualities = player.qualities
-             if (!qualities.isNullOrEmpty()) {
-                 val best = qualities.filter { it.height <= limit }.maxByOrNull { it.height }
-                 if (best != null) {
-                            // Only apply if different to prevent loops/re-buffering
-                       if (player.isAutoQualityMode || player.quality.name != best.name) {
-                          Log.d("PlayerActivity", "Network Mobile: Limiting to ${best.name} (Limit: $limit)")
-                          isMobileQualityLimitApplied = true
-                          player.setAutoQualityMode(false)
-                          player.setQuality(best)
-                      }
-                 }
-             }
+        // Cap ABR ceiling using setAutoMaxQuality while keeping Auto ABR active so IVS can still
+        // step down smoothly on cellular jitter spikes instead of pinning a fixed rendition.
+        val candidates = qualities.map {
+            TvPlaybackAbrPolicy.QualityCandidate(it.name, it.width, it.height, it.bitrate, it.framerate)
+        }
+        val bestCandidate = TvPlaybackAbrPolicy.selectVideoAutoMaxQuality(candidates, limitHeight)
+        if (bestCandidate == null) {
+            if (isMobileQualityLimitApplied || lastAppliedAutoMaxQualityKey != null) {
+                isMobileQualityLimitApplied = false
+                lastAppliedAutoMaxQualityKey = null
+                player.setAutoMaxQuality(null)
+            }
+            appliedQualitySourceGeneration = playbackSourceGeneration
+            return
+        }
+
+        val best = qualities.firstOrNull {
+            it.name == bestCandidate.name &&
+                it.width == bestCandidate.width &&
+                it.height == bestCandidate.height &&
+                it.bitrate == bestCandidate.bitrate &&
+                it.framerate == bestCandidate.framerate
+        } ?: return
+
+        val bestKey = TvPlaybackAbrPolicy.qualityIdentityKey(bestCandidate)
+        val sourceChanged = appliedQualitySourceGeneration != playbackSourceGeneration
+        val ceilingChanged = lastAppliedAutoMaxQualityKey != bestKey
+        if (forceReapply || sourceChanged || ceilingChanged || !isMobileQualityLimitApplied || !player.isAutoQualityMode) {
+            Log.d(
+                "PlayerActivity",
+                "Metered/Mobile ABR ceiling: ${best.name} (${best.width}x${best.height}@${best.bitrate}, limit=${limitHeight}p, autoABR=true)"
+            )
+            isMobileQualityLimitApplied = true
+            lastAppliedAutoMaxQualityKey = bestKey
+            appliedQualitySourceGeneration = playbackSourceGeneration
+            player.setAutoMaxQuality(best)
+            if (!player.isAutoQualityMode) {
+                player.setAutoQualityMode(true)
+            }
         }
     }
 }
