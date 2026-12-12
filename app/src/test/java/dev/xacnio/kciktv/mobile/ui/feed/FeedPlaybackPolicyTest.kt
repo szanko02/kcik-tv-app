@@ -1,105 +1,45 @@
 package dev.xacnio.kciktv.mobile.ui.feed
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FeedPlaybackPolicyTest {
 
+    private fun loadTarget(
+        session: Long = 1L,
+        visible: Boolean = true,
+        current: Int = 2,
+        slug: String? = "streamer-a",
+        samePlayer: Boolean = true,
+        slotPosition: Int = 2
+    ) = FeedPlaybackPolicy.streamLoadTarget(
+        requestSessionId = 1L, currentSessionId = session, isFeedVisible = visible,
+        requestedPosition = 2, currentPosition = current, requestedSlug = "streamer-a",
+        currentSlugAtPosition = slug, isSamePlayerInstance = samePlayer,
+        playerAssignedPosition = slotPosition
+    )
+
     @Test
-    fun shouldApplyStreamFetchResult_rejectsLateResponseAfterHideOrSessionBump() {
-        // FEED-1: Valid active session matches everything
-        assertTrue(
-            FeedPlaybackPolicy.shouldApplyStreamFetchResult(
-                requestSessionId = 1L,
-                currentSessionId = 1L,
-                isFeedVisible = true,
-                requestedPosition = 2,
-                currentPosition = 2,
-                requestedSlug = "streamer-a",
-                currentSlugAtPosition = "streamer-a",
-                isSamePlayerInstance = true,
-                isPlayerAssignedToPosition = true
-            )
-        )
-
-        // FEED-1: Feed hidden & players released (session bumped to 2) -> late response MUST be dropped
-        assertFalse(
-            FeedPlaybackPolicy.shouldApplyStreamFetchResult(
-                requestSessionId = 1L,
-                currentSessionId = 2L,
-                isFeedVisible = false,
-                requestedPosition = 2,
-                currentPosition = 2,
-                requestedSlug = "streamer-a",
-                currentSlugAtPosition = "streamer-a",
-                isSamePlayerInstance = false,
-                isPlayerAssignedToPosition = false
-            )
-        )
-
-        // FEED-1: Feed resumed and recreated new Player instance in same slot -> old player ref rejected
-        assertFalse(
-            FeedPlaybackPolicy.shouldApplyStreamFetchResult(
-                requestSessionId = 1L,
-                currentSessionId = 2L,
-                isFeedVisible = true,
-                requestedPosition = 2,
-                currentPosition = 2,
-                requestedSlug = "streamer-a",
-                currentSlugAtPosition = "streamer-a",
-                isSamePlayerInstance = false,
-                isPlayerAssignedToPosition = true
-            )
-        )
+    fun streamFetch_rejectsHiddenReleasedOrReassignedPlayers() {
+        val ignore = FeedPlaybackPolicy.StreamLoadTarget.IGNORE
+        assertEquals(ignore, loadTarget(visible = false))
+        assertEquals(ignore, loadTarget(session = 2L))
+        assertEquals(ignore, loadTarget(samePlayer = false))
+        assertEquals(ignore, loadTarget(slotPosition = 3))
+        assertEquals(ignore, loadTarget(slug = "streamer-b"))
+        assertEquals(ignore, loadTarget(slug = null))
     }
 
     @Test
-    fun shouldApplyStreamPreloadResult_rejectsStalePlayerOrReassignedSlot() {
-        assertTrue(
-            FeedPlaybackPolicy.shouldApplyStreamPreloadResult(
-                requestSessionId = 3L,
-                currentSessionId = 3L,
-                isFeedVisible = true,
-                requestedPosition = 5,
-                requestedSlug = "next-stream",
-                currentSlugAtPosition = "next-stream",
-                isSamePlayerInstance = true,
-                playerAssignedPosition = 5
-            )
-        )
-
-        // Player reassigned to another position before preload returned
-        assertFalse(
-            FeedPlaybackPolicy.shouldApplyStreamPreloadResult(
-                requestSessionId = 3L,
-                currentSessionId = 3L,
-                isFeedVisible = true,
-                requestedPosition = 5,
-                requestedSlug = "next-stream",
-                currentSlugAtPosition = "next-stream",
-                isSamePlayerInstance = true,
-                playerAssignedPosition = 7
-            )
-        )
-
-        // Session invalidated by releasePlayers()
-        assertFalse(
-            FeedPlaybackPolicy.shouldApplyStreamPreloadResult(
-                requestSessionId = 3L,
-                currentSessionId = 4L,
-                isFeedVisible = true,
-                requestedPosition = 5,
-                requestedSlug = "next-stream",
-                currentSlugAtPosition = "next-stream",
-                isSamePlayerInstance = false,
-                playerAssignedPosition = 5
-            )
-        )
+    fun streamFetch_usesCurrentPageAtCompletionEvenAfterRapidSwipeBack() {
+        val playing = FeedPlaybackPolicy.StreamLoadTarget.CURRENT
+        val preload = FeedPlaybackPolicy.StreamLoadTarget.PRELOAD
+        assertEquals(playing, loadTarget(current = 2))
+        assertEquals(preload, loadTarget(current = 3))
+        assertEquals(playing, loadTarget(current = 2))
+        assertEquals(FeedPlaybackPolicy.StreamLoadTarget.IGNORE, loadTarget(current = 3, session = 2L))
     }
-
     @Test
     fun clipFeedResumeTracker_savesConsumesOnceAndClearsOnClipSwitchOrClose() {
         val tracker = FeedPlaybackPolicy.ClipFeedResumeTracker()

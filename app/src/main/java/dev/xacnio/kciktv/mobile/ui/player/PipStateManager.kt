@@ -302,6 +302,7 @@ class PipStateManager(private val activity: MobilePlayerActivity) {
 
         // Only resume playback if stream wasn't intentionally paused and has a valid source
         if (!wasStreamPausedBeforePip &&
+            !activity.sleepTimerManager.isPausedBySleepTimer &&
             !activity.isErrorStateActive &&
             activity.currentStreamUrl != null &&
             activity.ivsPlayer?.state != Player.State.PLAYING

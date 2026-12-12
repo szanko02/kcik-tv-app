@@ -37,6 +37,7 @@ class MobilePlayerBroadcastManager(private val activity: MobilePlayerActivity) {
                         val willPlay = activity.ivsPlayer?.state != Player.State.PLAYING
 
                         if (willPlay) {
+                            activity.sleepTimerManager.clearSleepTimerPause()
                             val isDvrActive = activity.dvrPlaybackUrl != null &&
                                 activity.currentStreamUrl == activity.dvrPlaybackUrl
                             if (activity.vodManager.currentPlaybackMode == VodManager.PlaybackMode.LIVE && !isDvrActive) {
@@ -58,6 +59,7 @@ class MobilePlayerBroadcastManager(private val activity: MobilePlayerActivity) {
                     }
                 }
                 activity.CONTROL_TYPE_LIVE -> {
+                    activity.sleepTimerManager.clearSleepTimerPause()
                     activity.ivsPlayer?.seekTo(activity.ivsPlayer?.duration ?: 0L)
                     activity.ivsPlayer?.play()
                     activity.updateMediaSessionState()

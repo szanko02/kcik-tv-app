@@ -944,7 +944,7 @@ class PlayerManager(
                     activity.runOnUiThread {
                         activity.currentStreamUrl = url
                         ivsPlayer?.load(url.toUri())
-                        ivsPlayer?.play()
+                        if (!activity.sleepTimerManager.isPausedBySleepTimer) ivsPlayer?.play()
                     }
                 }
             } catch (e: Exception) { Log.e(TAG, "Error loading stream", e) }

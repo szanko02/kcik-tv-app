@@ -29,6 +29,7 @@ class MediaSessionManager(
     fun setupMediaSession() {
         mediaSessionHelper = MediaSessionHelper(activity, object : MediaSessionHelper.MediaSessionListener {
             override fun onPlayRequested() {
+                activity.sleepTimerManager.clearSleepTimerPause()
                 activity.ivsPlayer?.play()
                 updateMediaSessionState(true)
                 activity.updatePiPUi(true)

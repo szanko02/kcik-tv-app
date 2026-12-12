@@ -134,8 +134,8 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
     
     // Session counter & tracked coroutine jobs for cancellation across releasePlayers()
     private var feedPlayerSessionId: Long = 0L
-    private var currentFetchJob: Job? = null
-    private val preloadJobs = mutableMapOf<Int, Job>()
+    // Each player slot can have one request, regardless of which page is currently visible.
+    private val loadJobs = mutableMapOf<Int, Job>()
     
     // Feed is "active" (loaded but may be hidden temporarily)
     // Feed is "active" (loaded but may be hidden temporarily)
@@ -155,6 +155,7 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
     private val pageChangeCallback = object : ViewPager2.OnPageChangeCallback() {
         override fun onPageSelected(position: Int) {
             super.onPageSelected(position)
+            if (isFeedVisible && position != currentPosition) activity.sleepTimerManager.clearSleepTimerPause()
             playStreamAtPosition(position)
             
             if (position >= streamsList.size - 3 && hasMore && !isLoading) {
@@ -183,6 +184,8 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
      */
     fun pauseForSleepTimer() {
         wasPausedByLifecycle = false
+        // A late URL must not start a stream after the timer has paused it.
+        loadJobs.keys.toList().forEach { setPlayerPosition(it, -1) }
         if (isFeedVisible && currentPosition >= 0) {
             getPlayerForPosition(currentPosition)?.second?.pause()
         }
@@ -192,9 +195,9 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
      * Called when the activity comes to foreground. Resumes video playback if it was paused by lifecycle.
      */
     fun onResume() {
-        if (isFeedVisible && wasPausedByLifecycle && currentPosition >= 0) {
+        if (currentPosition >= 0 && activity.sleepTimerManager.canResumeFeed(isFeedVisible, wasPausedByLifecycle)) {
             val playerPair = getPlayerForPosition(currentPosition)
-            playerPair?.second?.play()
+            if (playerPair != null && playerPair.first !in loadJobs) playerPair.second.play()
             wasPausedByLifecycle = false
         }
     }
@@ -214,7 +217,10 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
                 playStreamAtPosition(pos)
             }
         } else if (pos >= 0) {
-            getPlayerForPosition(pos)?.second?.play()
+            val pair = getPlayerForPosition(pos)
+            if (pair != null && pair.first !in loadJobs && !activity.sleepTimerManager.isPausedBySleepTimer) {
+                pair.second.play()
+            }
         }
         hideOtherViews()
     }
@@ -227,6 +233,7 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
             Toast.makeText(activity, activity.getString(R.string.no_streams_available), Toast.LENGTH_SHORT).show()
             return
         }
+        activity.sleepTimerManager.clearSleepTimerPause()
 
         if (activity.miniPlayerManager.isMiniPlayerMode || binding.playerScreenContainer.visibility == View.VISIBLE) {
             activity.miniPlayerManager.closeMiniPlayer()
@@ -278,6 +285,7 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
             Toast.makeText(activity, activity.getString(R.string.no_streams_available), Toast.LENGTH_SHORT).show()
             return
         }
+        activity.sleepTimerManager.clearSleepTimerPause()
 
         if (activity.miniPlayerManager.isMiniPlayerMode || binding.playerScreenContainer.visibility == View.VISIBLE) {
             activity.miniPlayerManager.closeMiniPlayer()
@@ -432,13 +440,15 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
 
     private fun initPlayers() = initializePlayers()
 
-    private fun releasePlayers() {
+    private fun cancelPendingLoads() {
         feedPlayerSessionId++
-        currentFetchJob?.cancel()
-        currentFetchJob = null
-        preloadJobs.values.forEach { it.cancel() }
-        preloadJobs.clear()
+        val pending = loadJobs.values.toList()
+        loadJobs.clear()
+        pending.forEach { it.cancel() }
+    }
 
+    private fun releasePlayers() {
+        cancelPendingLoads()
         val positionsToDetach = listOf(currentPosition, player1Position, player2Position, player3Position)
             .filter { it >= 0 }
             .distinct()
@@ -504,6 +514,7 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
     }
     
     private fun setPlayerPosition(index: Int, position: Int) {
+        if (getPlayerPosition(index) != position) loadJobs.remove(index)?.cancel()
         when(index) {
             1 -> player1Position = position
             2 -> player2Position = position
@@ -566,6 +577,7 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
      * Main method to play a stream at given position.
      */
     private fun playStreamAtPosition(position: Int) {
+        if (!isFeedVisible || activity.sleepTimerManager.isPausedBySleepTimer) return
         if (position < 0 || position >= streamsList.size) return
         
         val previousPosition = currentPosition
@@ -581,21 +593,21 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
         
         if (existingPlayer != null) {
             // Player already assigned to this position - just make it current
-            val (_, player) = existingPlayer
+            val (slot, player) = existingPlayer
             currentPosition = position
-            
-            // Show this player
             val viewHolder = getViewHolder(position)
-            viewHolder?.attachPlayer(player)
-            player.setMuted(isMuted)
-            
-            if (player.state == Player.State.PLAYING) {
-                viewHolder?.showPlayer()
-            } else if (player.state != Player.State.BUFFERING) {
-                // Need to play
-                player.play()
+            if (slot in loadJobs) {
+                // A reserved slot may still contain the last channel. Wait for its own URL.
+                viewHolder?.showLoading()
+            } else {
+                viewHolder?.attachPlayer(player)
+                player.setMuted(isMuted)
+                if (player.state == Player.State.PLAYING) {
+                    viewHolder?.showPlayer()
+                } else if (player.state != Player.State.BUFFERING) {
+                    player.play()
+                }
             }
-            
             // Stop the previous position's player if different
             if (previousPosition >= 0 && previousPosition != position) {
                 val prevPlayer = getPlayerForPosition(previousPosition)
@@ -648,7 +660,7 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
             
             player1?.let { p1 ->
                 p1.pause()
-                player1Position = -1
+                setPlayerPosition(1, -1)
                 playerToUse = 1 to p1
             }
         }
@@ -663,7 +675,8 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
         if (cachedUrl != null) {
             loadAndPlay(playerIndex, player, position, cachedUrl, viewHolder)
         } else {
-            fetchAndPlay(playerIndex, player, position, stream, viewHolder)
+            viewHolder?.showLoading()
+            fetchStreamForSlot(playerIndex, player, position, stream)
         }
         
         checkFollowStatus(stream, viewHolder)
@@ -701,30 +714,22 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
         preloadNeighbors(position)
     }
     
-    private fun fetchAndPlay(
-        playerIndex: Int,
-        player: Player,
-        position: Int,
-        stream: ChannelItem,
-        viewHolder: StreamFeedAdapter.StreamViewHolder?
-    ) {
-        currentFetchJob?.cancel()
-        viewHolder?.showLoading()
-        val requestSessionId = feedPlayerSessionId
-
-        currentFetchJob = activity.lifecycleScope.launch {
+    private fun fetchStreamForSlot(playerIndex: Int, player: Player, position: Int, stream: ChannelItem) {
+        val session = feedPlayerSessionId
+        loadJobs.remove(playerIndex)?.cancel()
+        val job = activity.lifecycleScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
-                val detailsResult = withContext(Dispatchers.IO) {
-                    repository.getChannelDetails(stream.slug)
+                val url = try {
+                    withContext(Dispatchers.IO) {
+                        repository.getChannelDetails(stream.slug).getOrNull()?.playbackUrl
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
                 }
-
-                val playbackUrl = detailsResult.getOrNull()?.playbackUrl
-                if (playbackUrl != null) {
-                    playbackUrlCache[stream.slug] = playbackUrl
-                }
-
-                val stillValid = FeedPlaybackPolicy.shouldApplyStreamFetchResult(
-                    requestSessionId = requestSessionId,
+                val target = FeedPlaybackPolicy.streamLoadTarget(
+                    requestSessionId = session,
                     currentSessionId = feedPlayerSessionId,
                     isFeedVisible = isFeedVisible,
                     requestedPosition = position,
@@ -732,38 +737,39 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
                     requestedSlug = stream.slug,
                     currentSlugAtPosition = streamsList.getOrNull(position)?.slug,
                     isSamePlayerInstance = getPlayer(playerIndex) === player,
-                    isPlayerAssignedToPosition = getPlayerPosition(playerIndex) == position
+                    playerAssignedPosition = getPlayerPosition(playerIndex)
                 )
-                if (!stillValid) return@launch
-
-                if (playbackUrl != null) {
-                    loadAndPlay(playerIndex, player, position, playbackUrl, getViewHolder(position))
-                } else {
+                if (target == FeedPlaybackPolicy.StreamLoadTarget.IGNORE) return@launch
+                loadJobs.remove(playerIndex)
+                if (url.isNullOrBlank()) {
+                    setPlayerPosition(playerIndex, -1)
+                    if (target == FeedPlaybackPolicy.StreamLoadTarget.CURRENT) {
+                        getViewHolder(position)?.hideLoading()
+                        getViewHolder(position)?.showThumbnail()
+                    }
+                    return@launch
+                }
+                try {
+                    if (target == FeedPlaybackPolicy.StreamLoadTarget.CURRENT) {
+                        loadAndPlay(playerIndex, player, position, url, getViewHolder(position))
+                    } else {
+                        preloadStream(playerIndex, player, position, url)
+                    }
+                    playbackUrlCache[stream.slug] = url
+                } catch (e: IllegalStateException) {
+                    android.util.Log.w("StreamFeedManager", "Unable to load slot $playerIndex", e)
+                    setPlayerPosition(playerIndex, -1)
                     getViewHolder(position)?.hideLoading()
                     getViewHolder(position)?.showThumbnail()
                 }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                val stillValid = FeedPlaybackPolicy.shouldApplyStreamFetchResult(
-                    requestSessionId = requestSessionId,
-                    currentSessionId = feedPlayerSessionId,
-                    isFeedVisible = isFeedVisible,
-                    requestedPosition = position,
-                    currentPosition = currentPosition,
-                    requestedSlug = stream.slug,
-                    currentSlugAtPosition = streamsList.getOrNull(position)?.slug,
-                    isSamePlayerInstance = getPlayer(playerIndex) === player,
-                    isPlayerAssignedToPosition = getPlayerPosition(playerIndex) == position
-                )
-                if (stillValid) {
-                    getViewHolder(position)?.hideLoading()
-                    getViewHolder(position)?.showThumbnail()
-                }
+            } finally {
+                // Cancellation of an old fetch can finish after this slot has been reassigned.
+                if (loadJobs[playerIndex] === coroutineContext[Job]) loadJobs.remove(playerIndex)
             }
         }
+        loadJobs[playerIndex] = job
+        job.start()
     }
-    
     /**
      * Preload next and previous streams
      */
@@ -812,42 +818,9 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
         if (cachedUrl != null) {
             preloadStream(playerIndex, player, position, cachedUrl)
         } else {
-            // Fetch URL in background (tracked & session-guarded against releasePlayers())
-            preloadJobs.remove(position)?.cancel()
-            val requestSessionId = feedPlayerSessionId
-            preloadJobs[position] = activity.lifecycleScope.launch {
-                try {
-                    val details = withContext(Dispatchers.IO) {
-                        repository.getChannelDetails(stream.slug)
-                    }
-                    val url = details.getOrNull()?.playbackUrl ?: return@launch
-                    playbackUrlCache[stream.slug] = url
-
-                    activity.runOnUiThread {
-                        val stillValid = FeedPlaybackPolicy.shouldApplyStreamPreloadResult(
-                            requestSessionId = requestSessionId,
-                            currentSessionId = feedPlayerSessionId,
-                            isFeedVisible = isFeedVisible,
-                            requestedPosition = position,
-                            requestedSlug = stream.slug,
-                            currentSlugAtPosition = streamsList.getOrNull(position)?.slug,
-                            isSamePlayerInstance = getPlayer(playerIndex) === player,
-                            playerAssignedPosition = getPlayerPosition(playerIndex)
-                        )
-                        if (stillValid) {
-                            preloadStream(playerIndex, player, position, url)
-                        }
-                    }
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                } finally {
-                    preloadJobs.remove(position)
-                }
-            }
+            fetchStreamForSlot(playerIndex, player, position, stream)
         }
     }
-    
     private fun preloadStream(@Suppress("UNUSED_PARAMETER") playerIndex: Int, player: Player, position: Int, url: String) {
         val viewHolder = getViewHolder(position)
         if (viewHolder != null) {
@@ -1362,6 +1335,7 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
                     hasMore = !nextCursor.isNullOrEmpty()
                     
                     // Reset player assignments for new list
+                    cancelPendingLoads()
                     player1Position = -1
                     player2Position = -1
                     player3Position = -1

@@ -358,15 +358,6 @@ class MobilePlayerActivity : FragmentActivity() {
 
     internal fun isPlayerBindingReady(): Boolean = ::binding.isInitialized
 
-    internal fun pauseActiveFeedsIfVisible() {
-        if (::streamFeedManager.isInitialized && streamFeedManager.isFeedVisible) {
-            streamFeedManager.onPause()
-        }
-        if (::clipFeedManager.isInitialized && clipFeedManager.isFeedVisible) {
-            clipFeedManager.onPause()
-        }
-    }
-
     internal fun pauseActiveFeedsForSleepTimer() {
         if (::streamFeedManager.isInitialized && streamFeedManager.isFeedVisible) {
             streamFeedManager.pauseForSleepTimer()
@@ -2771,6 +2762,7 @@ class MobilePlayerActivity : FragmentActivity() {
     }
 
     internal fun playVideo(video: dev.xacnio.kciktv.shared.data.model.ChannelVideo, channelData: Any, startPositionMs: Long = 0L) {
+        sleepTimerManager.clearSleepTimerPause()
         // Save return state if coming from profile
         if (channelProfileManager.isChannelProfileVisible) {
             val slug = when (channelData) {
@@ -2830,6 +2822,7 @@ class MobilePlayerActivity : FragmentActivity() {
     }
 
     internal fun playClip(clip: dev.xacnio.kciktv.shared.data.model.ChannelClip, channelData: Any) {
+        sleepTimerManager.clearSleepTimerPause()
         // Save return state if coming from profile
         if (channelProfileManager.isChannelProfileVisible) {
             val slug = when (channelData) {
@@ -3511,11 +3504,13 @@ class MobilePlayerActivity : FragmentActivity() {
                 }
 
                 is KickDeepLink.Clip -> {
+                    sleepTimerManager.clearSleepTimerPause()
                     if (isHomeScreenVisible) homeScreenManager.onHomeHidden()
                     vodManager.playClipById(parsed.clipId)
                 }
 
                 is KickDeepLink.Video -> {
+                    sleepTimerManager.clearSleepTimerPause()
                     if (isHomeScreenVisible) homeScreenManager.onHomeHidden()
                     showLoading()
                     val video = repository.getVideo(parsed.videoId, null, parsed.channelSlug).getOrNull()
@@ -3750,15 +3745,8 @@ class MobilePlayerActivity : FragmentActivity() {
         // unless the user specifically clicks it again
         binding.chatInput.clearFocus()
         
-        // Resume feed videos if they were paused by lifecycle (never override sleep-timer pause)
-        if (!sleepTimerManager.isPausedBySleepTimer) {
-            if (::clipFeedManager.isInitialized) {
-                clipFeedManager.onResume()
-            }
-            if (::streamFeedManager.isInitialized) {
-                streamFeedManager.onResume()
-            }
-        }
+        if (::clipFeedManager.isInitialized) clipFeedManager.onResume()
+        if (::streamFeedManager.isInitialized) streamFeedManager.onResume()
         
         // Resume chat UI - ensures chat works after screen lock/unlock
         // This is critical because onStart may not be called in some scenarios

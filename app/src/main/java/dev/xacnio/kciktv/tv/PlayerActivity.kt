@@ -337,6 +337,7 @@ class PlayerActivity : FragmentActivity() {
     private var lastAppliedAutoMaxQualityKey: String? = null
     private var playbackSourceGeneration: Long = 0L
     private var appliedQualitySourceGeneration: Long = -1L
+    private var waitingForSourceManifest = false
     private var pendingChannelSlug: String? = null
     private var pendingMatureGateSlug: String? = null
     private var loadedLiveSourceSlug: String? = null
@@ -3421,6 +3422,7 @@ class PlayerActivity : FragmentActivity() {
                     }
                     
                     // Check Manual Quality / Mobile Data ABR Limit once new source manifest is available
+                    waitingForSourceManifest = false
                     val isMetered = isMobileDataActive()
                     applyQualityPolicyForCurrentSource(isMetered)
                     lastIsMobile = isMetered
@@ -3454,6 +3456,7 @@ class PlayerActivity : FragmentActivity() {
                     binding.playerView.visibility = View.VISIBLE
                     binding.sidebarLoadingBar.visibility = View.GONE
                     stopStabilityWatchdog()
+                    waitingForSourceManifest = false
                     val isMetered = isMobileDataActive()
                     applyQualityPolicyForCurrentSource(isMetered)
                     lastIsMobile = isMetered
@@ -7562,6 +7565,7 @@ class PlayerActivity : FragmentActivity() {
 
     private fun onNewPlaybackSourceLoading(liveSlug: String?) {
         playbackSourceGeneration++
+        waitingForSourceManifest = true
         appliedQualitySourceGeneration = -1L
         lastAppliedAutoMaxQualityKey = null
         isMobileQualityLimitApplied = false
@@ -7636,8 +7640,9 @@ class PlayerActivity : FragmentActivity() {
     }
 
     private fun applyQualityPolicyForCurrentSource(isMobile: Boolean, forceReapply: Boolean = false) {
+        // Network callbacks can arrive during load while IVS still exposes the last source's tracks.
+        if (waitingForSourceManifest) return
         val player = ivsPlayer ?: return
-        val qualities = player.qualities?.toList().orEmpty()
 
         // Respect explicit manual quality selection by the user (v2.6.4 invariant):
         // keep manual quality across network changes, and reapply on retry/new source manifest.
@@ -7645,6 +7650,7 @@ class PlayerActivity : FragmentActivity() {
             if (!forceReapply && appliedQualitySourceGeneration == playbackSourceGeneration) {
                 return
             }
+            val qualities = player.qualities
             if (qualities.isEmpty()) return
             val pref = preferredManualQuality
             val matchedQuality = if (pref != null) {
@@ -7688,6 +7694,7 @@ class PlayerActivity : FragmentActivity() {
     }
 
     private fun checkAndApplyTrafficLimits(isMobile: Boolean, forceReapply: Boolean = false) {
+        if (waitingForSourceManifest) return
         val player = ivsPlayer ?: return
         val limitHeight = TvPlaybackAbrPolicy.parseQualityLimitHeight(prefs.mobileQualityLimit)
 
@@ -7709,7 +7716,7 @@ class PlayerActivity : FragmentActivity() {
             return
         }
 
-        val qualities = player.qualities?.toList().orEmpty()
+        val qualities = player.qualities
         if (qualities.isEmpty()) return
 
         // Cap ABR ceiling using setAutoMaxQuality while keeping Auto ABR active so IVS can still

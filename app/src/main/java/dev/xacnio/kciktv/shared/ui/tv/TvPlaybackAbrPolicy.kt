@@ -101,25 +101,15 @@ object TvPlaybackAbrPolicy {
         candidates: List<QualityCandidate>,
         preference: ManualQualityPreference
     ): QualityCandidate? {
-        val videoOnly = candidates.filter { it.width > 0 && it.height > 0 }
-        if (videoOnly.isEmpty()) return null
-        val byName = videoOnly.filter { it.name.equals(preference.name, ignoreCase = true) }
-        if (byName.isNotEmpty()) {
-            return byName.minWithOrNull(
+        if (preference.shortEdge <= 0) return null
+        // Labels such as "Source" can refer to a different resolution in each manifest.
+        return candidates
+            .filter { qualityShortEdge(it.width, it.height) == preference.shortEdge }
+            .minWithOrNull(
                 compareBy<QualityCandidate> { kotlin.math.abs(it.framerate - preference.framerate) }
+                    .thenByDescending { it.name.equals(preference.name, ignoreCase = true) }
                     .thenByDescending { it.bitrate }
             )
-        }
-        if (preference.shortEdge > 0) {
-            val byShortEdge = videoOnly.filter { qualityShortEdge(it.width, it.height) == preference.shortEdge }
-            if (byShortEdge.isNotEmpty()) {
-                return byShortEdge.minWithOrNull(
-                    compareBy<QualityCandidate> { kotlin.math.abs(it.framerate - preference.framerate) }
-                        .thenByDescending { it.bitrate }
-                )
-            }
-        }
-        return null
     }
 
     /**

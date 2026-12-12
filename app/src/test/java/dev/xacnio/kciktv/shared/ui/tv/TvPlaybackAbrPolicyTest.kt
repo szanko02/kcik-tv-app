@@ -344,6 +344,18 @@ class TvPlaybackAbrPolicyTest {
     }
 
     @Test
+    fun manualQuality_keepsResolutionWhenSourceLabelMovesToAnotherRendition() {
+        val chosen = TvPlaybackAbrPolicy.ManualQualityPreference("Source", 1080, 60f)
+        val source = TvPlaybackAbrPolicy.QualityCandidate("Source", 1280, 720, 2_500_000, 60f)
+        val hd = TvPlaybackAbrPolicy.QualityCandidate("1080p60", 1920, 1080, 5_000_000, 60f)
+        val slower = hd.copy(name = "Source", framerate = 30f)
+
+        assertEquals(hd, TvPlaybackAbrPolicy.resolveManualQuality(listOf(source, hd), chosen))
+        assertEquals(hd, TvPlaybackAbrPolicy.resolveManualQuality(listOf(slower, hd), chosen))
+        assertNull(TvPlaybackAbrPolicy.resolveManualQuality(listOf(source), chosen))
+    }
+
+    @Test
     fun canonicalMobileQualityLimit_normalizesTvLegacyValuesForMobileSettings() {
         // TV-6: TV writes "720", Mobile expects "720p"
         assertEquals("720p", TvPlaybackAbrPolicy.canonicalMobileQualityLimit("720"))

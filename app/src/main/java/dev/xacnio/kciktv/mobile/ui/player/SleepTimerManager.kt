@@ -75,6 +75,11 @@ class SleepTimerManager(
         isPausedBySleepTimer = false
     }
 
+    fun canResumeFeed(isVisible: Boolean, wasPausedByLifecycle: Boolean): Boolean =
+        SleepTimerPolicy.shouldAutoResumeFeedOnResume(
+            isVisible, wasPausedByLifecycle, isPausedBySleepTimer, isClosingAppForSleepTimer
+        )
+
     fun getRemainingMs(): Long {
         val deadline = deadlineElapsedMs ?: return 0L
         return SleepTimerPolicy.computeRemainingMs(deadline, SystemClock.elapsedRealtime())
@@ -97,8 +102,6 @@ class SleepTimerManager(
     fun start(minutes: Int) {
         val now = SystemClock.elapsedRealtime()
         val deadline = SleepTimerPolicy.computeDeadlineElapsedMs(now, minutes) ?: return
-        isPausedBySleepTimer = false
-        isClosingAppForSleepTimer = false
         deadlineElapsedMs = deadline
         scheduleRunnables(now, deadline)
         updateUiSurfaces()
@@ -109,7 +112,6 @@ class SleepTimerManager(
     fun extend(minutes: Int = SleepTimerPolicy.EXTEND_MINUTES) {
         val now = SystemClock.elapsedRealtime()
         val newDeadline = SleepTimerPolicy.extendDeadlineElapsedMs(deadlineElapsedMs, now, minutes)
-        isPausedBySleepTimer = false
         deadlineElapsedMs = newDeadline
         scheduleRunnables(now, newDeadline)
         updateUiSurfaces()
@@ -130,16 +132,14 @@ class SleepTimerManager(
      * Re-evaluates the deadline against elapsedRealtime() after screen-on or activity resume,
      * firing immediately if the deadline passed while the CPU was suspended.
      */
-    fun reconcileIfExpired(): Boolean {
-        val deadline = deadlineElapsedMs ?: return false
+    fun reconcileIfExpired() {
+        val deadline = deadlineElapsedMs ?: return
         val now = SystemClock.elapsedRealtime()
-        return if (SleepTimerPolicy.isExpired(deadline, now)) {
+        if (SleepTimerPolicy.isExpired(deadline, now)) {
             onTimerExpired()
-            true
         } else {
             scheduleRunnables(now, deadline)
             updateUiSurfaces()
-            false
         }
     }
 

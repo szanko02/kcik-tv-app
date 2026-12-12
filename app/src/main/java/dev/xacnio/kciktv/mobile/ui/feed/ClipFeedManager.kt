@@ -181,7 +181,7 @@ class ClipFeedManager(private val activity: MobilePlayerActivity) {
      * Called when the activity comes to foreground. Resumes video playback if it was paused by lifecycle.
      */
     fun onResume() {
-        if (isFeedVisible && wasPausedByLifecycle && currentPosition >= 0) {
+        if (currentPosition >= 0 && activity.sleepTimerManager.canResumeFeed(isFeedVisible, wasPausedByLifecycle)) {
             val playerPair = getPlayerForPosition(currentPosition)
             playerPair?.second?.play()
             wasPausedByLifecycle = false
@@ -213,6 +213,7 @@ class ClipFeedManager(private val activity: MobilePlayerActivity) {
         }
 
         // Stop any active mini-player before launching clip feed to avoid concurrent audio/video playback
+        activity.sleepTimerManager.clearSleepTimerPause()
         if (activity.miniPlayerManager.isMiniPlayerMode || binding.playerScreenContainer.visibility == View.VISIBLE) {
             activity.miniPlayerManager.closeMiniPlayer()
         }
@@ -258,6 +259,7 @@ class ClipFeedManager(private val activity: MobilePlayerActivity) {
             
             // Loop functionality for clips or Auto Scroll
             if (state == Player.State.ENDED) {
+                if (position != currentPosition || !isFeedVisible || activity.sleepTimerManager.isPausedBySleepTimer) return
                 if (isAutoScrollEnabled && currentPosition < clipsList.size - 1) {
                     activity.runOnUiThread {
                         feedBinding?.clipFeedViewPager?.currentItem = currentPosition + 1
@@ -483,6 +485,7 @@ class ClipFeedManager(private val activity: MobilePlayerActivity) {
      * Main method to play a clip at given position.
      */
     private fun playClipAtPosition(position: Int) {
+        if (!isFeedVisible || activity.sleepTimerManager.isPausedBySleepTimer) return
         if (position < 0 || position >= clipsList.size) return
         
         val previousPosition = currentPosition
@@ -680,7 +683,7 @@ class ClipFeedManager(private val activity: MobilePlayerActivity) {
                 val player = getPlayerForPosition(currentPosition)?.second
                 if (isHolding) {
                     player?.pause()
-                } else {
+                } else if (!activity.sleepTimerManager.isPausedBySleepTimer) {
                     player?.play()
                 }
             },
@@ -847,6 +850,7 @@ class ClipFeedManager(private val activity: MobilePlayerActivity) {
             val callback = object : ViewPager2.OnPageChangeCallback() {
                 override fun onPageSelected(position: Int) {
                     super.onPageSelected(position)
+                    if (isFeedVisible && position != currentPosition) activity.sleepTimerManager.clearSleepTimerPause()
                     playClipAtPosition(position)
                     
                     // Load more when reaching near the end

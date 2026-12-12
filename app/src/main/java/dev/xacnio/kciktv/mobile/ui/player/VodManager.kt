@@ -1022,7 +1022,7 @@ class VodManager(
                 activity.ivsPlayer?.playbackRate = safeRate
             } catch (_: Exception) {}
         }
-        activity.ivsPlayer?.play()
+        if (!activity.sleepTimerManager.isPausedBySleepTimer) activity.ivsPlayer?.play()
 
         // Don't show seekbar in theatre mode
         if (!activity.fullscreenToggleManager.isTheatreMode) {

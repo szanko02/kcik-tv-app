@@ -6,7 +6,10 @@ package dev.xacnio.kciktv.mobile.ui.feed
  */
 object FeedPlaybackPolicy {
 
-    fun shouldApplyStreamFetchResult(
+    enum class StreamLoadTarget { IGNORE, CURRENT, PRELOAD }
+
+    /** The user may move to (or away from) a preloading page while its URL is in flight. */
+    fun streamLoadTarget(
         requestSessionId: Long,
         currentSessionId: Long,
         isFeedVisible: Boolean,
@@ -15,31 +18,16 @@ object FeedPlaybackPolicy {
         requestedSlug: String,
         currentSlugAtPosition: String?,
         isSamePlayerInstance: Boolean,
-        isPlayerAssignedToPosition: Boolean
-    ): Boolean =
-        requestSessionId == currentSessionId &&
-            isFeedVisible &&
-            requestedPosition == currentPosition &&
-            requestedSlug == currentSlugAtPosition &&
-            isSamePlayerInstance &&
-            isPlayerAssignedToPosition
-
-    fun shouldApplyStreamPreloadResult(
-        requestSessionId: Long,
-        currentSessionId: Long,
-        isFeedVisible: Boolean,
-        requestedPosition: Int,
-        requestedSlug: String,
-        currentSlugAtPosition: String?,
-        isSamePlayerInstance: Boolean,
         playerAssignedPosition: Int
-    ): Boolean =
-        requestSessionId == currentSessionId &&
-            isFeedVisible &&
-            requestedSlug == currentSlugAtPosition &&
-            isSamePlayerInstance &&
-            playerAssignedPosition == requestedPosition
+    ): StreamLoadTarget {
+        if (requestSessionId != currentSessionId || !isFeedVisible ||
+            requestedSlug != currentSlugAtPosition || !isSamePlayerInstance ||
+            playerAssignedPosition != requestedPosition
+        ) return StreamLoadTarget.IGNORE
 
+        return if (currentPosition == requestedPosition) StreamLoadTarget.CURRENT
+        else StreamLoadTarget.PRELOAD
+    }
     /**
      * Tracks a single pending resume position across pauseAndHideFeed() -> resumeFeed()
      * so clips resume where the user left off instead of restarting from 0ms.
