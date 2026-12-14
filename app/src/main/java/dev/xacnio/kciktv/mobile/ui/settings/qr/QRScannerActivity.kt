@@ -1,6 +1,7 @@
 package dev.xacnio.kciktv.mobile.ui.settings.qr
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
@@ -25,6 +26,8 @@ import dev.xacnio.kciktv.shared.data.api.RetrofitClient
 import dev.xacnio.kciktv.shared.data.api.TvLinkSetupRequest
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
 import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
+import dev.xacnio.kciktv.shared.ui.tv.TvLoginPolicy
+import dev.xacnio.kciktv.shared.util.KickDeepLinkParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -39,6 +42,7 @@ class QRScannerActivity : AppCompatActivity() {
     private lateinit var btnCancel: View
     
     private lateinit var prefs: AppPreferences
+    private var isDeepLinkSession = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         ThemeEngine.installInflaterFactory(this)
@@ -65,14 +69,46 @@ class QRScannerActivity : AppCompatActivity() {
         
         // Setup Button Listeners
         btnCancel.setOnClickListener {
-            resetScanner()
+            if (isDeepLinkSession) {
+                finish()
+            } else {
+                resetScanner()
+            }
         }
+
+        if (handleDeepLink(intent)) return
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), 1)
         } else {
             startScanning()
         }
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleDeepLink(intent)
+    }
+
+    private fun handleDeepLink(intent: Intent?): Boolean {
+        if (intent?.action != Intent.ACTION_VIEW) return false
+        val rawUrl = intent.data?.toString()
+            ?: intent.getStringExtra(KickDeepLinkParser.EXTRA_DEEP_LINK_URL)
+        val payload = TvLoginPolicy.parseTvLinkUri(rawUrl)
+        if (payload == null) {
+            Toast.makeText(this, R.string.invalid_qr_code, Toast.LENGTH_SHORT).show()
+            finish()
+            return true
+        }
+        if (prefs.authToken == null) {
+            Toast.makeText(this, R.string.login_required, Toast.LENGTH_LONG).show()
+            finish()
+            return true
+        }
+        isDeepLinkSession = true
+        showConfirmationUI(payload.uuid, payload.code)
+        return true
     }
 
     private fun startScanning() {
@@ -165,7 +201,11 @@ class QRScannerActivity : AppCompatActivity() {
         val token = prefs.authToken
         if (token == null) {
             Toast.makeText(this, R.string.login_required, Toast.LENGTH_SHORT).show()
-            resetScanner()
+            if (isDeepLinkSession) {
+                finish()
+            } else {
+                resetScanner()
+            }
             return
         }
 
@@ -199,14 +239,16 @@ class QRScannerActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (confirmationLayout.visibility != View.VISIBLE) {
+        if (!isDeepLinkSession && confirmationLayout.visibility != View.VISIBLE) {
             barcodeScannerView.resume()
         }
     }
 
     override fun onPause() {
         super.onPause()
-        barcodeScannerView.pause()
+        if (!isDeepLinkSession) {
+            barcodeScannerView.pause()
+        }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {

@@ -1239,7 +1239,7 @@
     <string name="recent_categories_label">Недавние категории</string>
 
     <!-- QR Login -->
-    <string name="qr_login_instructions">1. Убедитесь, что у вас установлено мобильное приложение Kick и вы вошли в систему.\n2. Отсканируйте QR-код своим телефоном.\n3. Убедитесь, что код на экране соответствует коду на вашем телефоне.</string>
+    <string name="qr_login_instructions">1. Откройте на телефоне приложение KcikTV и войдите в аккаунт.\n2. Перейдите в Профиль → QR-вход для ТВ и отсканируйте этот QR-код (или отсканируйте камерой, если KcikTV установлен).\n3. Не открывайте ссылку в обычном браузере: kick.com/tv/login возвращает ошибку 404.\n4. Убедитесь, что код на экране совпадает с кодом на телефоне.</string>
 
     <!-- Browser / sharing -->
     <string name="browser_label_fallback">Браузер</string>
@@ -1682,4 +1682,7 @@
     <!-- Mature Content Settings -->
     <string name="setting_hide_mature_warning">Скрывать предупреждение 18+</string>
     <string name="setting_hide_mature_warning_desc">Пропускать экран подтверждения возраста 18+ в режиме Android TV</string>
+    <string name="tv_daily_reward_menu_title">Ежедневный кейс</string>
+    <string name="tv_daily_reward_login_required">Войдите в аккаунт, чтобы открывать ежедневный кейс и учитывать время просмотра</string>
+    <string name="tv_daily_reward_skip_hint">Нажмите «Назад» или OK, чтобы пропустить анимацию</string>
 </resources>

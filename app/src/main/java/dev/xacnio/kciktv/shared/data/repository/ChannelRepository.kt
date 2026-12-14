@@ -313,7 +313,8 @@ class ChannelRepository {
         val followersCount: Int,
         val isFollowing: Boolean,
         val chatroomInfo: dev.xacnio.kciktv.shared.data.model.ChatroomInfo? = null,
-        val startTimeMillis: Long? = null
+        val startTimeMillis: Long? = null,
+        val livestreamId: Long? = null
     )
 
     data class ChatHistoryResult(
@@ -361,8 +362,9 @@ class ChannelRepository {
                 }
                 
                 if (channelId != null && chatroomId != null) {
-                    Log.d(TAG, "Got channelId: $channelId, chatroomId: $chatroomId, badges: ${badgesMap.size}, startTime: $startTime for slug: $slug")
-                    Result.success(ChatInfo(channelId, chatroomId, badgesMap, verified, followersCount, isFollowing, body.chatroom, startTime))
+                    val livestreamId = body.livestream?.id
+                    Log.d(TAG, "Got channelId: $channelId, chatroomId: $chatroomId, livestreamId: $livestreamId, badges: ${badgesMap.size}, startTime: $startTime for slug: $slug")
+                    Result.success(ChatInfo(channelId, chatroomId, badgesMap, verified, followersCount, isFollowing, body.chatroom, startTime, livestreamId))
                 } else {
                     Result.failure(Exception("Channel ID or Chatroom ID not found"))
                 }
@@ -1305,28 +1307,38 @@ class ChannelRepository {
         }
     }
 
-    suspend fun getViewerToken(): Result<String> = withContext(Dispatchers.IO) {
-         try {
-             val response = channelService.getViewerToken()
-             if (response.isSuccessful && response.body() != null) {
-                 val json = response.body()!!.string()
-                 // Assuming format {"token": "..."}
-                 try {
-                     val obj = org.json.JSONObject(json)
-                     if (obj.has("token")) {
-                        Result.success(obj.getString("token"))
-                     } else {
-                        Result.success(json) 
-                     }
-                 } catch (e: Exception) {
-                     Result.success(json)
-                 }
-             } else {
-                 Result.failure(Exception("Failed to get token"))
-             }
-         } catch (e: Exception) {
-             Result.failure(e)
-         }
+    suspend fun getViewerToken(authToken: String? = null): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val trimmedToken = authToken?.trim()
+            val cleanToken = when {
+                trimmedToken.isNullOrEmpty() -> null
+                trimmedToken.startsWith("Bearer ", ignoreCase = true) ->
+                    trimmedToken.substring(7).trim().takeIf { it.isNotEmpty() }
+                else -> trimmedToken
+            }
+            val authHeader = cleanToken?.let { "Bearer $it" }
+            val requestId = dev.xacnio.kciktv.shared.ui.tv.TvViewerSessionPolicy.generateRequestId()
+            val response = channelService.getViewerToken(
+                authorization = authHeader,
+                clientToken = dev.xacnio.kciktv.shared.ui.tv.TvViewerSessionPolicy.VIEWER_CLIENT_TOKEN,
+                requestId = requestId
+            )
+            if (response.isSuccessful && response.body() != null) {
+                val json = response.body()!!.string()
+                val token = dev.xacnio.kciktv.shared.ui.tv.TvViewerSessionPolicy.parseViewerTokenResponse(json)
+                if (token != null) {
+                    Result.success(token)
+                } else {
+                    Result.failure(Exception("Viewer token missing in response"))
+                }
+            } else {
+                Result.failure(HttpException(response))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
     }
 
     /**

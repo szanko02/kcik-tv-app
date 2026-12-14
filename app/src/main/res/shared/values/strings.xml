@@ -1239,7 +1239,7 @@
     <string name="recent_categories_label">Recent Categories</string>
 
     <!-- QR Login -->
-    <string name="qr_login_instructions">1. Make sure you have the Kick mobile app and are signed in.\n2. Scan the QR code with your phone.\n3. Verify that the code on screen matches the one on your phone.</string>
+    <string name="qr_login_instructions">1. On your phone, open the KcikTV app and sign in.\n2. Go to Profile → QR Login for TV and scan this QR code (or scan it with the phone camera if KcikTV is installed).\n3. Do not open the link in a plain browser: kick.com/tv/login returns 404.\n4. Verify that the code on screen matches the one on your phone.</string>
 
     <!-- Browser / sharing -->
     <string name="browser_label_fallback">Browser</string>
@@ -1682,4 +1682,7 @@
     <!-- Mature Content Settings -->
     <string name="setting_hide_mature_warning">Hide 18+ content warning</string>
     <string name="setting_hide_mature_warning_desc">Skip the 18+ age confirmation screen in Android TV mode</string>
+    <string name="tv_daily_reward_menu_title">Daily Case</string>
+    <string name="tv_daily_reward_login_required">Sign in to open your daily case and track watch time</string>
+    <string name="tv_daily_reward_skip_hint">Press Back or OK to skip animation</string>
 </resources>

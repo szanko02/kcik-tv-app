@@ -130,7 +130,7 @@ data class ChannelItem(
                 categorySlug = cat?.slug,
                 language = ls?.langIso,
                 isLive = ls?.isLive ?: false,
-                isMature = false,
+                isMature = ls?.isMature == true,
                 verified = response.verified ?: false,
                 offlineBannerUrl = getBestImageUrl(response.offlineBannerImage?.src, response.offlineBannerImage?.srcset)
                     ?: "https://kick.com/img/default-channel-banners/offline-banner.webp",

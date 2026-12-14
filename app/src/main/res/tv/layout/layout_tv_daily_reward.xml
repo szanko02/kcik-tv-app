@@ -1,0 +1,598 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/tvDailyRewardOverlay"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#F20B0E0F"
+    android:clickable="true"
+    android:elevation="24dp"
+    android:focusable="false"
+    android:visibility="gone">
+
+    <!-- Widescreen 16:9 TV Content Container -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:paddingHorizontal="36dp"
+        android:paddingVertical="24dp">
+
+        <!-- Top Header Row -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <!-- android:tint used directly because PlayerActivity is a FragmentActivity (non-AppCompat inflater) -->
+            <ImageView
+                android:id="@+id/tvDailyRewardHeaderIcon"
+                android:layout_width="42dp"
+                android:layout_height="42dp"
+                android:background="@drawable/bg_circle_dark"
+                android:contentDescription="@string/daily_reward_title"
+                android:padding="9dp"
+                android:src="@drawable/ic_daily_reward"
+                android:tint="@color/brand_green" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="14dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tvDailyRewardTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="@string/daily_reward_title"
+                    android:textColor="@color/white"
+                    android:textSize="22sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvDailyRewardResetText"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="#B3FFFFFF"
+                    android:textSize="13sp"
+                    android:visibility="gone"
+                    tools:text="Daily Reward resets at 15 Dec 00:00"
+                    tools:visibility="visible" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/btnDailyRewardClose"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="16dp"
+                android:background="@drawable/bg_button_dark"
+                android:clickable="true"
+                android:focusable="true"
+                android:focusableInTouchMode="false"
+                android:gravity="center"
+                android:maxLines="1"
+                android:minHeight="44dp"
+                android:nextFocusDown="@+id/btnDailyRewardPrimary"
+                android:nextFocusLeft="@+id/btnDailyRewardClose"
+                android:nextFocusRight="@+id/btnDailyRewardClose"
+                android:nextFocusUp="@+id/btnDailyRewardClose"
+                android:paddingHorizontal="22dp"
+                android:paddingVertical="10dp"
+                android:text="@string/close"
+                android:textColor="#FFFFFF"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- Main Two-Column Body -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginTop="16dp"
+            android:layout_weight="1"
+            android:baselineAligned="false"
+            android:orientation="horizontal">
+
+            <!-- Left Stage (~62% width): Showcase / Marquee / Roulette / Resolved Winner -->
+            <FrameLayout
+                android:id="@+id/tvDailyRewardStageFrame"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginEnd="20dp"
+                android:layout_weight="1.58"
+                android:background="@drawable/bg_reward_card_area"
+                android:clipToOutline="true">
+
+                <!-- 1. Collectible Cards Marquee (Locked / Ready-to-Claim teaser) -->
+                <FrameLayout
+                    android:id="@+id/tvDailyRewardMarqueeViewport"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:visibility="gone">
+
+                    <LinearLayout
+                        android:id="@+id/tvDailyRewardMarqueeStrip"
+                        android:layout_width="wrap_content"
+                        android:layout_height="match_parent"
+                        android:layout_gravity="center_vertical"
+                        android:alpha="0.45"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal" />
+
+                    <View
+                        android:layout_width="56dp"
+                        android:layout_height="match_parent"
+                        android:layout_gravity="start"
+                        android:background="@drawable/bg_roulette_fade_left" />
+
+                    <View
+                        android:layout_width="56dp"
+                        android:layout_height="match_parent"
+                        android:layout_gravity="end"
+                        android:background="@drawable/bg_roulette_fade_right" />
+                </FrameLayout>
+
+                <!-- 2. Ready-to-Claim Showcase Overlay -->
+                <LinearLayout
+                    android:id="@+id/tvDailyRewardReadyOverlay"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="bottom"
+                    android:background="@drawable/gradient_bottom_overlay"
+                    android:gravity="center"
+                    android:orientation="vertical"
+                    android:paddingHorizontal="24dp"
+                    android:paddingTop="32dp"
+                    android:paddingBottom="20dp"
+                    android:visibility="gone">
+
+                    <ImageView
+                        android:id="@+id/tvDailyRewardReadyIcon"
+                        android:layout_width="44dp"
+                        android:layout_height="44dp"
+                        android:background="@drawable/bg_circle_dark"
+                        android:contentDescription="@string/daily_reward_claim_button"
+                        android:padding="10dp"
+                        android:src="@drawable/ic_daily_reward"
+                        android:tint="@color/brand_green" />
+
+                    <TextView
+                        android:id="@+id/tvDailyRewardReadySubtitle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:gravity="center"
+                        android:text="@string/daily_reward_title"
+                        android:textColor="@color/white"
+                        android:textSize="17sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <!-- 3. Locked State Overlay -->
+                <LinearLayout
+                    android:id="@+id/tvDailyRewardLockedOverlay"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="bottom"
+                    android:background="@drawable/gradient_bottom_overlay"
+                    android:gravity="center"
+                    android:orientation="vertical"
+                    android:paddingHorizontal="28dp"
+                    android:paddingTop="32dp"
+                    android:paddingBottom="22dp"
+                    android:visibility="gone">
+
+                    <ImageView
+                        android:id="@+id/tvDailyRewardLockIcon"
+                        android:layout_width="34dp"
+                        android:layout_height="34dp"
+                        android:contentDescription="@string/daily_reward_locked_button"
+                        android:src="@drawable/ic_lock"
+                        android:tint="@color/white" />
+
+                    <TextView
+                        android:id="@+id/tvDailyRewardLockedProgressText"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:gravity="center"
+                        android:textColor="@color/white"
+                        android:textSize="16sp"
+                        android:textStyle="bold"
+                        tools:text="45m left to unlock" />
+
+                    <ProgressBar
+                        android:id="@+id/tvDailyRewardLockedProgressBar"
+                        style="?android:attr/progressBarStyleHorizontal"
+                        android:layout_width="match_parent"
+                        android:layout_height="8dp"
+                        android:layout_marginTop="12dp"
+                        android:max="100"
+                        android:progressBackgroundTint="#40FFFFFF"
+                        android:progressTint="@color/brand_green"
+                        tools:progress="55" />
+                </LinearLayout>
+
+                <!-- 4. Inline Horizontal Roulette Spin Stage -->
+                <FrameLayout
+                    android:id="@+id/tvDailyRewardRouletteGroup"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:clickable="true"
+                    android:focusable="false"
+                    android:focusableInTouchMode="false"
+                    android:visibility="gone">
+
+                    <FrameLayout
+                        android:id="@+id/tvDailyRewardRouletteViewport"
+                        android:layout_width="match_parent"
+                        android:layout_height="224dp"
+                        android:layout_gravity="center">
+
+                        <LinearLayout
+                            android:id="@+id/tvDailyRewardRouletteStrip"
+                            android:layout_width="wrap_content"
+                            android:layout_height="match_parent"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal" />
+                    </FrameLayout>
+
+                    <View
+                        android:layout_width="64dp"
+                        android:layout_height="224dp"
+                        android:layout_gravity="start|center_vertical"
+                        android:background="@drawable/bg_roulette_fade_left" />
+
+                    <View
+                        android:layout_width="64dp"
+                        android:layout_height="224dp"
+                        android:layout_gravity="end|center_vertical"
+                        android:background="@drawable/bg_roulette_fade_right" />
+
+                    <!-- Center Pointer -->
+                    <View
+                        android:id="@+id/tvDailyRewardRoulettePointer"
+                        android:layout_width="3dp"
+                        android:layout_height="244dp"
+                        android:layout_gravity="center"
+                        android:background="@color/brand_green" />
+
+                    <!-- Skip Hint -->
+                    <TextView
+                        android:id="@+id/tvDailyRewardSkipHint"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="bottom|center_horizontal"
+                        android:layout_marginBottom="16dp"
+                        android:background="@drawable/bg_badge_dark"
+                        android:paddingHorizontal="14dp"
+                        android:paddingVertical="6dp"
+                        android:text="@string/tv_daily_reward_skip_hint"
+                        android:textColor="#E6FFFFFF"
+                        android:textSize="13sp" />
+                </FrameLayout>
+
+                <!-- 5. Resolved Winner Card Showcase -->
+                <LinearLayout
+                    android:id="@+id/tvDailyRewardResolvedGroup"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:orientation="vertical"
+                    android:padding="16dp"
+                    android:visibility="gone">
+
+                    <FrameLayout
+                        android:id="@+id/tvDailyRewardCardBox"
+                        android:layout_width="match_parent"
+                        android:layout_height="0dp"
+                        android:layout_weight="1">
+
+                        <ImageView
+                            android:id="@+id/tvDailyRewardWinnerImage"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:contentDescription="@string/daily_reward_title"
+                            android:padding="12dp"
+                            android:scaleType="fitCenter" />
+
+                        <FrameLayout
+                            android:id="@+id/tvDailyRewardCardShineClip"
+                            android:layout_width="10dp"
+                            android:layout_height="10dp"
+                            android:layout_gravity="center"
+                            android:visibility="invisible">
+
+                            <View
+                                android:id="@+id/tvDailyRewardCardShine"
+                                android:layout_width="56dp"
+                                android:layout_height="600dp"
+                                android:layout_gravity="center"
+                                android:background="@drawable/bg_card_shine"
+                                android:rotation="35" />
+                        </FrameLayout>
+                    </FrameLayout>
+
+                    <LinearLayout
+                        android:id="@+id/tvDailyRewardResultMeta"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:gravity="center"
+                        android:orientation="vertical"
+                        android:paddingHorizontal="12dp">
+
+                        <LinearLayout
+                            android:id="@+id/tvDailyRewardWinnerRarityBadge"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:background="@drawable/bg_badge_dark"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal"
+                            android:paddingHorizontal="10dp"
+                            android:paddingVertical="4dp">
+
+                            <View
+                                android:id="@+id/tvDailyRewardWinnerRarityDot"
+                                android:layout_width="11dp"
+                                android:layout_height="11dp"
+                                android:background="@drawable/bg_rarity_square" />
+
+                            <TextView
+                                android:id="@+id/tvDailyRewardWinnerRarityText"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="6dp"
+                                android:textColor="@color/white"
+                                android:textSize="12sp"
+                                android:textStyle="bold"
+                                tools:text="Epic" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/tvDailyRewardResultTitle"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:gravity="center"
+                            android:textColor="@color/white"
+                            android:textSize="18sp"
+                            android:textStyle="bold"
+                            tools:text="Congratulations!" />
+
+                        <LinearLayout
+                            android:id="@+id/tvDailyRewardConsolationRow"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal"
+                            android:visibility="gone">
+
+                            <TextView
+                                android:id="@+id/tvDailyRewardConsolationText"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:textColor="@color/brand_green"
+                                android:textSize="14sp"
+                                android:textStyle="bold"
+                                tools:text="+30m watch time to Level" />
+
+                            <ImageView
+                                android:id="@+id/tvDailyRewardConsolationBadge"
+                                android:layout_width="22dp"
+                                android:layout_height="22dp"
+                                android:layout_marginStart="6dp"
+                                android:contentDescription="@string/daily_reward_title"
+                                android:visibility="gone" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/tvDailyRewardDuplicateNote"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:ellipsize="end"
+                            android:gravity="center"
+                            android:maxLines="2"
+                            android:text="@string/daily_reward_duplicate_note"
+                            android:textColor="#99FFFFFF"
+                            android:textSize="12sp"
+                            android:visibility="gone" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- 6. Not Logged In State -->
+                <LinearLayout
+                    android:id="@+id/tvDailyRewardLoginGroup"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:orientation="vertical"
+                    android:padding="32dp"
+                    android:visibility="gone">
+
+                    <ImageView
+                        android:id="@+id/tvDailyRewardLoginIcon"
+                        android:layout_width="56dp"
+                        android:layout_height="56dp"
+                        android:background="@drawable/bg_circle_dark"
+                        android:contentDescription="@string/tv_daily_reward_menu_title"
+                        android:padding="13dp"
+                        android:src="@drawable/ic_daily_reward"
+                        android:tint="@color/brand_green" />
+
+                    <TextView
+                        android:id="@+id/tvDailyRewardLoginMessage"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="16dp"
+                        android:gravity="center"
+                        android:text="@string/tv_daily_reward_login_required"
+                        android:textColor="@color/white"
+                        android:textSize="17sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <!-- 7. Error State -->
+                <LinearLayout
+                    android:id="@+id/tvDailyRewardErrorGroup"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:orientation="vertical"
+                    android:padding="32dp"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:id="@+id/tvDailyRewardErrorText"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:gravity="center"
+                        android:text="@string/daily_reward_load_error"
+                        android:textColor="#E6FFFFFF"
+                        android:textSize="17sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <!-- 8. Loading Spinner -->
+                <LinearLayout
+                    android:id="@+id/tvDailyRewardLoadingGroup"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <ProgressBar
+                        android:id="@+id/tvDailyRewardLoadingProgress"
+                        android:layout_width="46dp"
+                        android:layout_height="46dp"
+                        android:indeterminateTint="@color/brand_green" />
+
+                    <TextView
+                        android:id="@+id/tvDailyRewardLoadingText"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:textColor="#CCFFFFFF"
+                        android:textSize="14sp"
+                        android:visibility="gone"
+                        tools:text="Claiming…" />
+                </LinearLayout>
+            </FrameLayout>
+
+            <!-- Right Panel (~38% width): Description, Primary CTA, Refresh, Inline Rarity Odds -->
+            <LinearLayout
+                android:id="@+id/tvDailyRewardRightPanel"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1.0"
+                android:orientation="vertical"
+                android:padding="18dp">
+
+                <TextView
+                    android:id="@+id/tvDailyRewardDescription"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:lineSpacingExtra="2dp"
+                    android:maxLines="4"
+                    android:text="@string/daily_reward_description"
+                    android:textColor="#CCFFFFFF"
+                    android:textSize="13sp" />
+
+                <!-- Primary CTA (Claim / Login / Retry / Locked / Claimed) -->
+                <TextView
+                    android:id="@+id/btnDailyRewardPrimary"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:background="@drawable/bg_button_primary"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:focusableInTouchMode="false"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:minHeight="46dp"
+                    android:nextFocusDown="@+id/btnDailyRewardRefresh"
+                    android:nextFocusLeft="@+id/btnDailyRewardPrimary"
+                    android:nextFocusRight="@+id/btnDailyRewardPrimary"
+                    android:nextFocusUp="@+id/btnDailyRewardClose"
+                    android:paddingHorizontal="18dp"
+                    android:paddingVertical="10dp"
+                    android:text="@string/daily_reward_claim_button"
+                    android:textColor="#000000"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <!-- Refresh Button -->
+                <TextView
+                    android:id="@+id/btnDailyRewardRefresh"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:background="@drawable/bg_button_dark"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:focusableInTouchMode="false"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:minHeight="42dp"
+                    android:nextFocusDown="@+id/btnDailyRewardRefresh"
+                    android:nextFocusLeft="@+id/btnDailyRewardRefresh"
+                    android:nextFocusRight="@+id/btnDailyRewardRefresh"
+                    android:nextFocusUp="@+id/btnDailyRewardPrimary"
+                    android:paddingHorizontal="18dp"
+                    android:paddingVertical="8dp"
+                    android:text="@string/refresh"
+                    android:textColor="#FFFFFF"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <!-- Inline Rarity Odds Breakdown -->
+                <LinearLayout
+                    android:id="@+id/tvDailyRewardRaritySection"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_marginTop="14dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical"
+                    android:visibility="gone"
+                    tools:visibility="visible">
+
+                    <View
+                        android:id="@+id/tvDailyRewardRarityDivider"
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:layout_marginBottom="10dp"
+                        android:background="#26FFFFFF" />
+
+                    <TextView
+                        android:id="@+id/tvDailyRewardRarityTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="6dp"
+                        android:text="@string/daily_reward_rarity_title"
+                        android:textColor="@color/white"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <LinearLayout
+                        android:id="@+id/tvDailyRewardRarityRows"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

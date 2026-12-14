@@ -109,6 +109,10 @@ UNESCAPED_APOS_RE = re.compile(r"(?<!\\)'")
 
 # Idiomatic Russian overrides keyed by <string name="..."> (raw Android XML inner text).
 GLOSSARY_BY_KEY: dict[str, str] = {
+    "tv_daily_reward_menu_title": "Ежедневный кейс",
+    "tv_daily_reward_login_required": "Войдите в аккаунт, чтобы открывать ежедневный кейс и учитывать время просмотра",
+    "tv_daily_reward_skip_hint": "Нажмите «Назад» или OK, чтобы пропустить анимацию",
+    "qr_login_instructions": "1. Откройте на телефоне приложение KcikTV и войдите в аккаунт.\\n2. Перейдите в Профиль → QR-вход для ТВ и отсканируйте этот QR-код (или отсканируйте камерой, если KcikTV установлен).\\n3. Не открывайте ссылку в обычном браузере: kick.com/tv/login возвращает ошибку 404.\\n4. Убедитесь, что код на экране совпадает с кодом на телефоне.",
     # General / buttons / tabs
     "preview_label": "Предпросмотр",
     "retry": "Повторить",

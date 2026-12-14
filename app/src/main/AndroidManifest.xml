@@ -229,6 +229,7 @@
 
         <activity
             android:name=".mobile.ui.settings.qr.QRScannerActivity"
+            android:exported="false"
             android:screenOrientation="portrait"
             android:theme="@style/Theme.KCIKTV.Mobile" />
 

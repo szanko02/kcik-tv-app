@@ -564,8 +564,18 @@ interface ChannelApiService {
         @Header("Authorization") token: String
     ): Response<dev.xacnio.kciktv.shared.data.model.RecentPredictionsResponse>
 
+    @Headers(
+        "Accept: application/json",
+        "Origin: https://kick.com",
+        "Referer: https://kick.com/"
+    )
     @GET
-    suspend fun getViewerToken(@Url url: String = "https://websockets.kick.com/viewer/v1/token"): Response<okhttp3.ResponseBody>
+    suspend fun getViewerToken(
+        @Url url: String = dev.xacnio.kciktv.shared.ui.tv.TvViewerSessionPolicy.VIEWER_TOKEN_URL,
+        @Header("Authorization") authorization: String? = null,
+        @Header("x-client-token") clientToken: String = dev.xacnio.kciktv.shared.ui.tv.TvViewerSessionPolicy.VIEWER_CLIENT_TOKEN,
+        @Header("x-request-id") requestId: String = dev.xacnio.kciktv.shared.ui.tv.TvViewerSessionPolicy.generateRequestId()
+    ): Response<okhttp3.ResponseBody>
 
     /**
      * Creates a poll in the channel

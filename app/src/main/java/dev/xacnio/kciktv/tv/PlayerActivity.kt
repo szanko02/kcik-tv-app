@@ -142,8 +142,11 @@ import android.app.NotificationManager
 import androidx.core.app.NotificationCompat
 import androidx.media.app.NotificationCompat as MediaNotificationCompat
 import android.app.Notification
+import dev.xacnio.kciktv.mobile.LoginBrowserProfile
+import dev.xacnio.kciktv.mobile.LoginUserAgentHelper
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.shared.PlaybackService
+import dev.xacnio.kciktv.shared.data.api.ProxyConfig
 import dev.xacnio.kciktv.shared.data.api.RetrofitClient
 import dev.xacnio.kciktv.shared.data.api.UserResponse
 import dev.xacnio.kciktv.shared.data.model.ChannelDetailResponse
@@ -156,9 +159,13 @@ import dev.xacnio.kciktv.shared.ui.chat.ChatFlushPolicy
 import dev.xacnio.kciktv.shared.ui.theme.AppThemePalette
 import dev.xacnio.kciktv.shared.ui.theme.MaterialYouPalette
 import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
+import dev.xacnio.kciktv.shared.ui.tv.TvLoginPolicy
 import dev.xacnio.kciktv.shared.ui.tv.TvMatureGatePolicy
 import dev.xacnio.kciktv.shared.ui.tv.TvModeRoutingPolicy
 import dev.xacnio.kciktv.shared.ui.tv.TvPlaybackAbrPolicy
+import dev.xacnio.kciktv.shared.ui.tv.TvViewerSessionPolicy
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import dev.xacnio.kciktv.shared.util.DiagnosticExportManager
 import dev.xacnio.kciktv.shared.util.DiagnosticLogger
 import dev.xacnio.kciktv.shared.util.KickDeepLink
@@ -186,6 +193,11 @@ class PlayerActivity : FragmentActivity() {
     private var ivsPlayer: Player? = null
     private lateinit var tvChannelProfileOverlay: TvChannelProfileOverlay
     private lateinit var tvVodPlaybackController: TvVodPlaybackController
+    private lateinit var tvDailyRewardOverlay: TvDailyRewardOverlay
+    private lateinit var tvViewerSessionController: TvViewerSessionController
+    private var activeViewerChannelSlug: String? = null
+    private var activeViewerChannelId: Long? = null
+    private var activeViewerLivestreamId: Long? = null
     private var pendingVodResumePos: Long = 0L
     private var vodLoadJob: Job? = null
     private var initialChannelsJob: Job? = null
@@ -285,7 +297,12 @@ class PlayerActivity : FragmentActivity() {
     private val updateRepository = UpdateRepository()
     @Volatile
     private var capturedLoginBody: String? = null
-    private val KICK_USER_AGENT = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.6834.163 Mobile Safari/537.36"
+    private var tvLoginBrowserProfile: LoginBrowserProfile = LoginUserAgentHelper.buildProfile(null)
+    @Volatile
+    private var isKpsdkReady: Boolean = false
+    @Volatile
+    private var kpsdkReadyDeferred: CompletableDeferred<Unit>? = null
+    private var tvLoginWarmupJob: Job? = null
     private var loginResultDeferred: CompletableDeferred<LoginResult>? = null
     private var loadingJob: Job? = null
     
@@ -303,7 +320,7 @@ class PlayerActivity : FragmentActivity() {
     }
     private val statsHandler = Handler(Looper.getMainLooper())
     
-    private enum class MenuState { NONE, INFO, QUICK_MENU, SIDEBAR, DRAWER, LOGIN, QUALITY, SEARCH, MATURE_WARNING, CHANNEL_PROFILE, VOD_CONTROLS }
+    private enum class MenuState { NONE, INFO, QUICK_MENU, SIDEBAR, DRAWER, LOGIN, QUALITY, SEARCH, MATURE_WARNING, CHANNEL_PROFILE, VOD_CONTROLS, DAILY_REWARD }
     
     // Flags
     private var lastIsMobile: Boolean? = null
@@ -640,6 +657,9 @@ class PlayerActivity : FragmentActivity() {
                 isUserPaused = true
                 ivsPlayer?.pause()
                 isBackgroundAudioEnabled = false
+                if (::tvViewerSessionController.isInitialized) {
+                    tvViewerSessionController.disconnect()
+                }
             }
         }
     }
@@ -911,6 +931,8 @@ class PlayerActivity : FragmentActivity() {
         @JavascriptInterface
         fun onKpsdkReady() {
             Log.d("PlayerActivity", "🟢 JS reports KPSDK is Ready!")
+            isKpsdkReady = true
+            kpsdkReadyDeferred?.complete(Unit)
         }
     }
 
@@ -1000,6 +1022,20 @@ class PlayerActivity : FragmentActivity() {
         binding.playerView.visibility = View.VISIBLE
         initializeIVSPlayer()
         setupTvProfileAndVod()
+        tvViewerSessionController = TvViewerSessionController(
+            repository = repository,
+            prefs = prefs,
+            scope = lifecycleScope
+        )
+        tvDailyRewardOverlay = TvDailyRewardOverlay(
+            activity = this,
+            rootView = binding.tvDailyRewardInclude.root,
+            repository = repository,
+            prefs = prefs,
+            onRequestLogin = { showLoginPanel() },
+            onClose = { hideAllOverlays() },
+            onAvailabilityChanged = { ready -> updateDailyRewardBadge(ready) }
+        )
         applySettings() // Call after setup
         setupDrawer()
         setupSearch()
@@ -1431,6 +1467,12 @@ class PlayerActivity : FragmentActivity() {
             if (::tvVodPlaybackController.isInitialized) {
                 tvVodPlaybackController.hideControls()
             }
+            if (::tvDailyRewardOverlay.isInitialized && tvDailyRewardOverlay.isVisible) {
+                tvDailyRewardOverlay.hide()
+            }
+            if (currentState == MenuState.LOGIN || currentTvSetupUuid != null) {
+                cleanupTvLoginSession(unloadWebView = true)
+            }
             binding.playerContainer.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
             isChatVisible = false
             isStatsVisible = false
@@ -1447,6 +1489,9 @@ class PlayerActivity : FragmentActivity() {
             if (!prefs.backgroundAudioEnabled && !isBackgroundAudioEnabled && !isTvDevice()) {
                 ivsPlayer?.pause()
                 isBackgroundAudioEnabled = false
+                if (::tvViewerSessionController.isInitialized) {
+                    tvViewerSessionController.disconnect()
+                }
                 stopService(Intent(this, PlaybackService::class.java))
             }
         }
@@ -1661,7 +1706,8 @@ class PlayerActivity : FragmentActivity() {
             isViewHit(binding.chatPanel, x, y) ||
             isViewHit(binding.btnOfflineOpenChannel, x, y) ||
             isViewHit(binding.tvChannelProfileInclude.tvChannelProfileOverlay, x, y) ||
-            isViewHit(binding.tvVodControlsInclude.tvVodControlsOverlay, x, y)
+            isViewHit(binding.tvVodControlsInclude.tvVodControlsOverlay, x, y) ||
+            isViewHit(binding.tvDailyRewardInclude.tvDailyRewardOverlay, x, y)
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
@@ -1796,6 +1842,10 @@ class PlayerActivity : FragmentActivity() {
         binding.btnDrawerMyChannel.setOnClickListener { playMyChannel() }
         binding.btnDrawerSearch.setOnClickListener { showSearchPanel() }
         binding.btnDrawerLanguageFilter.setOnClickListener { showLanguageFilterSidebar() }
+        binding.btnDrawerDailyReward.setOnClickListener {
+            hideDrawer(immediate = true)
+            showDailyRewardOverlay()
+        }
         binding.btnDrawerSettings.setOnClickListener { 
             hideDrawer(immediate = true)
             showSettingsSidebar() 
@@ -1816,6 +1866,12 @@ class PlayerActivity : FragmentActivity() {
                     .setPositiveButton(getString(R.string.yes)) { _, _ ->
                         // Logout logic
                         prefs.clearAuth()
+                        if (::tvViewerSessionController.isInitialized) {
+                            tvViewerSessionController.disconnect()
+                        }
+                        if (::tvDailyRewardOverlay.isInitialized) {
+                            tvDailyRewardOverlay.refreshAvailability()
+                        }
                         
                         // Clear Cookies
                         val cookieManager = android.webkit.CookieManager.getInstance()
@@ -1969,6 +2025,7 @@ class PlayerActivity : FragmentActivity() {
         applyThemeToDynamicButton(binding.btnDrawerMyChannel, themeColor, false)
         applyThemeToDynamicButton(binding.btnDrawerSearch, themeColor, currentListMode == ListMode.SEARCH)
         applyThemeToDynamicButton(binding.btnDrawerLanguageFilter, themeColor, sidebarContext == "LANGUAGE_FILTER")
+        applyThemeToDynamicButton(binding.btnDrawerDailyReward, themeColor, false)
         applyThemeToDynamicButton(binding.btnDrawerSettings, themeColor, false)
         applyThemeToDynamicButton(binding.btnDrawerSwitchMobile, themeColor, false)
         applyThemeToDynamicButton(binding.btnDrawerBoosty, themeColor, false, preserveIconColors = true)
@@ -2160,6 +2217,13 @@ class PlayerActivity : FragmentActivity() {
         hideAllOverlays()
         if (!isLoginWebViewInitialized) {
             setupWebViewLogin()
+        } else {
+            try {
+                binding.loginWebView.onResume()
+            } catch (_: Exception) {}
+            if (!TvLoginPolicy.isValidWebViewLoginOrigin(binding.loginWebView.url) && tvLoginWarmupJob?.isActive != true) {
+                warmupAndLoadLoginWebView()
+            }
         }
         currentState = MenuState.LOGIN
         binding.loginPanel.visibility = View.VISIBLE
@@ -2182,6 +2246,121 @@ class PlayerActivity : FragmentActivity() {
         }
     }
 
+    private fun buildTvLoginHttpClient(): OkHttpClient {
+        val builder = if (ProxyConfig.isConfigured && ProxyConfig.scope == ProxyConfig.SCOPE_ALL) {
+            val type = if (ProxyConfig.type == ProxyConfig.TYPE_SOCKS5) {
+                java.net.Proxy.Type.SOCKS
+            } else {
+                java.net.Proxy.Type.HTTP
+            }
+            val address = java.net.InetSocketAddress.createUnresolved(ProxyConfig.host, ProxyConfig.port)
+            val proxy = java.net.Proxy(type, address)
+            RetrofitClient.buildProxyTestClient(proxy, ProxyConfig.username, ProxyConfig.password).newBuilder()
+        } else {
+            OkHttpClient.Builder()
+        }
+
+        return builder
+            .connectionSpecs(listOf(okhttp3.ConnectionSpec.MODERN_TLS))
+            .protocols(listOf(okhttp3.Protocol.HTTP_2, okhttp3.Protocol.HTTP_1_1))
+            .followRedirects(false)
+            .cookieJar(okhttp3.CookieJar.NO_COOKIES)
+            .connectTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+            .writeTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+    }
+
+    private fun resetKpsdkReadiness() {
+        isKpsdkReady = false
+        kpsdkReadyDeferred?.cancel()
+        kpsdkReadyDeferred = CompletableDeferred()
+    }
+
+    private fun warmupAndLoadLoginWebView() {
+        tvLoginWarmupJob?.cancel()
+        resetKpsdkReadiness()
+        val webView = binding.loginWebView
+        val profile = tvLoginBrowserProfile
+
+        tvLoginWarmupJob = lifecycleScope.launch(Dispatchers.IO) {
+            val cookieManager = CookieManager.getInstance()
+            try {
+                val client = buildTvLoginHttpClient()
+                val request = Request.Builder()
+                    .url("https://kick.com/kick-token-provider")
+                    .header("Accept", "application/json")
+                    .header("Accept-Language", "en-GB,en;q=0.9")
+                    .header("Cache-Control", "no-cache")
+                    .header("Pragma", "no-cache")
+                    .header("Priority", "u=1, i")
+                    .header("Referer", "https://kick.com/")
+                    .header("Sec-Ch-Ua", profile.secChUa)
+                    .header("Sec-Ch-Ua-Mobile", "?1")
+                    .header("Sec-Ch-Ua-Platform", "\"Android\"")
+                    .header("Sec-Fetch-Dest", "empty")
+                    .header("Sec-Fetch-Mode", "cors")
+                    .header("Sec-Fetch-Site", "same-origin")
+                    .header("User-Agent", profile.userAgent)
+                    .build()
+
+                val cookies: List<String>
+                client.newCall(request).execute().use { response ->
+                    cookies = response.headers("Set-Cookie")
+                    Log.d(TAG, "TV kick-token-provider warm-up -> HTTP ${response.code} (cookies=${cookies.size})")
+                }
+
+                withContext(Dispatchers.Main) {
+                    if (isFinishing || isDestroyed) return@withContext
+                    if (cookies.isNotEmpty()) {
+                        for (cookie in cookies) {
+                            cookieManager.setCookie("https://kick.com", cookie)
+                        }
+                        cookieManager.flush()
+                    }
+                    try {
+                        webView.onResume()
+                        webView.loadUrl("https://kick.com")
+                    } catch (_: Exception) {}
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "TV kick-token-provider warm-up failed: ${e.message}")
+                withContext(Dispatchers.Main) {
+                    if (isFinishing || isDestroyed) return@withContext
+                    try {
+                        webView.onResume()
+                        webView.loadUrl("https://kick.com")
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+    }
+
+    private fun cleanupTvLoginSession(unloadWebView: Boolean = false) {
+        currentTvSetupUuid?.let { uuid ->
+            chatWebSocket?.unsubscribeFromTvSetup(uuid)
+        }
+        currentTvSetupUuid = null
+        currentTvSetupCode = null
+        tvLoginWarmupJob?.cancel()
+        tvLoginWarmupJob = null
+        loginResultDeferred?.cancel()
+        loginResultDeferred = null
+        capturedLoginBody = null
+        isKpsdkReady = false
+        kpsdkReadyDeferred?.cancel()
+        kpsdkReadyDeferred = null
+        if (unloadWebView && isLoginWebViewInitialized) {
+            try {
+                binding.loginWebView.stopLoading()
+                binding.loginWebView.loadUrl("about:blank")
+                binding.loginWebView.onPause()
+            } catch (_: Exception) {}
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun setupWebViewLogin() {
         if (isLoginWebViewInitialized) return
@@ -2196,11 +2375,23 @@ class PlayerActivity : FragmentActivity() {
         cookieManager.setAcceptCookie(true)
         cookieManager.setAcceptThirdPartyCookies(webView, true)
 
+        val rawDefaultUa = try {
+            android.webkit.WebSettings.getDefaultUserAgent(this).takeIf { it.isNotBlank() }
+                ?: webView.settings.userAgentString
+        } catch (_: Throwable) {
+            try {
+                webView.settings.userAgentString
+            } catch (_: Throwable) {
+                null
+            }
+        }
+        tvLoginBrowserProfile = LoginUserAgentHelper.buildProfile(rawDefaultUa)
+
         with(webView.settings) {
             javaScriptEnabled = true
             domStorageEnabled = true
             databaseEnabled = true
-            userAgentString = KICK_USER_AGENT
+            userAgentString = tvLoginBrowserProfile.userAgent
             javaScriptCanOpenWindowsAutomatically = true
             setSupportMultipleWindows(false)
             loadWithOverviewMode = true
@@ -2222,207 +2413,251 @@ class PlayerActivity : FragmentActivity() {
         webView.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): android.webkit.WebResourceResponse? {
                 if (request == null) return null
-                val url = request.url.toString()
-                val method = request.method.uppercase()
+                val uri = request.url ?: return null
+                val url = uri.toString()
+                val method = request.method.uppercase(Locale.ROOT)
                 
-                if (!url.contains("kick.com")) return null
-                if (method == "POST" && !url.contains("/mobile/login")) return null
+                if (method != "POST") return null
+                if (!TvLoginPolicy.isValidWebViewLoginOrigin(url)) return null
+                if ((uri.path ?: "").trimEnd('/') != "/mobile/login") return null
                 
-                if (method == "POST" && url.contains("/mobile/login")) {
-                    Log.d("PlayerActivity", "🎯 LOGIN REQUEST INTERCEPTED!")
+                Log.d("PlayerActivity", "🎯 LOGIN REQUEST INTERCEPTED!")
+
+                val body = capturedLoginBody?.takeIf { it.isNotBlank() } ?: return null
+                capturedLoginBody = null
+
+                val headers = request.requestHeaders ?: emptyMap()
+                val kpsdkCd = headers["x-kpsdk-cd"] ?: headers["X-Kpsdk-Cd"]
+                val kpsdkCt = headers["x-kpsdk-ct"] ?: headers["X-Kpsdk-Ct"]
+                val kpsdkH = headers["x-kpsdk-h"] ?: headers["X-Kpsdk-H"]
+                val kpsdkV = headers["x-kpsdk-v"] ?: headers["X-Kpsdk-V"]
+                val xsrfToken = headers["x-xsrf-token"] ?: headers["X-Xsrf-Token"]
+                val referer = headers["referer"] ?: headers["Referer"]
+                val authorization = headers["authorization"] ?: headers["Authorization"]
+                val contentType = headers["content-type"] ?: headers["Content-Type"] ?: "application/json"
+                val profile = tvLoginBrowserProfile
+
+                try {
+                    val client = buildTvLoginHttpClient()
                     
-                    val headers = request.requestHeaders ?: emptyMap()
-                    val kpsdkCd = headers["x-kpsdk-cd"] ?: headers["X-Kpsdk-Cd"]
-                    val kpsdkCt = headers["x-kpsdk-ct"] ?: headers["X-Kpsdk-Ct"]
-                    val kpsdkH = headers["x-kpsdk-h"] ?: headers["X-Kpsdk-H"]
-                    val kpsdkV = headers["x-kpsdk-v"] ?: headers["X-Kpsdk-V"]
-                    val xsrfToken = headers["x-xsrf-token"] ?: headers["X-Xsrf-Token"]
-                    val referer = headers["referer"] ?: headers["Referer"]
-                    val authorization = headers["authorization"] ?: headers["Authorization"]
-                    val contentType = headers["content-type"] ?: headers["Content-Type"] ?: "application/json"
+                    val requestBuilder = Request.Builder()
+                        .url("https://kick.com/mobile/login")
+                        .post(body.toRequestBody(contentType.toMediaType()))
                     
-                    val body = capturedLoginBody ?: "{}"
+                    requestBuilder.header("Sec-Ch-Ua", profile.secChUa)
+                    requestBuilder.header("Sec-Ch-Ua-Mobile", "?1")
+                    requestBuilder.header("Sec-Ch-Ua-Platform", "\"Android\"")
+                    requestBuilder.header("Upgrade-Insecure-Requests", "1")
+                    requestBuilder.header("Origin", "https://kick.com")
+                    requestBuilder.header("Content-Type", contentType)
+                    requestBuilder.header("User-Agent", profile.userAgent)
+                    requestBuilder.header("Accept", "application/json, text/plain, */*")
+                    requestBuilder.header("Sec-Fetch-Site", "same-origin")
+                    requestBuilder.header("Sec-Fetch-Mode", "cors")
+                    requestBuilder.header("Sec-Fetch-Dest", "empty")
+                    requestBuilder.header("Referer", referer ?: "https://kick.com/")
+                    requestBuilder.header("Accept-Encoding", "gzip, deflate")
+                    requestBuilder.header("Accept-Language", "en-US,en;q=0.9")
                     
-                    try {
-                        val client = RetrofitClient.proxiedOkHttpClient.newBuilder()
-                            .connectionSpecs(listOf(okhttp3.ConnectionSpec.RESTRICTED_TLS, okhttp3.ConnectionSpec.CLEARTEXT))
-                            .followRedirects(true)
-                            .followSslRedirects(true)
-                            .cookieJar(okhttp3.CookieJar.NO_COOKIES)
-                            .build()
-                        
-                        val requestBuilder = Request.Builder()
-                            .url(url)
-                            .post(body.toRequestBody(contentType.toMediaType()))
-                        
-                        requestBuilder.header("User-Agent", KICK_USER_AGENT)
-                        requestBuilder.header("Content-Type", contentType)
-                        requestBuilder.header("Accept", "application/json, text/plain, */*")
-                        if (referer != null) requestBuilder.header("Referer", referer)
-                        
-                        // Parse Cookies to extract Manual Valid Tokens
-                        val cookieStr = cookieManager.getCookie("https://kick.com")
-                        var extractedXsrf: String? = null
-                        var extractedSession: String? = null
-                        
-                        if (cookieStr != null) {
-                            val pairs = cookieStr.split(";")
-                            for (pair in pairs) {
-                                val parts = pair.trim().split("=")
-                                if (parts.size >= 2) {
-                                    val key = parts[0].trim()
-                                    val value = parts.drop(1).joinToString("=")
-                                    if (key == "XSRF-TOKEN") {
-                                        extractedXsrf = try { java.net.URLDecoder.decode(value, "UTF-8") } catch(e: Exception) { value }
-                                    } else if (key == "kick_session") {
-                                        extractedSession = try { java.net.URLDecoder.decode(value, "UTF-8") } catch(e: Exception) { value }
-                                    }
+                    // Parse Cookies to extract Manual Valid Tokens
+                    val cookieStr = cookieManager.getCookie("https://kick.com")
+                    var extractedXsrf: String? = null
+                    var extractedSession: String? = null
+
+                    if (cookieStr != null) {
+                        val pairs = cookieStr.split(";")
+                        for (pair in pairs) {
+                            val parts = pair.trim().split("=")
+                            if (parts.size >= 2) {
+                                val key = parts[0].trim()
+                                val value = parts.drop(1).joinToString("=")
+                                if (key == "XSRF-TOKEN") {
+                                    extractedXsrf = try { java.net.URLDecoder.decode(value, "UTF-8") } catch (_: Exception) { value }
+                                } else if (key == "kick_session") {
+                                    extractedSession = try { java.net.URLDecoder.decode(value, "UTF-8") } catch (_: Exception) { value }
                                 }
                             }
                         }
-
-                        val finalXsrf = extractedXsrf ?: xsrfToken
-                        if (!finalXsrf.isNullOrEmpty()) {
-                            requestBuilder.header("X-XSRF-TOKEN", finalXsrf)
-                        }
-
-                        if (!extractedSession.isNullOrEmpty()) {
-                            requestBuilder.header("Authorization", "Bearer $extractedSession")
-                        } else if (authorization != null) {
-                            requestBuilder.header("Authorization", authorization)
-                        }
-                        if (kpsdkCd != null) requestBuilder.header("x-kpsdk-cd", kpsdkCd)
-                        if (kpsdkCt != null) requestBuilder.header("x-kpsdk-ct", kpsdkCt)
-                        if (kpsdkH != null) requestBuilder.header("x-kpsdk-h", kpsdkH)
-                        if (kpsdkV != null) requestBuilder.header("x-kpsdk-v", kpsdkV)
-                        
-                        if (cookieStr != null) requestBuilder.header("Cookie", cookieStr)
-                        
-                        client.newCall(requestBuilder.build()).execute().use { response ->
-                            val responseBodyString = response.body?.string() ?: ""
-                            
-                            Log.d("PlayerActivity", "Login Response: ${response.code}")
-                            
-                            if (response.code in 200..299) {
-                                if (responseBodyString.contains("\"2fa_required\":true") || responseBodyString.contains("\"otp_required\":true")) {
-                                    Log.d("PlayerActivity", "🚨 2FA/OTP Required!")
-                                    loginResultDeferred?.complete(LoginResult.TwoFARequired("OTP Verification Required"))
-                                } else {
-                                    try {
-                                        val json = org.json.JSONObject(responseBodyString)
-                                        val token = json.getString("token")
-                                        var username = "Kick User"
-                                        var profilePic: String? = null
-                                        
-                                        // Try to get email as well if available, or just username
-                                        var userEmail = ""
-                                        var userId: Long? = null
-                                        var slug: String? = null
-
-                                        if (json.has("user")) {
-                                            val u = json.getJSONObject("user")
-                                            username = u.optString("username", username)
-                                            profilePic = u.optString("profile_pic").takeIf { it.isNotEmpty() }
-                                                ?: u.optString("profile_picture").takeIf { it.isNotEmpty() }
-                                                ?: u.optString("profilepic").takeIf { it.isNotEmpty() }
-                                            userEmail = u.optString("email", "")
-                                            userId = u.optLong("id").takeIf { it > 0 }
-                                        }
-
-                                        // --- FETCH FULL USER DETAILS (api/v1/user) ---
-                                        try {
-                                            Log.d("PlayerActivity", "🔍 Fetching Full User Details...")
-                                            val userReq = Request.Builder()
-                                                .url("https://kick.com/api/v1/user")
-                                                .header("Authorization", "Bearer $token")
-                                                .header("Accept", "application/json")
-                                                .header("User-Agent", KICK_USER_AGENT)
-                                                .header("Cookie", cookieStr ?: "")
-                                                .build()
-                                                
-                                            client.newCall(userReq).execute().use { userRes ->
-                                                if (userRes.isSuccessful) {
-                                                    val userBody = userRes.body?.string() ?: "{}"
-                                                    val userJson = org.json.JSONObject(userBody)
-                                                    
-                                                    username = userJson.optString("username", username)
-                                                    userId = userJson.optLong("id", userId ?: 0L).takeIf { it > 0 }
-                                                    if (userJson.has("profilepic") && !userJson.isNull("profilepic")) {
-                                                        profilePic = userJson.getString("profilepic")
-                                                    } else if (userJson.has("profile_picture") && !userJson.isNull("profile_picture")) {
-                                                        profilePic = userJson.getString("profile_picture")
-                                                    } else if (userJson.has("profile_pic") && !userJson.isNull("profile_pic")) {
-                                                        profilePic = userJson.getString("profile_pic")
-                                                    }
-                                                    val streamerChannel = userJson.optJSONObject("streamer_channel")
-                                                    slug = streamerChannel?.optString("slug")
-                                                    if (slug.isNullOrEmpty()) slug = username
-                                                    
-                                                    Log.d("PlayerActivity", "✅ User Details Fetched: $username (ID: $userId, Slug: $slug)")
-                                                }
-                                            }
-                                        } catch (e: Exception) {
-                                            Log.e("PlayerActivity", "Error fetching user details", e)
-                                        }
-
-                                        val userObj = UserResponse(
-                                            id = userId,
-                                            username = username,
-                                            email = userEmail.ifEmpty { null },
-                                            bio = null,
-                                            profilePic = profilePic,
-                                            streamerChannel = slug?.let { 
-                                                dev.xacnio.kciktv.shared.data.api.StreamerChannelData(
-                                                    id = null,
-                                                    userId = userId,
-                                                    slug = it,
-                                                    playbackUrl = null,
-                                                    isBanned = false,
-                                                    vodEnabled = null
-                                                )
-                                            }
-                                        )
-                                        
-                                        val responseCookies = response.headers("Set-Cookie")
-                                        if (responseCookies.isNotEmpty()) {
-                                            prefs.savedCookies = null
-                                        }
-                                        for (c in responseCookies) {
-                                            cookieManager.setCookie("https://kick.com", c)
-                                            prefs.appendCookies("https://kick.com", c)
-                                        }
-                                        cookieManager.flush()
-                                        
-                                        loginResultDeferred?.complete(LoginResult.Success(token, userObj))
-                                    } catch (e: Exception) {
-                                        e.printStackTrace()
-                                        loginResultDeferred?.complete(LoginResult.Error("Parse Error: ${e.message}"))
-                                    }
-                                }
-                            } else {
-                                var errorMsg = "Login Failed (${response.code})"
-                                try {
-                                    val json = org.json.JSONObject(responseBodyString)
-                                    errorMsg = json.optString("message", json.optString("error", errorMsg))
-                                } catch(e: Exception) {}
-                                loginResultDeferred?.complete(LoginResult.Error(errorMsg))
-                            }
-                            
-                            return android.webkit.WebResourceResponse(
-                                "application/json", "UTF-8", response.code, "OK", null, java.io.ByteArrayInputStream(responseBodyString.toByteArray())
-                            )
-                        }
-                        
-                    } catch (e: Exception) {
-                        loginResultDeferred?.complete(LoginResult.Error(e.message ?: "Unknown Error"))
-                        return null
                     }
+
+                    val finalXsrf = extractedXsrf ?: xsrfToken
+                    if (!finalXsrf.isNullOrEmpty()) {
+                        requestBuilder.header("X-XSRF-TOKEN", finalXsrf)
+                    }
+
+                    if (!extractedSession.isNullOrEmpty()) {
+                        requestBuilder.header("Authorization", "Bearer $extractedSession")
+                    } else if (authorization != null) {
+                        requestBuilder.header("Authorization", authorization)
+                    }
+                    if (kpsdkCd != null) requestBuilder.header("x-kpsdk-cd", kpsdkCd)
+                    if (kpsdkCt != null) requestBuilder.header("x-kpsdk-ct", kpsdkCt)
+                    if (kpsdkH != null) requestBuilder.header("x-kpsdk-h", kpsdkH)
+                    if (kpsdkV != null) requestBuilder.header("x-kpsdk-v", kpsdkV)
+
+                    if (cookieStr != null) requestBuilder.header("Cookie", cookieStr)
+
+                    val responseCode: Int
+                    val responseMessage: String
+                    val contentEncoding: String?
+                    val responseCookies: List<String>
+                    var responseBodyBytes: ByteArray
+                    client.newCall(requestBuilder.build()).execute().use { response ->
+                        responseCode = response.code
+                        responseMessage = response.message
+                        contentEncoding = response.header("Content-Encoding")
+                        responseCookies = response.headers("Set-Cookie")
+                        responseBodyBytes = response.body?.bytes() ?: ByteArray(0)
+                    }
+
+                    if (contentEncoding?.equals("gzip", ignoreCase = true) == true) {
+                        try {
+                            java.util.zip.GZIPInputStream(java.io.ByteArrayInputStream(responseBodyBytes)).use { gzipStream ->
+                                responseBodyBytes = gzipStream.readBytes()
+                            }
+                        } catch (e: Exception) {
+                            Log.e("PlayerActivity", "Failed to decompress GZIP login response", e)
+                        }
+                    }
+
+                    val responseBodyString = String(responseBodyBytes, Charsets.UTF_8)
+                    Log.d("PlayerActivity", "Login Response: $responseCode")
+
+                    if (responseCode in 200..299) {
+                        if (responseBodyString.contains("\"2fa_required\":true") || responseBodyString.contains("\"otp_required\":true")) {
+                            Log.d("PlayerActivity", "🚨 2FA/OTP Required!")
+                            loginResultDeferred?.complete(LoginResult.TwoFARequired("OTP Verification Required"))
+                        } else {
+                            try {
+                                val json = org.json.JSONObject(responseBodyString)
+                                val token = json.getString("token")
+                                var username = "Kick User"
+                                var profilePic: String? = null
+                                var userEmail = ""
+                                var userId: Long? = null
+                                var slug: String? = null
+
+                                if (json.has("user")) {
+                                    val u = json.getJSONObject("user")
+                                    username = u.optString("username", username)
+                                    profilePic = u.optString("profile_pic").takeIf { it.isNotEmpty() }
+                                        ?: u.optString("profile_picture").takeIf { it.isNotEmpty() }
+                                        ?: u.optString("profilepic").takeIf { it.isNotEmpty() }
+                                    userEmail = u.optString("email", "")
+                                    userId = u.optLong("id").takeIf { it > 0 }
+                                }
+
+                                // --- FETCH FULL USER DETAILS (api/v1/user) ---
+                                try {
+                                    Log.d("PlayerActivity", "🔍 Fetching Full User Details...")
+                                    val userReq = Request.Builder()
+                                        .url("https://kick.com/api/v1/user")
+                                        .header("Authorization", "Bearer $token")
+                                        .header("Accept", "application/json")
+                                        .header("User-Agent", profile.userAgent)
+                                        .header("Cookie", cookieStr ?: "")
+                                        .build()
+
+                                    client.newCall(userReq).execute().use { userRes ->
+                                        if (userRes.isSuccessful) {
+                                            val userBody = userRes.body?.string() ?: "{}"
+                                            val userJson = org.json.JSONObject(userBody)
+
+                                            username = userJson.optString("username", username)
+                                            userId = userJson.optLong("id", userId ?: 0L).takeIf { it > 0 }
+                                            if (userJson.has("profilepic") && !userJson.isNull("profilepic")) {
+                                                profilePic = userJson.getString("profilepic")
+                                            } else if (userJson.has("profile_picture") && !userJson.isNull("profile_picture")) {
+                                                profilePic = userJson.getString("profile_picture")
+                                            } else if (userJson.has("profile_pic") && !userJson.isNull("profile_pic")) {
+                                                profilePic = userJson.getString("profile_pic")
+                                            }
+                                            val streamerChannel = userJson.optJSONObject("streamer_channel")
+                                            slug = streamerChannel?.optString("slug")
+                                            if (slug.isNullOrEmpty()) slug = username
+
+                                            Log.d("PlayerActivity", "✅ User Details Fetched: $username (ID: $userId, Slug: $slug)")
+                                        }
+                                    }
+                                } catch (e: Exception) {
+                                    Log.e("PlayerActivity", "Error fetching user details", e)
+                                }
+
+                                val userObj = UserResponse(
+                                    id = userId,
+                                    username = username,
+                                    email = userEmail.ifEmpty { null },
+                                    bio = null,
+                                    profilePic = profilePic,
+                                    streamerChannel = slug?.let {
+                                        dev.xacnio.kciktv.shared.data.api.StreamerChannelData(
+                                            id = null,
+                                            userId = userId,
+                                            slug = it,
+                                            playbackUrl = null,
+                                            isBanned = false,
+                                            vodEnabled = null
+                                        )
+                                    }
+                                )
+
+                                if (responseCookies.isNotEmpty()) {
+                                    prefs.savedCookies = null
+                                }
+                                for (c in responseCookies) {
+                                    cookieManager.setCookie("https://kick.com", c)
+                                    prefs.appendCookies("https://kick.com", c)
+                                }
+                                cookieManager.flush()
+
+                                loginResultDeferred?.complete(LoginResult.Success(token, userObj))
+                            } catch (e: Exception) {
+                                e.printStackTrace()
+                                loginResultDeferred?.complete(LoginResult.Error("Parse Error: ${e.message}"))
+                            }
+                        }
+                    } else {
+                        val errorMsg = TvLoginPolicy.extractLoginErrorMessage(responseCode, responseBodyString)
+                        loginResultDeferred?.complete(LoginResult.Error(errorMsg))
+                    }
+
+                    return android.webkit.WebResourceResponse(
+                        "application/json",
+                        "UTF-8",
+                        responseCode,
+                        responseMessage.ifEmpty { "OK" },
+                        mapOf(
+                            "Content-Type" to "application/json",
+                            "Access-Control-Allow-Origin" to "https://kick.com",
+                            "Access-Control-Allow-Credentials" to "true"
+                        ),
+                        java.io.ByteArrayInputStream(responseBodyBytes)
+                    )
+                } catch (e: Exception) {
+                    loginResultDeferred?.complete(LoginResult.Error(e.message ?: "Unknown Error"))
+                    return android.webkit.WebResourceResponse(
+                        "application/json",
+                        "UTF-8",
+                        503,
+                        "Service Unavailable",
+                        mapOf(
+                            "Content-Type" to "application/json",
+                            "Access-Control-Allow-Origin" to "https://kick.com",
+                            "Access-Control-Allow-Credentials" to "true"
+                        ),
+                        java.io.ByteArrayInputStream(ByteArray(0))
+                    )
+                } finally {
+                    capturedLoginBody = null
                 }
-                return null
             }
             
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                if (url.isNullOrBlank() || url == "about:blank" || !TvLoginPolicy.isValidWebViewLoginOrigin(url)) {
+                    isKpsdkReady = false
+                    return
+                }
                 view?.evaluateJavascript("""
                     (function() {
                         document.querySelectorAll('video, audio').forEach(el => { el.muted = true; el.pause(); });
@@ -2439,7 +2674,7 @@ class PlayerActivity : FragmentActivity() {
             }
         }
         
-        webView.loadUrl("https://kick.com")
+        warmupAndLoadLoginWebView()
     }
 
     private suspend fun performWebViewLogin(email: String, pass: String, otp: String?): LoginResult {
@@ -2449,30 +2684,41 @@ class PlayerActivity : FragmentActivity() {
             } else {
                 try {
                     binding.loginWebView.onResume()
-                    if (binding.loginWebView.url == "about:blank" || binding.loginWebView.url.isNullOrBlank()) {
-                        binding.loginWebView.loadUrl("https://kick.com")
-                    }
                 } catch (_: Exception) {}
+                if (!TvLoginPolicy.isValidWebViewLoginOrigin(binding.loginWebView.url) && tvLoginWarmupJob?.isActive != true) {
+                    warmupAndLoadLoginWebView()
+                }
             }
             val webView = binding.loginWebView
-            val deferred = CompletableDeferred<LoginResult>()
-            loginResultDeferred = deferred
-            
-            // Launch background task to hit sanctum/csrf FIRST
-            lifecycleScope.launch(Dispatchers.IO) {
+
+            // Wait for https://kick.com origin and KPSDK readiness (bounded 6s timeout)
+            val readyDeadlineMs = SystemClock.elapsedRealtime() + 6000L
+            withTimeoutOrNull(6000L) {
+                tvLoginWarmupJob?.join()
+                while (!TvLoginPolicy.isValidWebViewLoginOrigin(webView.url)) {
+                    delay(100L)
+                }
+                if (!isKpsdkReady) {
+                    val remainingMs = (readyDeadlineMs - SystemClock.elapsedRealtime()).coerceAtLeast(200L)
+                    withTimeoutOrNull(remainingMs) {
+                        kpsdkReadyDeferred?.await()
+                    }
+                }
+            }
+
+            if (!TvLoginPolicy.isValidWebViewLoginOrigin(webView.url)) {
+                return@withContext LoginResult.Error("Login page not ready. Please try again.")
+            }
+
+            val profile = tvLoginBrowserProfile
+
+            // Hit sanctum/csrf before posting credentials
+            withContext(Dispatchers.IO) {
                 try {
                     Log.d("PlayerActivity", "⚡ Requesting Sanctum CSRF...")
                     val cookieManager = CookieManager.getInstance()
                     val currentCookies = cookieManager.getCookie("https://kick.com")
-                    
-                    val client = RetrofitClient.proxiedOkHttpClient.newBuilder()
-                        .connectionSpecs(listOf(okhttp3.ConnectionSpec.RESTRICTED_TLS, okhttp3.ConnectionSpec.CLEARTEXT))
-                        .protocols(listOf(okhttp3.Protocol.HTTP_2, okhttp3.Protocol.HTTP_1_1))
-                        .followRedirects(true)
-                        .followSslRedirects(true)
-                        .cookieJar(okhttp3.CookieJar.NO_COOKIES) 
-                        .connectTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
-                        .build()
+                    val client = buildTvLoginHttpClient()
 
                     val request = Request.Builder()
                         .url("https://kick.com/sanctum/csrf")
@@ -2482,13 +2728,13 @@ class PlayerActivity : FragmentActivity() {
                         .header("Pragma", "no-cache")
                         .header("Priority", "u=1, i")
                         .header("Referer", "https://kick.com/")
-                        .header("Sec-Ch-Ua", "\"Chromium\";v=\"132\", \"Android WebView\";v=\"132\", \"Not-A.Brand\";v=\"24\"")
+                        .header("Sec-Ch-Ua", profile.secChUa)
                         .header("Sec-Ch-Ua-Mobile", "?1")
                         .header("Sec-Ch-Ua-Platform", "\"Android\"")
                         .header("Sec-Fetch-Dest", "empty")
                         .header("Sec-Fetch-Mode", "cors")
                         .header("Sec-Fetch-Site", "same-origin")
-                        .header("User-Agent", KICK_USER_AGENT)
+                        .header("User-Agent", profile.userAgent)
                         .header("Cookie", currentCookies ?: "")
                         .build()
 
@@ -2503,16 +2749,15 @@ class PlayerActivity : FragmentActivity() {
                                 val configScript = matches.map { it.groupValues[1] }.find { it.contains("window.KPSDK") }
                                 if (configScript != null) {
                                     withContext(Dispatchers.Main) {
-                                        try { webView.evaluateJavascript(configScript, null) } catch (t: Throwable) {}
+                                        try { webView.evaluateJavascript(configScript, null) } catch (_: Throwable) {}
                                     }
                                 }
-                            } catch (e: Exception) {}
+                            } catch (_: Exception) {}
                         }
                         
-                        // Update cookies if any
                         val newCookies = response.headers("Set-Cookie")
                         if (newCookies.isNotEmpty()) {
-                             withContext(Dispatchers.Main) {
+                            withContext(Dispatchers.Main) {
                                 for (cookie in newCookies) {
                                     cookieManager.setCookie("https://kick.com", cookie)
                                 }
@@ -2520,33 +2765,41 @@ class PlayerActivity : FragmentActivity() {
                             }
                         }
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     Log.e("PlayerActivity", "Sanctum CSRF Check Failed", e)
                 }
-
-                // Proceed to Login Flow (Main Thread)
-                withContext(Dispatchers.Main) {
-                    val json = org.json.JSONObject()
-                    json.put("email", email)
-                    json.put("password", pass)
-                    json.put("isMobileRequest", true)
-                    if (!otp.isNullOrEmpty()) json.put("one_time_password", otp)
-                    
-                    val payload = json.toString()
-                    capturedLoginBody = payload // Set directly
-                    
-                    // Inject a dummy POST request to trigger shouldInterceptRequest
-                    // CRITICAL: Send the REAL body so KPSDK calculates the correct headers/checksums!
-                    webView.evaluateJavascript("""
-                        var loginPayload = $payload;
-                        fetch('https://kick.com/mobile/login', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify(loginPayload)
-                        }).catch(err => console.error(err));
-                    """.trimIndent(), null)
-                }
             }
+
+            if (!TvLoginPolicy.isValidWebViewLoginOrigin(webView.url)) {
+                return@withContext LoginResult.Error("Login page not ready. Please try again.")
+            }
+
+            val deferred = CompletableDeferred<LoginResult>()
+            loginResultDeferred = deferred
+
+            val json = org.json.JSONObject()
+            json.put("email", email)
+            json.put("password", pass)
+            json.put("isMobileRequest", true)
+            if (!otp.isNullOrEmpty()) json.put("one_time_password", otp)
+
+            val payload = json.toString()
+            capturedLoginBody = payload
+
+            // CRITICAL: Send the REAL body from https://kick.com origin so KPSDK calculates valid headers
+            webView.evaluateJavascript("""
+                (function() {
+                    if (location.origin !== 'https://kick.com') return;
+                    var loginPayload = $payload;
+                    fetch('https://kick.com/mobile/login', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(loginPayload)
+                    }).catch(err => console.error(err));
+                })();
+            """.trimIndent(), null)
             
             try {
                 withContext(Dispatchers.IO) {
@@ -2554,10 +2807,13 @@ class PlayerActivity : FragmentActivity() {
                         deferred.await()
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 LoginResult.Error("Timeout: ${e.message}")
             } finally {
                 loginResultDeferred = null
+                capturedLoginBody = null
             }
         }
     }
@@ -2566,6 +2822,12 @@ class PlayerActivity : FragmentActivity() {
     private var currentTvSetupCode: String? = null
 
     private fun startTvLoginFlow() {
+        currentTvSetupUuid?.let { previousUuid ->
+            chatWebSocket?.unsubscribeFromTvSetup(previousUuid)
+        }
+        currentTvSetupUuid = null
+        currentTvSetupCode = null
+
         // Generate UUID and Code
         val uuid = java.util.UUID.randomUUID().toString().uppercase()
         val code = (100000..999999).random().toString()
@@ -2660,12 +2922,17 @@ class PlayerActivity : FragmentActivity() {
                                     
                                     withContext(Dispatchers.Main) {
                                         prefs.saveAuth(token, username, profilePic, userId, slug)
+                                        prefs.commitActiveAccountToList()
                                         updateDrawerUserInfo()
                                         Toast.makeText(this@PlayerActivity, getString(R.string.login_success, username), Toast.LENGTH_SHORT).show()
                                         hideLoginPanel()
                                         
                                         // Unsubscribe/Cleanup
                                         chatWebSocket?.unsubscribeFromTvSetup(uuid)
+                                        reconnectViewerSessionAfterAuthChange()
+                                        if (::tvDailyRewardOverlay.isInitialized) {
+                                            tvDailyRewardOverlay.refreshAvailability()
+                                        }
                                     }
                                 } else {
                                     Log.e(TAG, "Failed to fetch user details after TV login")
@@ -2702,20 +2969,7 @@ class PlayerActivity : FragmentActivity() {
     }
 
     private fun hideLoginPanel() {
-        currentTvSetupUuid?.let { uuid ->
-            chatWebSocket?.unsubscribeFromTvSetup(uuid)
-        }
-        currentTvSetupUuid = null
-        currentTvSetupCode = null
-        loginResultDeferred?.cancel()
-        loginResultDeferred = null
-        if (isLoginWebViewInitialized) {
-            try {
-                binding.loginWebView.stopLoading()
-                binding.loginWebView.loadUrl("about:blank")
-                binding.loginWebView.onPause()
-            } catch (_: Exception) {}
-        }
+        cleanupTvLoginSession(unloadWebView = true)
 
         if (currentState != MenuState.LOGIN) return
         
@@ -2765,10 +3019,15 @@ class PlayerActivity : FragmentActivity() {
                             user?.id,
                             user?.streamerChannel?.slug ?: username
                         )
+                        prefs.commitActiveAccountToList()
                         
                         updateDrawerUserInfo()
                         Toast.makeText(this@PlayerActivity, getString(R.string.login_success, username), Toast.LENGTH_SHORT).show()
                         hideLoginPanel()
+                        reconnectViewerSessionAfterAuthChange()
+                        if (::tvDailyRewardOverlay.isInitialized) {
+                            tvDailyRewardOverlay.refreshAvailability()
+                        }
                     }
                     is LoginResult.TwoFARequired -> {
                         binding.loginOtpContainer.visibility = View.VISIBLE
@@ -2939,10 +3198,11 @@ class PlayerActivity : FragmentActivity() {
         applyThemeToQuickButton(binding.btnRefreshQuick, themeColor, onAccent = palette.onAccent)
         applyThemeToQuickButton(binding.btnStatsQuick, themeColor, onAccent = palette.onAccent)
         applyThemeToQuickButton(binding.btnPipQuick, themeColor, Color.parseColor("#1976D2"), palette.onAccent) // Distinct Blue for PIP
+        applyThemeToQuickButton(binding.btnDailyRewardQuick, themeColor, onAccent = palette.onAccent)
         applyThemeToQuickButton(binding.btnSettingsQuick, themeColor, onAccent = palette.onAccent)
         applyThemeToQuickButton(binding.btnMobileUiQuick, themeColor, onAccent = palette.onAccent)
 
-        // Offline Banner Past Broadcasts CTA + Channel Profile & VOD Overlays
+        // Offline Banner Past Broadcasts CTA + Channel Profile, VOD & Daily Reward Overlays
         binding.btnOfflineOpenChannel.background = makeTvButtonStateDrawable(themeColor, 12f, density)
         binding.btnOfflineOpenChannel.setTextColor(palette.onAccent)
         if (::tvChannelProfileOverlay.isInitialized) {
@@ -2950,6 +3210,9 @@ class PlayerActivity : FragmentActivity() {
         }
         if (::tvVodPlaybackController.isInitialized) {
             tvVodPlaybackController.applyTheme()
+        }
+        if (::tvDailyRewardOverlay.isInitialized) {
+            tvDailyRewardOverlay.applyTheme(palette)
         }
         
         // Update Adapter Themes
@@ -3083,6 +3346,7 @@ class PlayerActivity : FragmentActivity() {
             hideAllOverlays()
             enterPipMode()
         }
+        binding.btnDailyRewardQuick.setOnClickListener { showDailyRewardOverlay() }
         binding.btnSettingsQuick.setOnClickListener { showSettingsSidebar() }
         binding.btnMobileUiQuick.setOnClickListener { switchToMobileUi() }
     }
@@ -3152,6 +3416,79 @@ class PlayerActivity : FragmentActivity() {
         binding.btnOfflineOpenChannel.setOnClickListener {
             val channel = allChannels.getOrNull(currentChannelIndex) ?: return@setOnClickListener
             openChannelProfile(channel)
+        }
+    }
+
+    private fun updateDailyRewardBadge(ready: Boolean) {
+        val dotVisibility = if (ready) View.VISIBLE else View.GONE
+        binding.dailyRewardDrawerDot.visibility = dotVisibility
+        binding.dailyRewardQuickDot.visibility = dotVisibility
+    }
+
+    private fun showDailyRewardOverlay() {
+        hideHandler.removeCallbacks(hideRunnable)
+        hideAllOverlays()
+        binding.playerContainer.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        currentState = MenuState.DAILY_REWARD
+        tvDailyRewardOverlay.show()
+    }
+
+    private fun syncViewerSessionForCurrentChannel(
+        resolvedSlug: String? = null,
+        resolvedChannelId: Long? = null,
+        resolvedLivestreamId: Long? = null
+    ) {
+        if (!::tvViewerSessionController.isInitialized) return
+        val currentChannel = allChannels.getOrNull(currentChannelIndex)
+        if (currentChannel == null) {
+            tvViewerSessionController.disconnect()
+            return
+        }
+        if (resolvedSlug != null && !resolvedSlug.equals(currentChannel.slug, ignoreCase = true)) {
+            return
+        }
+        if (resolvedSlug != null) {
+            activeViewerChannelSlug = currentChannel.slug
+            activeViewerChannelId = TvViewerSessionPolicy.resolveNumericChannelId(resolvedChannelId, currentChannel.id)
+            activeViewerLivestreamId = resolvedLivestreamId
+        }
+        val sameChannel = activeViewerChannelSlug.equals(currentChannel.slug, ignoreCase = true)
+        val channelId = if (sameChannel) {
+            TvViewerSessionPolicy.resolveNumericChannelId(activeViewerChannelId, currentChannel.id)
+        } else {
+            TvViewerSessionPolicy.resolveNumericChannelId(null, currentChannel.id)
+        }
+        val livestreamId = if (sameChannel) activeViewerLivestreamId else null
+
+        tvViewerSessionController.connectOrUpdate(
+            isActivityStarted = lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED),
+            isPipMode = isPipMode,
+            isBackgroundAudioEnabled = isBackgroundAudioEnabled,
+            isVodPlaybackActive = isVodPlaybackActive(),
+            isMatureWarningVisible = currentState == MenuState.MATURE_WARNING || pendingMatureGateSlug != null,
+            isChannelLive = currentChannel.isLive,
+            channelId = channelId,
+            livestreamId = livestreamId,
+            authToken = prefs.authToken
+        )
+    }
+
+    private fun reconnectViewerSessionAfterAuthChange() {
+        if (!::tvViewerSessionController.isInitialized) return
+        val selectedChannel = allChannels.getOrNull(currentChannelIndex)
+        if (isVodPlaybackActive() ||
+            selectedChannel == null ||
+            !selectedChannel.isLive ||
+            currentState == MenuState.MATURE_WARNING ||
+            pendingMatureGateSlug != null
+        ) {
+            tvViewerSessionController.disconnect()
+            return
+        }
+        if (activeViewerChannelSlug.equals(selectedChannel.slug, ignoreCase = true) && activeViewerLivestreamId != null) {
+            syncViewerSessionForCurrentChannel()
+        } else {
+            connectToChat(selectedChannel.slug)
         }
     }
 
@@ -3229,7 +3566,7 @@ class PlayerActivity : FragmentActivity() {
         refreshHandler.removeCallbacks(activeChannelRefreshRunnable)
         uptimeHandler.removeCallbacks(uptimeRunnable)
 
-        // Stop live chat WebSocket
+        // Stop live chat & viewer watch-time WebSockets
         chatConnectJob?.cancel()
         chatConnectJob = null
         clearPendingTvChatBuffer()
@@ -3237,6 +3574,12 @@ class PlayerActivity : FragmentActivity() {
         mockChatSource = null
         chatWebSocket?.disconnect()
         lastSubscribedSlug = null
+        activeViewerChannelSlug = null
+        activeViewerChannelId = null
+        activeViewerLivestreamId = null
+        if (::tvViewerSessionController.isInitialized) {
+            tvViewerSessionController.disconnect()
+        }
         if (isChatVisible) {
             hideChat()
         }
@@ -3775,6 +4118,9 @@ class PlayerActivity : FragmentActivity() {
             stopStabilityWatchdog()
             pendingChannelSlug = null
             pendingMatureGateSlug = channel.slug
+            if (::tvViewerSessionController.isInitialized) {
+                tvViewerSessionController.disconnect()
+            }
             ivsPlayer?.pause()
             binding.playerView.visibility = View.VISIBLE
             Glide.with(this).clear(binding.loadingThumbnailView)
@@ -3820,6 +4166,9 @@ class PlayerActivity : FragmentActivity() {
         connectToChat(channel.slug)
 
         if (!channel.isLive) {
+            if (::tvViewerSessionController.isInitialized) {
+                tvViewerSessionController.disconnect()
+            }
             updateChannelUIForOffline(channel)
             return
         }
@@ -4107,6 +4456,7 @@ class PlayerActivity : FragmentActivity() {
         binding.btnQualityQuick.visibility = if (isLive) View.VISIBLE else View.GONE
         binding.btnStatsQuick.visibility = if (isLive) View.VISIBLE else View.GONE
         binding.btnRefreshQuick.visibility = View.VISIBLE
+        binding.btnDailyRewardQuick.visibility = View.VISIBLE
         binding.btnSettingsQuick.visibility = View.VISIBLE
         binding.btnMobileUiQuick.visibility = View.VISIBLE
         
@@ -4356,7 +4706,13 @@ class PlayerActivity : FragmentActivity() {
     private fun showMatureWarning() {
         hideHandler.removeCallbacks(hideRunnable)
         cancelMatureFocusGuard()
+        if (::tvViewerSessionController.isInitialized) {
+            tvViewerSessionController.disconnect()
+        }
         hideAllOverlays()
+        if (::tvDailyRewardOverlay.isInitialized && tvDailyRewardOverlay.isVisible) {
+            tvDailyRewardOverlay.hide()
+        }
         // Force-cancel any ongoing hide fade animations so no stale view/withEndAction steals focus
         listOf(
             binding.sidebarMenu,
@@ -4408,12 +4764,18 @@ class PlayerActivity : FragmentActivity() {
         setInfoOverlayMarqueeActive(false)
         val profileVisible = ::tvChannelProfileOverlay.isInitialized && tvChannelProfileOverlay.isVisible
         val vodControlsVisible = ::tvVodPlaybackController.isInitialized && tvVodPlaybackController.isControlsVisible
-        if (currentState == MenuState.NONE && !profileVisible && !vodControlsVisible) {
+        val dailyRewardVisible = ::tvDailyRewardOverlay.isInitialized && tvDailyRewardOverlay.isVisible
+        val loginActive = binding.loginPanel.visibility == View.VISIBLE || currentState == MenuState.LOGIN || currentTvSetupUuid != null
+        if (currentState == MenuState.NONE && !profileVisible && !vodControlsVisible && !dailyRewardVisible && !loginActive) {
             sidebarContext = ""
             tagScrollAnimator?.cancel()
             binding.tagScrollView.scrollTo(0, 0)
             binding.playerContainer.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
             return
+        }
+
+        if (loginActive) {
+            cleanupTvLoginSession(unloadWebView = true)
         }
         
         tagScrollAnimator?.cancel()
@@ -4460,6 +4822,9 @@ class PlayerActivity : FragmentActivity() {
         }
         if (::tvVodPlaybackController.isInitialized && tvVodPlaybackController.isControlsVisible) {
             tvVodPlaybackController.hideControls()
+        }
+        if (::tvDailyRewardOverlay.isInitialized && tvDailyRewardOverlay.isVisible) {
+            tvDailyRewardOverlay.hide()
         }
         binding.playerContainer.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
 
@@ -5703,8 +6068,13 @@ class PlayerActivity : FragmentActivity() {
         }
         chatConnectJob?.cancel()
         chatConnectJob = null
-        loginResultDeferred?.cancel()
-        loginResultDeferred = null
+        cleanupTvLoginSession(unloadWebView = false)
+        if (::tvDailyRewardOverlay.isInitialized) {
+            tvDailyRewardOverlay.cleanup()
+        }
+        if (::tvViewerSessionController.isInitialized) {
+            tvViewerSessionController.disconnect()
+        }
 
         tagScrollAnimator?.cancel()
         tagScrollAnimator = null
@@ -5852,6 +6222,14 @@ class PlayerActivity : FragmentActivity() {
             }
             MenuState.MATURE_WARNING -> {
                 dismissMatureWarningAndRestoreSafeChannel()
+                return
+            }
+            MenuState.DAILY_REWARD -> {
+                if (::tvDailyRewardOverlay.isInitialized) {
+                    tvDailyRewardOverlay.handleBackPressed()
+                } else {
+                    hideAllOverlays()
+                }
                 return
             }
             MenuState.QUALITY -> {
@@ -6010,6 +6388,51 @@ class PlayerActivity : FragmentActivity() {
                 KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE -> {
                     super.onKeyDown(keyCode, event)
                 }
+                else -> true
+            }
+        }
+
+        // Dedicated D-pad focus trap & spin skip for TV Daily Reward overlay
+        if (currentState == MenuState.DAILY_REWARD) {
+            if (::tvDailyRewardOverlay.isInitialized && tvDailyRewardOverlay.isSpinning) {
+                when (keyCode) {
+                    KeyEvent.KEYCODE_DPAD_CENTER,
+                    KeyEvent.KEYCODE_ENTER,
+                    KeyEvent.KEYCODE_NUMPAD_ENTER,
+                    KeyEvent.KEYCODE_SPACE -> {
+                        if ((event?.repeatCount ?: 0) == 0) {
+                            tvDailyRewardOverlay.skipSpin()
+                        }
+                        return true
+                    }
+                }
+            }
+            return when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP,
+                KeyEvent.KEYCODE_DPAD_DOWN,
+                KeyEvent.KEYCODE_DPAD_LEFT,
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    val root = binding.tvDailyRewardInclude.tvDailyRewardOverlay
+                    val focused = root.findFocus()
+                    if (focused != null) {
+                        val direction = when (keyCode) {
+                            KeyEvent.KEYCODE_DPAD_UP -> View.FOCUS_UP
+                            KeyEvent.KEYCODE_DPAD_DOWN -> View.FOCUS_DOWN
+                            KeyEvent.KEYCODE_DPAD_LEFT -> View.FOCUS_LEFT
+                            else -> View.FOCUS_RIGHT
+                        }
+                        val nextFocus = android.view.FocusFinder.getInstance()
+                            .findNextFocus(root, focused, direction)
+                        nextFocus?.requestFocus()
+                    }
+                    true
+                }
+                KeyEvent.KEYCODE_DPAD_CENTER,
+                KeyEvent.KEYCODE_ENTER,
+                KeyEvent.KEYCODE_NUMPAD_ENTER,
+                KeyEvent.KEYCODE_VOLUME_UP,
+                KeyEvent.KEYCODE_VOLUME_DOWN,
+                KeyEvent.KEYCODE_VOLUME_MUTE -> super.onKeyDown(keyCode, event)
                 else -> true
             }
         }
@@ -6664,6 +7087,9 @@ class PlayerActivity : FragmentActivity() {
             offlineBannerUrl = offlineBanner
         )
         allChannels[currentIndex] = offlineChannel
+        if (::tvViewerSessionController.isInitialized) {
+            tvViewerSessionController.disconnect()
+        }
         updateChannelUIForOffline(offlineChannel)
         
         ivsPlayer?.pause()
@@ -6684,6 +7110,9 @@ class PlayerActivity : FragmentActivity() {
             categoryName = null
         )
         allChannels[currentIndex] = offlineChannel
+        if (::tvViewerSessionController.isInitialized) {
+            tvViewerSessionController.disconnect()
+        }
         
         // Update UI - Show offline state
         updateChannelUIForOffline(offlineChannel)
@@ -6935,6 +7364,12 @@ class PlayerActivity : FragmentActivity() {
             mockChatSource?.stop()
             mockChatSource = null
             chatWebSocket?.disconnect()
+            activeViewerChannelSlug = null
+            activeViewerChannelId = null
+            activeViewerLivestreamId = null
+            if (::tvViewerSessionController.isInitialized) {
+                tvViewerSessionController.disconnect()
+            }
             if (isChatVisible) {
                 chatHandler.post {
                     chatAdapter?.clearMessages()
@@ -6962,6 +7397,15 @@ class PlayerActivity : FragmentActivity() {
 
                 // 1. Subscribe to channel events (e.g., StreamerIsLive)
                 chatWebSocket?.subscribeToChannelEvents(chatInfo.channelId)
+
+                // Connect/update TV watch-time tracking session when live, non-VOD, non-mature-gated
+                if (lastSubscribedSlug == slug) {
+                    syncViewerSessionForCurrentChannel(
+                        resolvedSlug = slug,
+                        resolvedChannelId = chatInfo.channelId,
+                        resolvedLivestreamId = chatInfo.livestreamId
+                    )
+                }
 
                 // Mock live chat
                 if (dev.xacnio.kciktv.shared.data.mock.MockConfig.enabled && isChatVisible && mockChatSource == null) {
@@ -7102,21 +7546,20 @@ class PlayerActivity : FragmentActivity() {
             return
         }
         val selectedChannel = allChannels.getOrNull(currentChannelIndex)
-        when (
-            TvMatureGatePolicy.resolveResumePlaybackAction(
-                isVodPlaybackActive = isVodPlaybackActive(),
-                isMatureWarningVisible = currentState == MenuState.MATURE_WARNING,
-                isUserPaused = isUserPaused,
-                selectedChannelSlug = selectedChannel?.slug,
-                selectedChannelIsLive = selectedChannel?.isLive == true,
-                selectedChannelIsMature = selectedChannel?.isMature == true,
-                hideMatureWarningPref = prefs.hideMatureWarning,
-                isMatureAcceptedForSession = isMatureAcceptedForSession,
-                loadedLiveSourceSlug = loadedLiveSourceSlug,
-                pendingChannelSlug = pendingChannelSlug,
-                pendingMatureGateSlug = pendingMatureGateSlug
-            )
-        ) {
+        val resumeAction = TvMatureGatePolicy.resolveResumePlaybackAction(
+            isVodPlaybackActive = isVodPlaybackActive(),
+            isMatureWarningVisible = currentState == MenuState.MATURE_WARNING,
+            isUserPaused = isUserPaused,
+            selectedChannelSlug = selectedChannel?.slug,
+            selectedChannelIsLive = selectedChannel?.isLive == true,
+            selectedChannelIsMature = selectedChannel?.isMature == true,
+            hideMatureWarningPref = prefs.hideMatureWarning,
+            isMatureAcceptedForSession = isMatureAcceptedForSession,
+            loadedLiveSourceSlug = loadedLiveSourceSlug,
+            pendingChannelSlug = pendingChannelSlug,
+            pendingMatureGateSlug = pendingMatureGateSlug
+        )
+        when (resumeAction) {
             TvMatureGatePolicy.ResumePlaybackAction.SHOW_MATURE_WARNING -> {
                 ivsPlayer?.pause()
                 binding.playerView.visibility = View.VISIBLE
@@ -7133,12 +7576,33 @@ class PlayerActivity : FragmentActivity() {
             TvMatureGatePolicy.ResumePlaybackAction.NONE -> Unit
         }
         startRefreshTimer()
+        if (::tvDailyRewardOverlay.isInitialized) {
+            tvDailyRewardOverlay.refreshAvailability()
+        }
         // Reconnect chat if it was visible
+        var reconnectedChatForLive = false
         if (isChatVisible) {
             val activeChannel = (if (isVodPlaybackActive()) tvVodPlaybackController.currentChannel else null)
                 ?: allChannels.getOrNull(currentChannelIndex)
             activeChannel?.let { channel ->
                 connectToChat(channel.slug)
+                if (!isVodPlaybackActive() && channel.slug == selectedChannel?.slug) {
+                    reconnectedChatForLive = true
+                }
+            }
+        }
+        // Reconnect live watch-time session on resume even if chat is hidden
+        if (!isVodPlaybackActive() &&
+            selectedChannel?.isLive == true &&
+            resumeAction != TvMatureGatePolicy.ResumePlaybackAction.SHOW_MATURE_WARNING &&
+            resumeAction != TvMatureGatePolicy.ResumePlaybackAction.LOAD_SELECTED_CHANNEL &&
+            currentState != MenuState.MATURE_WARNING &&
+            pendingMatureGateSlug == null
+        ) {
+            if (activeViewerChannelSlug.equals(selectedChannel.slug, ignoreCase = true) && activeViewerLivestreamId != null) {
+                syncViewerSessionForCurrentChannel()
+            } else if (!reconnectedChatForLive) {
+                connectToChat(selectedChannel.slug)
             }
         }
     }
@@ -7153,6 +7617,12 @@ class PlayerActivity : FragmentActivity() {
         mediaSession?.release()
         mediaSession = null
         cleanupBeforeExit()
+        if (::tvViewerSessionController.isInitialized) {
+            tvViewerSessionController.release()
+        }
+        if (::tvDailyRewardOverlay.isInitialized) {
+            tvDailyRewardOverlay.cleanup()
+        }
         if (::binding.isInitialized) {
             try {
                 if (isLoginWebViewInitialized) {
@@ -7491,6 +7961,9 @@ class PlayerActivity : FragmentActivity() {
             mockChatSource?.stop()
             mockChatSource = null
             chatWebSocket?.disconnect()
+            if (::tvViewerSessionController.isInitialized) {
+                tvViewerSessionController.disconnect()
+            }
             return
         }
 
@@ -7521,6 +7994,9 @@ class PlayerActivity : FragmentActivity() {
             mockChatSource?.stop()
             mockChatSource = null
             chatWebSocket?.disconnect()
+            if (::tvViewerSessionController.isInitialized) {
+                tvViewerSessionController.disconnect()
+            }
 
             if (isTvDevice()) {
                 isBackgroundAudioEnabled = false

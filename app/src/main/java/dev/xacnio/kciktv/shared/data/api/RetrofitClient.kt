@@ -120,7 +120,7 @@ object RetrofitClient {
         .build()
 
     // checkUrl (link previews) can hit arbitrary external hosts via absolute @Url — never proxy those.
-    private val PROXY_ELIGIBLE_HOSTS = setOf("kick.com", "web.kick.com", "search.kick.com")
+    private val PROXY_ELIGIBLE_HOSTS = setOf("kick.com", "web.kick.com", "search.kick.com", "websockets.kick.com")
 
     // Default (SCOPE_CRITICAL) proxy scope: paths Kick is known to geo-block per channel/video.
     private val CRITICAL_PROXY_PATH_PREFIXES = listOf(

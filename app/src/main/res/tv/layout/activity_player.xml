@@ -661,6 +661,55 @@
                 android:alpha="0.9" />
         </LinearLayout>
 
+        <!-- Daily Reward / Case Opening Quick Button -->
+        <LinearLayout
+            android:id="@+id/btnDailyRewardQuick"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:orientation="vertical"
+            android:gravity="center"
+            android:paddingHorizontal="10dp"
+            android:focusable="true"
+            android:focusableInTouchMode="false"
+            android:clickable="true"
+            android:background="@android:color/transparent"
+            android:defaultFocusHighlightEnabled="false">
+
+            <FrameLayout
+                android:layout_width="56dp"
+                android:layout_height="56dp"
+                android:background="@drawable/quick_menu_selection_bg"
+                android:duplicateParentState="true">
+                <ImageView
+                    android:layout_width="28dp"
+                    android:layout_height="28dp"
+                    android:layout_gravity="center"
+                    android:src="@drawable/ic_daily_reward"
+                    android:tint="@color/white" />
+                <View
+                    android:id="@+id/dailyRewardQuickDot"
+                    android:layout_width="10dp"
+                    android:layout_height="10dp"
+                    android:layout_gravity="top|end"
+                    android:layout_marginTop="6dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/bg_circle_green"
+                    android:visibility="gone" />
+            </FrameLayout>
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/tv_daily_reward_menu_title"
+                android:textColor="@color/white"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:maxLines="1"
+                android:layout_marginTop="8dp"
+                android:alpha="0.9" />
+        </LinearLayout>
+
         <!-- Settings Quick Button -->
         <LinearLayout
             android:id="@+id/btnSettingsQuick"
@@ -851,7 +900,7 @@
                     android:clickable="true"
                     android:background="@drawable/selectable_item_background"
                     android:padding="4dp"
-                    android:nextFocusDown="@+id/btnDrawerSettings">
+                    android:nextFocusDown="@+id/btnDrawerDailyReward">
 
                     <TextView
                         android:id="@+id/drawerUsername"
@@ -895,6 +944,50 @@
                 android:orientation="vertical"
                 android:paddingVertical="8dp">
                 
+                <!-- DAILY REWARD / CASE OPENING -->
+                <LinearLayout
+                    android:id="@+id/btnDrawerDailyReward"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:paddingHorizontal="16dp"
+                    android:paddingVertical="16dp"
+                    android:layout_marginHorizontal="12dp"
+                    android:layout_marginVertical="3dp"
+                    android:background="@drawable/selectable_item_background"
+                    android:focusable="true"
+                    android:focusableInTouchMode="false"
+                    android:clickable="true"
+                    android:nextFocusUp="@+id/drawerUserContainer"
+                    android:nextFocusDown="@+id/btnDrawerSettings">
+
+                    <ImageView
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:src="@drawable/ic_daily_reward"
+                        android:contentDescription="@string/tv_daily_reward_menu_title" />
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/tv_daily_reward_menu_title"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp"
+                        android:maxLines="1"
+                        android:ellipsize="end"
+                        android:layout_marginStart="16dp" />
+
+                    <View
+                        android:id="@+id/dailyRewardDrawerDot"
+                        android:layout_width="8dp"
+                        android:layout_height="8dp"
+                        android:layout_marginStart="8dp"
+                        android:background="@drawable/bg_circle_green"
+                        android:visibility="gone" />
+                </LinearLayout>
+
                 <!-- APP SETTINGS (Moved Top) -->
                 <LinearLayout
                     android:id="@+id/btnDrawerSettings"
@@ -910,7 +1003,7 @@
                     android:focusable="true"
                     android:focusableInTouchMode="false"
                     android:clickable="true"
-                    android:nextFocusUp="@+id/drawerUserContainer"
+                    android:nextFocusUp="@+id/btnDrawerDailyReward"
                     android:nextFocusDown="@+id/btnDrawerSwitchMobile">
  
                     <ImageView
@@ -1753,6 +1846,13 @@
     <include
         android:id="@+id/tvChannelProfileInclude"
         layout="@layout/layout_tv_channel_profile"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <!-- TV Daily Reward / Case Opening Overlay -->
+    <include
+        android:id="@+id/tvDailyRewardInclude"
+        layout="@layout/layout_tv_daily_reward"
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 

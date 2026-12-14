@@ -19,6 +19,7 @@ import androidx.fragment.app.FragmentActivity
 import android.view.View
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
+import dev.xacnio.kciktv.mobile.ui.settings.qr.QRScannerActivity
 import dev.xacnio.kciktv.tv.PlayerActivity
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.delay
@@ -29,6 +30,7 @@ import dev.xacnio.kciktv.shared.data.repository.ChannelRepository
 import dev.xacnio.kciktv.shared.data.util.PreloadCache
 import dev.xacnio.kciktv.shared.data.api.RetrofitClient
 import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
+import dev.xacnio.kciktv.shared.ui.tv.TvLoginPolicy
 import dev.xacnio.kciktv.shared.ui.tv.TvModeRoutingPolicy
 import dev.xacnio.kciktv.shared.util.KickDeepLinkParser
 import kotlinx.coroutines.async
@@ -38,6 +40,13 @@ import kotlinx.coroutines.async
 class LauncherActivity : FragmentActivity() {
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
+        val tvLinkUri = resolveTvLinkUri(intent)
+        if (tvLinkUri != null) {
+            super.onCreate(savedInstanceState)
+            forwardToQrScanner(tvLinkUri)
+            return
+        }
+
         val incomingDeepLink = extractDeepLinkUrl(intent)
         val isLauncherWarmTrampoline = !isTaskRoot &&
             (intent.hasCategory(Intent.CATEGORY_LAUNCHER) || intent.hasCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)) &&
@@ -272,10 +281,44 @@ class LauncherActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         setIntent(intent)
+        val tvLinkUri = resolveTvLinkUri(intent)
+        if (tvLinkUri != null) {
+            forwardToQrScanner(tvLinkUri)
+            return
+        }
         val deepLinkUrl = extractDeepLinkUrl(intent)
         if (deepLinkUrl != null) {
             forwardDeepLinkToTarget(deepLinkUrl, intent?.data)
         }
+    }
+
+    private fun resolveTvLinkUri(sourceIntent: Intent?): Uri? {
+        if (sourceIntent?.action != Intent.ACTION_VIEW) return null
+        val rawUrl = sourceIntent.data?.toString()
+            ?: extractDeepLinkUrl(sourceIntent)
+            ?: return null
+        if (TvLoginPolicy.parseTvLinkUri(rawUrl) == null) return null
+        return sourceIntent.data ?: Uri.parse(rawUrl)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun forwardToQrScanner(tvLinkUri: Uri) {
+        val prefs = AppPreferences(this)
+        RetrofitClient.refreshProxy(prefs)
+        startActivity(
+            Intent(this, QRScannerActivity::class.java).apply {
+                action = Intent.ACTION_VIEW
+                data = tvLinkUri
+                addFlags(
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_NO_ANIMATION
+                )
+            }
+        )
+        overridePendingTransition(0, 0)
+        finish()
+        overridePendingTransition(0, 0)
     }
 
     private fun extractDeepLinkUrl(sourceIntent: Intent?): String? {
