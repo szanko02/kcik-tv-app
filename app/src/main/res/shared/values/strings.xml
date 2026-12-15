@@ -1685,4 +1685,6 @@
     <string name="tv_daily_reward_menu_title">Daily Case</string>
     <string name="tv_daily_reward_login_required">Sign in to open your daily case and track watch time</string>
     <string name="tv_daily_reward_skip_hint">Press Back or OK to skip animation</string>
+    <string name="tv_vod_chat_replay">VOD • Chat Replay</string>
+    <string name="tv_vod_chat_unavailable">Chat replay unavailable</string>
 </resources>

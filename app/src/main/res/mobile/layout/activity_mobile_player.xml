@@ -12,15 +12,21 @@
         android:id="@+id/mobileHeader"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:minHeight="56dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingHorizontal="16dp"
+        android:orientation="vertical"
         android:background="@android:color/black"
         android:elevation="30dp"
         app:layout_constraintTop_toTopOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent">
+
+        <LinearLayout
+            android:id="@+id/mobileHeaderContent"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="56dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="16dp">
 
         <!-- KCIK Logo -->
         <LinearLayout
@@ -114,18 +120,15 @@
             android:textSize="13sp"
             android:textStyle="bold"
             android:visibility="gone" />
-    </LinearLayout>
+        </LinearLayout>
 
-    <!-- Header Divider -->
-    <View
-        android:id="@+id/headerDivider"
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:background="#262626"
-        android:elevation="31dp"
-        app:layout_constraintTop_toBottomOf="@id/mobileHeader"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintEnd_toEndOf="parent" />
+        <!-- Header Divider -->
+        <View
+            android:id="@+id/headerDivider"
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="#262626" />
+    </LinearLayout>
 
     <!-- Home Screen Container -->
     <include

@@ -1685,4 +1685,6 @@
     <string name="tv_daily_reward_menu_title">Ежедневный кейс</string>
     <string name="tv_daily_reward_login_required">Войдите в аккаунт, чтобы открывать ежедневный кейс и учитывать время просмотра</string>
     <string name="tv_daily_reward_skip_hint">Нажмите «Назад» или OK, чтобы пропустить анимацию</string>
+    <string name="tv_vod_chat_replay">VOD • Повтор чата</string>
+    <string name="tv_vod_chat_unavailable">Повтор чата недоступен</string>
 </resources>

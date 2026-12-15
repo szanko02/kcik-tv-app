@@ -495,6 +495,8 @@ GLOSSARY_BY_KEY: dict[str, str] = {
     "tv_vod_count": "Видео: %d",
     "tv_play": "Воспроизвести",
     "tv_pause": "Пауза",
+    "tv_vod_chat_replay": "VOD • Повтор чата",
+    "tv_vod_chat_unavailable": "Повтор чата недоступен",
     # Diagnostics & Logs
     "settings_diagnostics": "Отладка и логи",
     "settings_diagnostics_desc": "Краш-отчёты, логи и бэкап настроек",

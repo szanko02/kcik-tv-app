@@ -6,6 +6,22 @@
 
 ## [Unreleased]
 
+## [2.6.11] - 2026-12-15
+
+### Добавлено
+- **Повтор исторического чата VOD в Android TV (`VodChatReplayBuffer` + `TvVodChatPolicy` + `TvVodChatReplayController` + `tv/PlayerActivity.kt` + `activity_player.xml`):**
+  - Общая машина состояний `VodChatReplayBuffer` (5-секундные страницы истории, буфер на 15–20 с вперёд, тикер `250 мс`, экспоненциальный backoff с джиттером) перенесена из `mobile.ui.player` в `shared.ui.chat` (также обновлены `VodManager.kt` и `VodChatReplayBufferTest` — 24 теста) для переиспользования в Mobile и Android TV.
+  - Реализованы политика `TvVodChatPolicy` (+ 9 юнит-тестов `TvVodChatPolicyTest`) и контроллер `TvVodChatReplayController` (+ 11 юнит-тестов `TvVodChatReplayControllerTest`) с синхронизацией по позиции VOD, перемоткой `±15 с`, скроббингом seekbar (`TvVodPlaybackController.onScrubbingChanged`), повтором с `00:00` после окончания (`Player.State.ENDED`) и начальным восстановлением сохранённой позиции (`pendingVodResumePos`) без ложного сброса.
+  - Реализовано каскадное определение времени старта VOD (`resolveVideoStartTimeMs`): параллельный запрос `getChatInfo` и разбор HLS-манифеста `#EXT-X-PROGRAM-DATE-TIME:` (`extractHlsVariantUrl` / `extractHlsProgramDateTimeMs`) через производный `hlsProbeClient` (без `HttpLoggingInterceptor` в debug, `callTimeout = 5 с`, лимит чтения `256 КиБ`) с фолбэком на метаданные (`video.startTime`, `video.video?.createdAt`, `video.createdAt`); парсинг и UTC ISO-форматирование (`formatUtcIsoMillis`) совместимы с API 23+ через `IsoTimeUtils` и `ThreadLocal<SimpleDateFormat>` без `java.time.*`.
+  - Внедрена остановка сетевых запросов и таймеров на паузе (`TickMode.DRAIN_ONLY`), при скрытом чате, в режиме PiP и в фоне (`onStop`, `TvVodChatPolicy.shouldRunReplay`), ограничение памяти для TV / low-RAM (`ChatAdapter.setMaxMessageLimit(200)` и окно буфера `TV_VOD_MAX_PAGES = 16` страниц = 80 с), а также статусная шапка чата `tvVodChatHeader` с темами `ThemeEngine` / Material You (`VOD • Повтор чата` / `Повтор чата недоступен`) без отката в live-чат.
+
+### Исправлено
+- **Защита воспроизведения VOD и возврат к live-эфиру в Android TV (`tv/PlayerActivity.kt`):**
+  - Добавлена проверка `isVodSessionOrLoading()`, защищающая активный или загружаемый VOD от ложного переключения на эфир по Pusher-событию `StreamerIsLive`, от 5-минутного фонового `refreshGlobalList()` и от попадания live-сообщений в чат (`connectToChat()`, `enqueueTvChatMessage()`, `flushPendingTvChatMessages()`).
+  - Добавлен хелпер `shouldRestoreLiveAfterChannelProfileClose()`, корректно восстанавливающий live-эфир и живой чат текущего канала при закрытии профиля канала кнопкой «Назад» после выхода из VOD.
+- **Тонкая серая `1dp`-полоска по верхнему краю в полноэкранном мобильном плеере (`activity_mobile_player.xml` + `MobilePlayerActivity.kt`):**
+  - Устранена полоска разделителя `headerDivider` (`1dp`, `palette.divider` / `#2C2C2E` в стандартной теме), остававшаяся на `y = 0` в полноэкранном режиме (особенно заметная при боковом чате `SIDE_BY_SIDE` на AMOLED-экранах вроде iQOO Z9): `headerDivider` перенесён внутрь `mobileHeader` (`android:orientation="vertical"`) под `mobileHeaderContent`, а системные inset-отступы в `setOnApplyWindowInsetsListener` перенесены с `mobileHeader` на `mobileHeaderContent`.
+
 ## [2.6.10] - 2026-12-14
 
 ### Добавлено

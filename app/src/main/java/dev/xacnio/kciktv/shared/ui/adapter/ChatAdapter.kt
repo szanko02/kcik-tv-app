@@ -234,6 +234,7 @@ class ChatAdapter(
     var isLoggedIn: Boolean = false
     var isVodMode: Boolean = false // New flag for VOD
     var isAutoScrollEnabled: Boolean = true // When false, don't trim old messages
+    private var maxMessageLimit: Int = Constants.Chat.MESSAGE_LIMIT
     private var palette: AppThemePalette = MaterialYouPalette.DEFAULT_KICK
     private var themeColor: Int = 0xFF53FC18.toInt()
     private var subscriberBadges: Map<Int, String> = emptyMap() // months -> badge URL
@@ -307,6 +308,32 @@ class ChatAdapter(
 
     fun setSubscriberBadges(badges: Map<Int, String>) {
         this.subscriberBadges = badges
+    }
+
+    fun setMaxMessageLimit(limit: Int) {
+        val clamped = limit.coerceAtLeast(1)
+        val trimmedList: List<ChatMessage>?
+        synchronized(messageCache) {
+            maxMessageLimit = clamped
+            val effectiveLimit = if (isAutoScrollEnabled) {
+                maxMessageLimit
+            } else {
+                maxMessageLimit * 2
+            }
+            if (messageCache.size > effectiveLimit) {
+                val excess = messageCache.size - effectiveLimit
+                for (i in 0 until excess) {
+                    messageIdSet.remove(messageCache[i].id)
+                }
+                messageCache.subList(0, excess).clear()
+                trimmedList = ArrayList(messageCache)
+            } else {
+                trimmedList = null
+            }
+        }
+        if (trimmedList != null) {
+            submitList(trimmedList)
+        }
     }
 
     fun highlightMessage(id: String?) {
@@ -2701,9 +2728,9 @@ class ChatAdapter(
             // Hard cap when user is at bottom; 2x soft cap when scrolled up
             // to preserve reading context without allowing unbounded growth.
             val effectiveLimit = if (isAutoScrollEnabled) {
-                Constants.Chat.MESSAGE_LIMIT
+                maxMessageLimit
             } else {
-                Constants.Chat.MESSAGE_LIMIT * 2
+                maxMessageLimit * 2
             }
 
             if (!deduplicate) {

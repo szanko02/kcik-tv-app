@@ -164,6 +164,7 @@ import dev.xacnio.kciktv.shared.ui.tv.TvMatureGatePolicy
 import dev.xacnio.kciktv.shared.ui.tv.TvModeRoutingPolicy
 import dev.xacnio.kciktv.shared.ui.tv.TvPlaybackAbrPolicy
 import dev.xacnio.kciktv.shared.ui.tv.TvViewerSessionPolicy
+import dev.xacnio.kciktv.shared.ui.tv.TvVodChatPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import dev.xacnio.kciktv.shared.util.DiagnosticExportManager
@@ -193,8 +194,10 @@ class PlayerActivity : FragmentActivity() {
     private var ivsPlayer: Player? = null
     private lateinit var tvChannelProfileOverlay: TvChannelProfileOverlay
     private lateinit var tvVodPlaybackController: TvVodPlaybackController
+    private lateinit var tvVodChatReplayController: TvVodChatReplayController
     private lateinit var tvDailyRewardOverlay: TvDailyRewardOverlay
     private lateinit var tvViewerSessionController: TvViewerSessionController
+    private var isActivityStarted: Boolean = false
     private var activeViewerChannelSlug: String? = null
     private var activeViewerChannelId: Long? = null
     private var activeViewerLivestreamId: Long? = null
@@ -1445,6 +1448,13 @@ class PlayerActivity : FragmentActivity() {
                 chatWebSocket?.unsubscribeFromChat()
                 chatAdapter?.clearMessages()
             }
+            if (::tvVodChatReplayController.isInitialized) {
+                tvVodChatReplayController.updateEnvironment(
+                    isChatVisible = false,
+                    isPipMode = true,
+                    isActivityStarted = isActivityStarted
+                )
+            }
 
             // Hide UI elements in PIP mode without affecting player state
             binding.channelInfoOverlay.visibility = View.GONE
@@ -1484,6 +1494,13 @@ class PlayerActivity : FragmentActivity() {
         } else {
             // Restore immersive mode when exiting PIP
             enableImmersiveMode()
+            if (::tvVodChatReplayController.isInitialized) {
+                tvVodChatReplayController.updateEnvironment(
+                    isChatVisible = isChatVisible,
+                    isPipMode = false,
+                    isActivityStarted = isActivityStarted
+                )
+            }
             
             // User requirement: If background audio is OFF, stop playback when PIP ends
             if (!prefs.backgroundAudioEnabled && !isBackgroundAudioEnabled && !isTvDevice()) {
@@ -3049,7 +3066,9 @@ class PlayerActivity : FragmentActivity() {
     }
 
     private fun setupChat() {
-        chatAdapter = ChatAdapter()
+        chatAdapter = ChatAdapter().apply {
+            setMaxMessageLimit(TvVodChatPolicy.TV_CHAT_MESSAGE_LIMIT)
+        }
         binding.chatRecyclerView.apply {
             layoutManager = LinearLayoutManager(this@PlayerActivity).apply {
                 stackFromEnd = true
@@ -3101,10 +3120,12 @@ class PlayerActivity : FragmentActivity() {
         }
         
         if (event.contains("StreamerIsLive")) {
+            if (isVodSessionOrLoading()) return
             Log.d("PlayerActivity", "Received StreamerIsLive event! Refreshing channel to start playback...")
             stopRecoveryPolling() // Event is better than polling
             // Small delay to ensure HLS playlist is fully ready on server after event
             hideHandler.postDelayed({
+                if (isVodSessionOrLoading()) return@postDelayed
                 val channel = allChannels.getOrNull(currentChannelIndex) ?: return@postDelayed
                 // Update local state so playCurrentChannel doesn't return early
                 val updatedChannel = channel.copy(isLive = true)
@@ -3157,6 +3178,8 @@ class PlayerActivity : FragmentActivity() {
             binding.statsOverlay.background = ThemeEngine.makeRoundedBg(panelSurface, 0f, density, palette.divider, 1f)
             binding.errorPanel.background = ThemeEngine.makeRoundedBg(panelSurface, 0f, density, palette.divider, 1f)
             binding.chatPanel.setBackgroundColor(panelSurface)
+            binding.tvVodChatHeader.setBackgroundColor(MaterialYouPalette.withAlpha(palette.surfaceElevated, 0.95f))
+            binding.tvVodChatHeader.setTextColor(palette.textSecondary)
         } else {
             binding.sidebarMenu.setBackgroundResource(R.drawable.sidebar_background)
             binding.drawerPanel.setBackgroundResource(R.drawable.sidebar_background)
@@ -3165,6 +3188,8 @@ class PlayerActivity : FragmentActivity() {
             binding.statsOverlay.setBackgroundResource(R.drawable.sidebar_background)
             binding.errorPanel.setBackgroundResource(R.drawable.sidebar_background)
             binding.chatPanel.setBackgroundResource(R.drawable.chat_panel_background)
+            binding.tvVodChatHeader.setBackgroundColor(Color.parseColor("#1AFFFFFF"))
+            binding.tvVodChatHeader.setTextColor(Color.parseColor("#CCFFFFFF"))
         }
 
         // Login, QR, Search & Mature Warning Overlays
@@ -3355,6 +3380,10 @@ class PlayerActivity : FragmentActivity() {
         return ::tvVodPlaybackController.isInitialized && tvVodPlaybackController.isActive
     }
 
+    private fun isVodSessionOrLoading(): Boolean {
+        return isVodPlaybackActive() || vodLoadJob?.isActive == true
+    }
+
     private fun setupTvProfileAndVod() {
         tvChannelProfileOverlay = TvChannelProfileOverlay(
             activity = this,
@@ -3385,7 +3414,33 @@ class PlayerActivity : FragmentActivity() {
                 }
                 if (allChannels.isEmpty() && !isVodPlaybackActive() && initialChannelsJob?.isActive != true) {
                     loadInitialChannels()
+                } else if (shouldRestoreLiveAfterChannelProfileClose()) {
+                    playCurrentChannel(useZapDelay = false, showInfo = true)
                 }
+            }
+        )
+
+        tvVodChatReplayController = TvVodChatReplayController(
+            scope = lifecycleScope,
+            repository = repository,
+            prefs = prefs,
+            okHttpClient = RetrofitClient.okHttpClient,
+            playerProvider = { ivsPlayer },
+            hasPendingInitialSeekProvider = { pendingVodResumePos > 0L },
+            isPausedProvider = {
+                isUserPaused || (::tvVodPlaybackController.isInitialized && tvVodPlaybackController.isPaused)
+            },
+            chatAdapterProvider = { chatAdapter },
+            onScrollChatToBottom = {
+                if (isChatVisible && !isPipMode) {
+                    val count = chatAdapter?.itemCount ?: 0
+                    if (count > 0) {
+                        binding.chatRecyclerView.scrollToPosition(count - 1)
+                    }
+                }
+            },
+            onHeaderStateChanged = { state ->
+                updateVodChatHeader(state)
             }
         )
 
@@ -3408,8 +3463,16 @@ class PlayerActivity : FragmentActivity() {
                     openChannelProfile(ch, refreshProgress = true)
                 }
             },
-            onSeeked = { _ ->
+            onSeeked = { targetMs ->
+                if (::tvVodChatReplayController.isInitialized) {
+                    tvVodChatReplayController.onExplicitSeek(targetMs)
+                }
                 updateMediaSessionState()
+            },
+            onScrubbingChanged = { sliding ->
+                if (::tvVodChatReplayController.isInitialized) {
+                    tvVodChatReplayController.onScrubbingChanged(sliding)
+                }
             }
         )
 
@@ -3417,6 +3480,31 @@ class PlayerActivity : FragmentActivity() {
             val channel = allChannels.getOrNull(currentChannelIndex) ?: return@setOnClickListener
             openChannelProfile(channel)
         }
+    }
+
+    private fun updateVodChatHeader(state: TvVodChatReplayController.HeaderState) {
+        when (state) {
+            TvVodChatReplayController.HeaderState.HIDDEN -> {
+                binding.tvVodChatHeader.visibility = View.GONE
+            }
+            TvVodChatReplayController.HeaderState.REPLAYING -> {
+                binding.tvVodChatHeader.text = getString(R.string.tv_vod_chat_replay)
+                binding.tvVodChatHeader.visibility = View.VISIBLE
+            }
+            TvVodChatReplayController.HeaderState.UNAVAILABLE -> {
+                binding.tvVodChatHeader.text = getString(R.string.tv_vod_chat_unavailable)
+                binding.tvVodChatHeader.visibility = View.VISIBLE
+            }
+        }
+    }
+
+    private fun shouldRestoreLiveAfterChannelProfileClose(): Boolean {
+        if (isVodPlaybackActive() || allChannels.isEmpty()) return false
+        if (loadedLiveSourceSlug != null || pendingChannelSlug != null || pendingMatureGateSlug != null) {
+            return false
+        }
+        val selected = allChannels.getOrNull(currentChannelIndex) ?: return false
+        return selected.isLive || binding.offlineBannerView.visibility != View.VISIBLE
     }
 
     private fun updateDailyRewardBadge(ready: Boolean) {
@@ -3540,6 +3628,11 @@ class PlayerActivity : FragmentActivity() {
         vodLoadJob?.cancel()
         vodLoadJob = null
         pendingVodResumePos = 0L
+        val wasVodActive = (::tvVodPlaybackController.isInitialized && tvVodPlaybackController.isActive) ||
+            (::tvVodChatReplayController.isInitialized && tvVodChatReplayController.isVodActive)
+        if (::tvVodChatReplayController.isInitialized && wasVodActive) {
+            tvVodChatReplayController.stopVod()
+        }
         if (::tvVodPlaybackController.isInitialized && tvVodPlaybackController.isActive) {
             tvVodPlaybackController.stopVod()
             ivsPlayer?.pause()
@@ -3580,9 +3673,11 @@ class PlayerActivity : FragmentActivity() {
         if (::tvViewerSessionController.isInitialized) {
             tvViewerSessionController.disconnect()
         }
-        if (isChatVisible) {
-            hideChat()
+        // Preserve isChatVisible across Live->VOD and VOD->VOD transitions; stop prior VOD replay and clear live messages.
+        if (::tvVodChatReplayController.isInitialized) {
+            tvVodChatReplayController.stopVod()
         }
+        chatAdapter?.clearMessages()
 
         // Hide profile overlay, banners, and menus
         if (::tvChannelProfileOverlay.isInitialized) {
@@ -3615,6 +3710,10 @@ class PlayerActivity : FragmentActivity() {
             val playbackSource = source?.takeIf { it.isNotBlank() }
             if (playbackSource == null) {
                 DiagnosticLogger.w("TvPlayer", "playVodInTv: missing source for slug=${channel.slug} videoId=${video.id}")
+                vodLoadJob = null
+                if (::tvVodPlaybackController.isInitialized && tvVodPlaybackController.isActive) {
+                    tvVodPlaybackController.stopVod()
+                }
                 binding.sidebarLoadingBar.visibility = View.GONE
                 Toast.makeText(
                     this@PlayerActivity,
@@ -3635,6 +3734,19 @@ class PlayerActivity : FragmentActivity() {
 
             val savedResumePos = tvVodPlaybackController.startVod(resolvedVideo, channel)
             pendingVodResumePos = if (startTimeMs > 0L) startTimeMs else savedResumePos
+            if (::tvVodChatReplayController.isInitialized) {
+                tvVodChatReplayController.updateEnvironment(
+                    isChatVisible = isChatVisible,
+                    isPipMode = isPipMode,
+                    isActivityStarted = isActivityStarted
+                )
+                tvVodChatReplayController.bindVod(
+                    video = resolvedVideo,
+                    channel = channel,
+                    playbackUrl = playbackSource,
+                    initialOffsetMs = pendingVodResumePos
+                )
+            }
             currentState = if (tvVodPlaybackController.isControlsVisible) {
                 MenuState.VOD_CONTROLS
             } else {
@@ -3762,6 +3874,9 @@ class PlayerActivity : FragmentActivity() {
                         try {
                             ivsPlayer?.seekTo(seekPos)
                         } catch (_: Exception) {}
+                        if (::tvVodChatReplayController.isInitialized) {
+                            tvVodChatReplayController.onExplicitSeek(seekPos)
+                        }
                     }
                     
                     // Check Manual Quality / Mobile Data ABR Limit once new source manifest is available
@@ -3809,6 +3924,9 @@ class PlayerActivity : FragmentActivity() {
                         try {
                             ivsPlayer?.seekTo(seekPos)
                         } catch (_: Exception) {}
+                        if (::tvVodChatReplayController.isInitialized) {
+                            tvVodChatReplayController.onExplicitSeek(seekPos)
+                        }
                     }
                 } else if (state == Player.State.ENDED) {
                     cancelRevealVideoRunnable()
@@ -3949,7 +4067,13 @@ class PlayerActivity : FragmentActivity() {
                     // respects the session flag. Apply the new buffer profile before the next load.
                 }
             }
-            override fun onSeekCompleted(position: Long) {}
+            override fun onSeekCompleted(position: Long) {
+                runOnUiThread {
+                    if (isVodPlaybackActive() && ::tvVodChatReplayController.isInitialized) {
+                        tvVodChatReplayController.onSeekCompleted(position)
+                    }
+                }
+            }
             override fun onVideoSizeChanged(width: Int, height: Int) {}
             override fun onAnalyticsEvent(name: String, properties: String) {}
         })
@@ -6066,6 +6190,9 @@ class PlayerActivity : FragmentActivity() {
         if (::tvVodPlaybackController.isInitialized && tvVodPlaybackController.isActive) {
             tvVodPlaybackController.stopVod()
         }
+        if (::tvVodChatReplayController.isInitialized) {
+            tvVodChatReplayController.release()
+        }
         chatConnectJob?.cancel()
         chatConnectJob = null
         cleanupTvLoginSession(unloadWebView = false)
@@ -6292,6 +6419,11 @@ class PlayerActivity : FragmentActivity() {
                 binding.btnOfflineOpenChannel.requestFocus()
             } else {
                 binding.focusSink.requestFocus()
+            }
+            if (allChannels.isEmpty() && !isVodPlaybackActive() && initialChannelsJob?.isActive != true) {
+                loadInitialChannels()
+            } else if (shouldRestoreLiveAfterChannelProfileClose()) {
+                playCurrentChannel(useZapDelay = false, showInfo = true)
             }
             return
         }
@@ -6912,7 +7044,7 @@ class PlayerActivity : FragmentActivity() {
     }
 
     private fun refreshGlobalList() {
-        if (currentListMode == ListMode.SEARCH || allChannels.isEmpty()) return
+        if (isVodSessionOrLoading() || currentListMode == ListMode.SEARCH || allChannels.isEmpty()) return
         
         // Save the slug of the currently watched channel
         val currentSlug = allChannels.getOrNull(currentChannelIndex)?.slug
@@ -6926,6 +7058,7 @@ class PlayerActivity : FragmentActivity() {
             }
 
             result.onSuccess { data: dev.xacnio.kciktv.shared.data.repository.ChannelListData ->
+                if (isVodSessionOrLoading()) return@onSuccess
                 val filtered = data.channels.filter { !prefs.isCategoryBlocked(it.categoryName) }
                 if (filtered.isNotEmpty()) {
                     // Check if the watched channel is in the new data
@@ -7296,8 +7429,17 @@ class PlayerActivity : FragmentActivity() {
             binding.playerContainer.layoutParams = lp
         }
         
-        // Start/Update chat session (will subscribe to chat since isChatVisible is now true)
-        connectToChat(channel.slug)
+        if (::tvVodChatReplayController.isInitialized) {
+            tvVodChatReplayController.updateEnvironment(
+                isChatVisible = true,
+                isPipMode = isPipMode,
+                isActivityStarted = isActivityStarted
+            )
+        }
+        if (!isVodSessionOrLoading()) {
+            // Start/Update live chat session (will subscribe to chat since isChatVisible is now true)
+            connectToChat(channel.slug)
+        }
     }
     
     private fun hideChat() {
@@ -7307,10 +7449,20 @@ class PlayerActivity : FragmentActivity() {
 
         isChatVisible = false
         clearPendingTvChatBuffer()
-        
-        // Unsubscribe from chat to save data, but keep connection for channel events
-        chatWebSocket?.unsubscribeFromChat()
-        chatAdapter?.clearMessages()
+
+        if (::tvVodChatReplayController.isInitialized) {
+            tvVodChatReplayController.updateEnvironment(
+                isChatVisible = false,
+                isPipMode = isPipMode,
+                isActivityStarted = isActivityStarted
+            )
+        }
+
+        if (!isVodPlaybackActive()) {
+            // Unsubscribe from chat to save data, but keep connection for channel events
+            chatWebSocket?.unsubscribeFromChat()
+            chatAdapter?.clearMessages()
+        }
         
         val chatWidthPx = (300f * resources.displayMetrics.density).toInt()
         val currentMargin = (binding.playerContainer.layoutParams as FrameLayout.LayoutParams).marginEnd
@@ -7323,7 +7475,9 @@ class PlayerActivity : FragmentActivity() {
                 .setInterpolator(AccelerateDecelerateInterpolator())
                 .withEndAction {
                     binding.chatPanel.visibility = View.GONE
-                    chatAdapter?.clearMessages()
+                    if (!isChatVisible) {
+                        chatAdapter?.clearMessages()
+                    }
                 }
                 .start()
             
@@ -7350,6 +7504,10 @@ class PlayerActivity : FragmentActivity() {
     }
     
     private fun connectToChat(slug: String) {
+        if (isVodSessionOrLoading()) {
+            Log.d("PlayerActivity", "connectToChat: skipping live chat while VOD playback is active (slug=$slug)")
+            return
+        }
         val slugChanged = lastSubscribedSlug != slug
         val chatMessagesEmpty = chatAdapter?.currentList?.isEmpty() != false
         Log.d("PlayerActivity", "connectToChat - slug: $slug, changed: $slugChanged, chatVisible: $isChatVisible, messagesEmpty: $chatMessagesEmpty, lastSlug: $lastSubscribedSlug")
@@ -7385,6 +7543,7 @@ class PlayerActivity : FragmentActivity() {
         
         chatConnectJob = lifecycleScope.launch {
             repository.getChatInfo(slug).onSuccess { chatInfo ->
+                if (isVodSessionOrLoading()) return@onSuccess
                 Log.d("PlayerActivity", "getChatInfo success - chatroomId: ${chatInfo.chatroomId}, channelId: ${chatInfo.channelId}")
                 
                 // Update uptime from chatInfo if available
@@ -7433,7 +7592,7 @@ class PlayerActivity : FragmentActivity() {
                     if (shouldFetchHistory) {
                         repository.getChatHistory(chatInfo.channelId).onSuccess { historyResult ->
                             // Double-check we're still on the same slug (user might have switched again)
-                            if (lastSubscribedSlug == slug) {
+                            if (lastSubscribedSlug == slug && !isVodSessionOrLoading()) {
                                 val historyMessages = historyResult.messages
                                 chatHandler.post {
                                     if (historyMessages.isNotEmpty()) {
@@ -7478,7 +7637,7 @@ class PlayerActivity : FragmentActivity() {
     }
 
     private fun enqueueTvChatMessage(message: ChatMessage) {
-        if (!isChatVisible || isPipMode) return
+        if (!isChatVisible || isPipMode || isVodPlaybackActive()) return
         synchronized(pendingChatMessages) {
             pendingChatMessages.add(message)
             if (pendingChatMessages.size > 120) {
@@ -7501,7 +7660,7 @@ class PlayerActivity : FragmentActivity() {
     }
 
     private fun flushPendingTvChatMessages() {
-        if (!isChatVisible || isPipMode) {
+        if (!isChatVisible || isPipMode || isVodPlaybackActive()) {
             synchronized(pendingChatMessages) { pendingChatMessages.clear() }
             return
         }
@@ -7535,8 +7694,21 @@ class PlayerActivity : FragmentActivity() {
         connectToChat(channel.slug)
     }
     
+    override fun onStart() {
+        super.onStart()
+        isActivityStarted = true
+        if (::tvVodChatReplayController.isInitialized) {
+            tvVodChatReplayController.updateEnvironment(
+                isChatVisible = isChatVisible,
+                isPipMode = isPipMode,
+                isActivityStarted = true
+            )
+        }
+    }
+
     override fun onResume() { 
         super.onResume()
+        isActivityStarted = true
         registerTvNetworkCallback()
         resumePendingApkInstallIfAllowed()
         // Restore high quality when returning to foreground (service keeps running)
@@ -7581,18 +7753,25 @@ class PlayerActivity : FragmentActivity() {
         }
         // Reconnect chat if it was visible
         var reconnectedChatForLive = false
-        if (isChatVisible) {
-            val activeChannel = (if (isVodPlaybackActive()) tvVodPlaybackController.currentChannel else null)
-                ?: allChannels.getOrNull(currentChannelIndex)
+        if (isVodSessionOrLoading()) {
+            if (::tvVodChatReplayController.isInitialized) {
+                tvVodChatReplayController.updateEnvironment(
+                    isChatVisible = isChatVisible,
+                    isPipMode = isPipMode,
+                    isActivityStarted = true
+                )
+            }
+        } else if (isChatVisible) {
+            val activeChannel = allChannels.getOrNull(currentChannelIndex)
             activeChannel?.let { channel ->
                 connectToChat(channel.slug)
-                if (!isVodPlaybackActive() && channel.slug == selectedChannel?.slug) {
+                if (channel.slug == selectedChannel?.slug) {
                     reconnectedChatForLive = true
                 }
             }
         }
         // Reconnect live watch-time session on resume even if chat is hidden
-        if (!isVodPlaybackActive() &&
+        if (!isVodSessionOrLoading() &&
             selectedChannel?.isLive == true &&
             resumeAction != TvMatureGatePolicy.ResumePlaybackAction.SHOW_MATURE_WARNING &&
             resumeAction != TvMatureGatePolicy.ResumePlaybackAction.LOAD_SELECTED_CHANNEL &&
@@ -7617,6 +7796,9 @@ class PlayerActivity : FragmentActivity() {
         mediaSession?.release()
         mediaSession = null
         cleanupBeforeExit()
+        if (::tvVodChatReplayController.isInitialized) {
+            tvVodChatReplayController.release()
+        }
         if (::tvViewerSessionController.isInitialized) {
             tvViewerSessionController.release()
         }
@@ -7973,6 +8155,14 @@ class PlayerActivity : FragmentActivity() {
 
     override fun onStop() {
         super.onStop()
+        isActivityStarted = false
+        if (::tvVodChatReplayController.isInitialized) {
+            tvVodChatReplayController.updateEnvironment(
+                isChatVisible = isChatVisible,
+                isPipMode = isPipMode,
+                isActivityStarted = false
+            )
+        }
         
         if (!isPipMode && (isTvDevice() || !isBackgroundAudioEnabled)) {
             Log.d("PlayerActivity", "onStop: stopping playback, timers, and chat (tv=${isTvDevice()}, bgAudio=$isBackgroundAudioEnabled)")

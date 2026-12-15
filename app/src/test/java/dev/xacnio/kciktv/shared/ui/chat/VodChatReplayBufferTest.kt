@@ -1,10 +1,10 @@
-package dev.xacnio.kciktv.mobile.ui.player
+package dev.xacnio.kciktv.shared.ui.chat
 
-import dev.xacnio.kciktv.mobile.ui.player.VodChatReplayBuffer.Companion.AHEAD_BUFFER_MS
-import dev.xacnio.kciktv.mobile.ui.player.VodChatReplayBuffer.Companion.MAX_PAGES
-import dev.xacnio.kciktv.mobile.ui.player.VodChatReplayBuffer.Companion.PAGE_STEP_MS
-import dev.xacnio.kciktv.mobile.ui.player.VodChatReplayBuffer.Companion.SEEK_BACKFILL_MS
-import dev.xacnio.kciktv.mobile.ui.player.VodChatReplayBuffer.Companion.TARGET_BUFFER_MS
+import dev.xacnio.kciktv.shared.ui.chat.VodChatReplayBuffer.Companion.AHEAD_BUFFER_MS
+import dev.xacnio.kciktv.shared.ui.chat.VodChatReplayBuffer.Companion.MAX_PAGES
+import dev.xacnio.kciktv.shared.ui.chat.VodChatReplayBuffer.Companion.PAGE_STEP_MS
+import dev.xacnio.kciktv.shared.ui.chat.VodChatReplayBuffer.Companion.SEEK_BACKFILL_MS
+import dev.xacnio.kciktv.shared.ui.chat.VodChatReplayBuffer.Companion.TARGET_BUFFER_MS
 import dev.xacnio.kciktv.shared.data.model.ChatMessage
 import dev.xacnio.kciktv.shared.data.model.ChatSender
 import org.junit.Assert.assertEquals
@@ -307,5 +307,47 @@ class VodChatReplayBufferTest {
         // A late duplicate from a pruned page is not re-buffered
         buf.onFetchSuccess(VodChatReplayBuffer.FetchRequest(gen, channel, start + 40 * PAGE_STEP_MS), listOf(msg("p0", 100)))
         assertTrue(buf.pendingCount <= MAX_PAGES)
+    }
+
+    @Test
+    fun customMaxPagesPrunesToConfiguredWindow() {
+        val customLimit = 6
+        val tvBuf = VodChatReplayBuffer(nowMs = { now }, randomUnit = { random }, maxPages = customLimit)
+        tvBuf.start(channel, start)
+        val gen = tvBuf.onPlaybackTick(0, true).nextFetch!!.generation
+        for (i in 0 until 20) {
+            val ps = start + i * PAGE_STEP_MS
+            tvBuf.onFetchSuccess(
+                VodChatReplayBuffer.FetchRequest(gen, channel, ps),
+                listOf(msg("tv$i", i * PAGE_STEP_MS + 100))
+            )
+            assertTrue("pageCount exceeded customLimit=$customLimit at i=$i", tvBuf.pageCount <= customLimit)
+        }
+        assertEquals(customLimit, tvBuf.pageCount)
+        assertTrue(tvBuf.fetchedIdCount <= customLimit)
+        assertTrue(tvBuf.pendingCount <= customLimit)
+        // Pruned page message from i=0 must be ignored if re-delivered
+        tvBuf.onFetchSuccess(
+            VodChatReplayBuffer.FetchRequest(gen, channel, start + 20 * PAGE_STEP_MS),
+            listOf(msg("tv0", 100))
+        )
+        assertTrue(tvBuf.pendingCount <= customLimit)
+    }
+
+    @Test
+    fun nonPositiveMaxPagesCoercedToAtLeastOne() {
+        val clampedBuf = VodChatReplayBuffer(nowMs = { now }, randomUnit = { random }, maxPages = 0)
+        clampedBuf.start(channel, start)
+        val gen = clampedBuf.onPlaybackTick(0, true).nextFetch!!.generation
+        for (i in 0 until 5) {
+            val ps = start + i * PAGE_STEP_MS
+            clampedBuf.onFetchSuccess(
+                VodChatReplayBuffer.FetchRequest(gen, channel, ps),
+                listOf(msg("c$i", i * PAGE_STEP_MS + 100))
+            )
+            assertEquals(1, clampedBuf.pageCount)
+        }
+        assertEquals(1, clampedBuf.fetchedIdCount)
+        assertEquals(1, clampedBuf.pendingCount)
     }
 }

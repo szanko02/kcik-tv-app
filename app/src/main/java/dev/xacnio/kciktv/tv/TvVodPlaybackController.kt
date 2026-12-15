@@ -39,7 +39,8 @@ class TvVodPlaybackController(
     private val onRequestQuality: () -> Unit,
     private val onToggleChat: () -> Unit,
     private val onBackToChannel: () -> Unit,
-    private val onSeeked: (Long) -> Unit
+    private val onSeeked: (Long) -> Unit,
+    private val onScrubbingChanged: (Boolean) -> Unit = {}
 ) {
 
     var isActive: Boolean = false
@@ -54,7 +55,8 @@ class TvVodPlaybackController(
     var currentChannel: ChannelItem? = null
         private set
 
-    private var isPaused: Boolean = false
+    var isPaused: Boolean = false
+        private set
     private var isUserSeeking: Boolean = false
     private var currentSpeedIndex: Int = DEFAULT_SPEED_INDEX
     private var lastSaveElapsedMs: Long = 0L
@@ -101,12 +103,14 @@ class TvVodPlaybackController(
             override fun onStartTrackingTouch(seekBar: SeekBar?) {
                 if (!isActive) return
                 isUserSeeking = true
+                onScrubbingChanged(true)
                 cancelAutoHideTimer()
             }
 
             override fun onStopTrackingTouch(seekBar: SeekBar?) {
                 if (!isActive) return
                 isUserSeeking = false
+                onScrubbingChanged(false)
                 val player = playerProvider()
                 val duration = effectiveDurationMs(player)
                 if (player != null && duration > 0L && seekBar != null) {
@@ -222,6 +226,7 @@ class TvVodPlaybackController(
         currentVideo = null
         currentChannel = null
         currentSpeedIndex = DEFAULT_SPEED_INDEX
+        onScrubbingChanged(false)
     }
 
     fun onVodEnded() {

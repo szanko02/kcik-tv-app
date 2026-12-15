@@ -1754,6 +1754,23 @@
         android:elevation="8dp"
         android:visibility="gone">
 
+        <!-- VOD Chat Replay Header (visible only during VOD playback) -->
+        <TextView
+            android:id="@+id/tvVodChatHeader"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="#1AFFFFFF"
+            android:ellipsize="end"
+            android:gravity="center_vertical"
+            android:maxLines="1"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="7dp"
+            android:text="@string/tv_vod_chat_replay"
+            android:textColor="#CCFFFFFF"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
         <!-- Chat Messages -->
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/chatRecyclerView"

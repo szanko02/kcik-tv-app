@@ -44,6 +44,7 @@ import android.graphics.drawable.Drawable
 import dev.xacnio.kciktv.shared.data.model.ChannelDetailResponse
 import dev.xacnio.kciktv.shared.data.model.ChannelVideo
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
+import dev.xacnio.kciktv.shared.ui.chat.VodChatReplayBuffer
 import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.util.DateParseUtils
 

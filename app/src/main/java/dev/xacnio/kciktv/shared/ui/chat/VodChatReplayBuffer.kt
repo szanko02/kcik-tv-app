@@ -12,7 +12,7 @@
  * Author: Xacnio
  *
  */
-package dev.xacnio.kciktv.mobile.ui.player
+package dev.xacnio.kciktv.shared.ui.chat
 
 import dev.xacnio.kciktv.shared.data.model.ChatMessage
 import java.util.ArrayDeque
@@ -20,7 +20,8 @@ import java.util.TreeMap
 
 class VodChatReplayBuffer(
     private val nowMs: () -> Long = { System.currentTimeMillis() },
-    private val randomUnit: () -> Double = { Math.random() }
+    private val randomUnit: () -> Double = { Math.random() },
+    private val maxPages: Int = MAX_PAGES
 ) {
 
     companion object {
@@ -54,6 +55,7 @@ class VodChatReplayBuffer(
 
     private data class PageEntry(val pageStartMs: Long, val messages: List<ChatMessage>)
 
+    private val effectiveMaxPages: Int = maxPages.coerceAtLeast(1)
     private val emptyTick = TickResult(false, emptyList(), null, null)
 
     // --- State (Main thread only) ---
@@ -247,7 +249,7 @@ class VodChatReplayBuffer(
     }
 
     private fun pruneIfNeeded() {
-        while (pages.size > MAX_PAGES) {
+        while (pages.size > effectiveMaxPages) {
             val removed = pages.removeFirst()
             for (msg in removed.messages) {
                 fetchedIds.remove(msg.id)
@@ -255,7 +257,7 @@ class VodChatReplayBuffer(
             }
         }
         val oldest = pages.peekFirst() ?: return
-        if (oldest.pageStartMs > prunedBeforeMs && pages.size >= MAX_PAGES) {
+        if (oldest.pageStartMs > prunedBeforeMs && pages.size >= effectiveMaxPages) {
             prunedBeforeMs = oldest.pageStartMs
             pendingByTimestamp.headMap(oldest.pageStartMs, false).clear()
         }

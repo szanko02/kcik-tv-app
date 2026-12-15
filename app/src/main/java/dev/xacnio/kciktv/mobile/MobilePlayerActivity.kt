@@ -1294,14 +1294,15 @@ class MobilePlayerActivity : FragmentActivity() {
         }
         
         // Also adjust header top padding for status bar
-        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(binding.mobileHeader) { view, windowInsets ->
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(binding.mobileHeader) { _, windowInsets ->
             val insets = windowInsets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars())
             val density = resources.displayMetrics.density
             val extraTop = (12 * density).toInt()
             val extraBottom = (12 * density).toInt()
             
             // Add status bar height + extra top padding, and some bottom padding for breathing room
-            view.setPadding(view.paddingLeft, insets.top + extraTop, view.paddingRight, extraBottom)
+            val content = binding.mobileHeaderContent
+            content.setPadding(content.paddingLeft, insets.top + extraTop, content.paddingRight, extraBottom)
             windowInsets
         }
         
