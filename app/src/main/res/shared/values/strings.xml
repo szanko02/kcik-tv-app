@@ -1239,7 +1239,7 @@
     <string name="recent_categories_label">Recent Categories</string>
 
     <!-- QR Login -->
-    <string name="qr_login_instructions">1. On your phone, open the KcikTV app and sign in.\n2. Go to Profile → QR Login for TV and scan this QR code (or scan it with the phone camera if KcikTV is installed).\n3. Do not open the link in a plain browser: kick.com/tv/login returns 404.\n4. Verify that the code on screen matches the one on your phone.</string>
+    <string name="qr_login_instructions">Scan via KCIKTV Mobile (Profile → QR Login for TV, recommended) or Kick.\nMake sure the 6-digit code matches.</string>
 
     <!-- Browser / sharing -->
     <string name="browser_label_fallback">Browser</string>
@@ -1687,4 +1687,24 @@
     <string name="tv_daily_reward_skip_hint">Press Back or OK to skip animation</string>
     <string name="tv_vod_chat_replay">VOD • Chat Replay</string>
     <string name="tv_vod_chat_unavailable">Chat replay unavailable</string>
+
+    <!-- TV QR Login Status -->
+    <string name="tv_qr_status_connecting">Connecting to Kick…</string>
+    <string name="tv_qr_status_reconnecting">Connection lost. Reconnecting…</string>
+    <string name="tv_qr_status_ready">Ready to scan</string>
+    <string name="tv_qr_status_completing">Completing login…</string>
+    <string name="tv_qr_error_connect_timeout">Connection timed out. Press Retry for a new QR.</string>
+    <string name="tv_qr_error_subscribe_failed">QR channel error (%1$d). Press Retry for a new QR.</string>
+    <string name="tv_qr_error_ws_disconnected">Could not connect to Kick. Press Retry.</string>
+    <string name="tv_qr_error_qr_generate">Could not generate QR code. Press Retry.</string>
+    <string name="tv_qr_error_exchange_http">TV sign-in failed (HTTP %1$d). Press Retry for a new QR.</string>
+    <string name="tv_qr_error_exchange_network">Network error completing login. Press Retry for a new QR.</string>
+    <string name="tv_qr_error_user_fetch_http">Account check failed (HTTP %1$d). Press Retry for a new QR.</string>
+    <string name="tv_qr_error_user_fetch_network">Network error loading profile. Press Retry for a new QR.</string>
+
+    <!-- TV Email Login Errors -->
+    <string name="tv_login_error_rate_limited">Too many attempts or security block (HTTP 429). Wait 1 minute and try again, or scan the QR code with KCIKTV Mobile.</string>
+    <string name="tv_login_error_security_warmup">Kick security check is still loading on this TV. Wait a few seconds and press Login again, or scan the QR code with KCIKTV Mobile.</string>
+    <string name="tv_login_error_page_not_ready">Login page could not load. Check your connection and try again, or scan the QR code with KCIKTV Mobile.</string>
+    <string name="tv_login_error_timeout">Login timed out waiting for Kick. Please try again or scan the QR code with KCIKTV Mobile.</string>
 </resources>

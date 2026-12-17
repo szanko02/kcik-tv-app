@@ -17,6 +17,24 @@ object TvLoginPolicy {
         val code: String
     )
 
+    const val TV_KPSDK_READY_TIMEOUT_MS: Long = 15_000L
+    const val TV_KPSDK_SETTLE_DELAY_MS: Long = 400L
+    const val TV_LOGIN_ATTEMPT_TIMEOUT_MS: Long = 25_000L
+
+    enum class EmailLoginPreflightDecision {
+        READY,
+        PAGE_NOT_READY,
+        KPSDK_NOT_READY
+    }
+
+    enum class EmailLoginFailureKind {
+        RATE_LIMITED_429,
+        SECURITY_WARMUP_TIMEOUT,
+        PAGE_NOT_READY,
+        REQUEST_TIMEOUT,
+        SERVER_OR_CREDENTIALS
+    }
+
     private val SUPPORTED_WEB_HOSTS = setOf("kick.com", "www.kick.com", "m.kick.com")
 
     /**
@@ -83,6 +101,83 @@ object TvLoginPolicy {
         val portOk = parsed.port == -1 || parsed.port == 443
 
         return scheme == "https" && host == "kick.com" && portOk
+    }
+
+    /**
+     * Resolves the `Sec-Ch-Ua-Mobile` Client Hint (`"?1"` vs `"?0"`) to match whether the
+     * WebView User-Agent advertises a mobile browser.
+     */
+    fun resolveSecChUaMobile(userAgent: String?): String =
+        if (userAgent?.contains("Mobile", ignoreCase = true) == true) "?1" else "?0"
+
+    /**
+     * Case-insensitive HTTP header lookup returning the first non-blank trimmed value.
+     */
+    fun findHeaderIgnoreCase(headers: Map<String, String>?, name: String): String? {
+        if (headers.isNullOrEmpty() || name.isBlank()) return null
+        for ((key, value) in headers) {
+            if (key.equals(name, ignoreCase = true)) {
+                val trimmed = value.trim()
+                if (trimmed.isNotEmpty()) return trimmed
+            }
+        }
+        return null
+    }
+
+    /**
+     * Kasada's `/fp` challenge endpoint normally responds with HTTP 429 during proof-of-work
+     * initialization; ignore those subresource responses in WebView HTTP error hooks.
+     */
+    fun isIgnorableKpsdkHttpError(statusCode: Int, url: String?): Boolean {
+        if (statusCode != 429 || url.isNullOrBlank()) return false
+        return url.contains("/fp?", ignoreCase = true) ||
+            url.contains("kpsdk", ignoreCase = true)
+    }
+
+    /**
+     * Enforces origin, main-frame health, and KPSDK readiness before posting TV email credentials.
+     */
+    fun evaluateEmailLoginPreflight(
+        currentUrl: String?,
+        isKpsdkReady: Boolean,
+        mainFrameLoadError: Boolean
+    ): EmailLoginPreflightDecision {
+        if (mainFrameLoadError || !isValidWebViewLoginOrigin(currentUrl)) {
+            return EmailLoginPreflightDecision.PAGE_NOT_READY
+        }
+        if (!isKpsdkReady) {
+            return EmailLoginPreflightDecision.KPSDK_NOT_READY
+        }
+        return EmailLoginPreflightDecision.READY
+    }
+
+    /**
+     * Uses Chromium's direct WebView transport as primary on API < 26 when not behind SCOPE_ALL
+     * proxy (matching mobile login's Conscrypt TLS 1.2 workaround).
+     */
+    fun shouldUseDirectWebViewLoginPrimary(sdkInt: Int, isScopeAllProxy: Boolean): Boolean =
+        !isScopeAllProxy && sdkInt < 26
+
+    /**
+     * Decides whether a failed intercepted login attempt should retry once directly inside WebView.
+     */
+    fun shouldFallbackToDirectWebViewLogin(
+        httpCode: Int?,
+        hasKpsdkTokenHeader: Boolean,
+        isScopeAllProxy: Boolean,
+        alreadyUsedDirectTransport: Boolean
+    ): Boolean =
+        !isScopeAllProxy &&
+            !alreadyUsedDirectTransport &&
+            (!hasKpsdkTokenHeader || httpCode == 429)
+
+    /**
+     * Classifies a non-2xx TV email login HTTP status code into a user-facing failure kind.
+     */
+    fun classifyEmailLoginHttpFailure(httpCode: Int): EmailLoginFailureKind = when {
+        httpCode == 429 -> EmailLoginFailureKind.RATE_LIMITED_429
+        httpCode <= 0 -> EmailLoginFailureKind.PAGE_NOT_READY
+        else -> EmailLoginFailureKind.SERVER_OR_CREDENTIALS
     }
 
     /**

@@ -16,6 +16,7 @@ import com.google.gson.Gson
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -34,6 +35,8 @@ import dev.xacnio.kciktv.shared.data.model.ChatSender
 import dev.xacnio.kciktv.shared.data.model.PusherChatEvent
 import dev.xacnio.kciktv.shared.data.model.PusherEvent
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
+import dev.xacnio.kciktv.shared.ui.tv.TvQrLoginStateMachine
+import dev.xacnio.kciktv.shared.util.DiagnosticLogger
 import dev.xacnio.kciktv.shared.util.TimeUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -118,7 +121,8 @@ class KcikChatWebSocket(
     // Command id -> channel for in-flight subscribe / sub_refresh commands.
     private val pendingSubscribes = ConcurrentHashMap<Int, String>()
     private val pendingSubRefreshes = ConcurrentHashMap<Int, String>()
-    private val pendingConnectionRefreshes = java.util.Collections.newSetFromMap(ConcurrentHashMap<Int, Boolean>())
+    private val pendingConnectionRefreshes = Collections.newSetFromMap(ConcurrentHashMap<Int, Boolean>())
+    private val confirmedTvSetupChannels = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
 
     @Volatile private var serverPingMs = DEFAULT_SERVER_PING_MS
     @Volatile private var lastFrameAt = 0L
@@ -128,6 +132,9 @@ class KcikChatWebSocket(
 
     // One-shot callback for when chat re-subscription succeeds (used by low battery resume).
     var onChatResubscribed: (() -> Unit)? = null
+    var onTvSetupSubscribeResult: ((uuid: String, success: Boolean, errorCode: Int?) -> Unit)? = null
+    var onTvSetupUnsubscribed: ((uuid: String) -> Unit)? = null
+    var onTvSetupEvent: ((channel: String?, data: String?) -> Unit)? = null
 
     private val watchdogRunnable = object : Runnable {
         override fun run() {
@@ -193,10 +200,14 @@ class KcikChatWebSocket(
         return try {
             val res = authService.getRealtimeChannelToken(auth, RealtimeChannelAuthRequest(channel))
             res.body()?.data?.token.also {
-                if (it == null) Log.w(TAG, "Channel token for $channel failed: HTTP ${res.code()}")
+                if (it == null) {
+                    val safeChannel = TvQrLoginStateMachine.redactSensitivePath(channel)
+                    Log.w(TAG, "Channel token for $safeChannel failed: HTTP ${res.code()}")
+                }
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Channel token for $channel failed: ${e.message}")
+            val safeChannel = TvQrLoginStateMachine.redactSensitivePath(channel)
+            Log.w(TAG, "Channel token for $safeChannel failed: ${e.javaClass.simpleName}")
             null
         }
     }
@@ -293,6 +304,7 @@ class KcikChatWebSocket(
         pendingSubscribes.clear()
         pendingSubRefreshes.clear()
         pendingConnectionRefreshes.clear()
+        confirmedTvSetupChannels.clear()
         connectCommandId = -1
     }
 
@@ -378,7 +390,8 @@ class KcikChatWebSocket(
             pendingSubRefreshes.containsKey(id) -> {
                 val channel = pendingSubRefreshes.remove(id) ?: return
                 if (error != null) {
-                    Log.w(TAG, "sub_refresh failed for $channel: $error")
+                    val safeChannel = TvQrLoginStateMachine.redactSensitivePath(channel)
+                    Log.w(TAG, "sub_refresh failed for $safeChannel: $error")
                 } else {
                     scheduleSubRefresh(channel, frame.getAsJsonObject("sub_refresh"))
                 }
@@ -404,13 +417,15 @@ class KcikChatWebSocket(
 
         Log.d(TAG, "Realtime connected (client ${result.get("client")?.asString})")
         serverPingMs = result.get("ping")?.asLong?.times(1000) ?: DEFAULT_SERVER_PING_MS
-        connected = true
-        connecting = false
+        val publicSnapshot = synchronized(publicChannels) {
+            connected = true
+            connecting = false
+            publicChannels.toList()
+        }
         scheduleConnectionRefresh(result)
 
         // Replay desired subscriptions in one batched frame.
-        val frames = synchronized(publicChannels) { publicChannels.toList() }
-            .map { subscribeCommand(it, null) }
+        val frames = publicSnapshot.map { subscribeCommand(it, null) }
         if (frames.isNotEmpty()) ws.send(frames.joinToString("\n"))
         synchronized(privateChannels) { privateChannels.toList() }.forEach { subscribePrivate(it) }
 
@@ -423,13 +438,50 @@ class KcikChatWebSocket(
     }
 
     private fun handleSubscribeReply(channel: String, result: JsonObject?, error: JsonObject?) {
-        if (error != null) {
-            if (error.get("code")?.asInt != ERROR_ALREADY_SUBSCRIBED) {
-                Log.w(TAG, "Subscribe to $channel failed: $error")
+        val tvSetupUuid = TvQrLoginStateMachine.extractTvSetupUuid(channel)
+        val safeChannel = TvQrLoginStateMachine.redactSensitivePath(channel)
+        val errorCode = error?.get("code")?.takeIf { it.isJsonPrimitive }?.asInt
+        val alreadySubscribed = error != null && errorCode == ERROR_ALREADY_SUBSCRIBED
+
+        if (tvSetupUuid != null) {
+            if (error == null || alreadySubscribed) {
+                val stillDesired = synchronized(publicChannels) {
+                    val desired = channel in publicChannels
+                    if (desired) {
+                        confirmedTvSetupChannels.add(channel)
+                    }
+                    desired
+                }
+                Log.d(TAG, "Subscription succeeded to channel: $safeChannel")
+                DiagnosticLogger.i("TvQrLogin", "ws_subscribe_ack alreadySubscribed=$alreadySubscribed")
+                if (stillDesired) {
+                    handler.post {
+                        onTvSetupSubscribeResult?.invoke(tvSetupUuid, true, null)
+                    }
+                    if (error == null) {
+                        scheduleSubRefresh(channel, result)
+                    }
+                }
+            } else {
+                synchronized(publicChannels) {
+                    confirmedTvSetupChannels.remove(channel)
+                }
+                Log.w(TAG, "Subscribe to $safeChannel failed: code=${errorCode ?: -1}")
+                DiagnosticLogger.w("TvQrLogin", "ws_subscribe_failed code=${errorCode ?: -1}")
+                handler.post {
+                    onTvSetupSubscribeResult?.invoke(tvSetupUuid, false, errorCode)
+                }
             }
             return
         }
-        Log.d(TAG, "Subscription succeeded to channel: $channel")
+
+        if (error != null) {
+            if (!alreadySubscribed) {
+                Log.w(TAG, "Subscribe to $safeChannel failed: $error")
+            }
+            return
+        }
+        Log.d(TAG, "Subscription succeeded to channel: $safeChannel")
         // Fire one-shot callback when chatroom v2 subscription succeeds
         if (channel.endsWith(".v2")) {
             onChatResubscribed?.let { cb ->
@@ -452,7 +504,30 @@ class KcikChatWebSocket(
 
         push.getAsJsonObject("unsubscribe")?.let { unsub ->
             val code = unsub.get("code")?.asInt ?: 0
-            Log.w(TAG, "Server unsubscribed $channel (code $code)")
+            val tvSetupUuid = TvQrLoginStateMachine.extractTvSetupUuid(channel)
+            if (channel != null) {
+                synchronized(publicChannels) {
+                    confirmedTvSetupChannels.remove(channel)
+                    if (tvSetupUuid != null && code < UNSUBSCRIBE_RESUBSCRIBE_MIN) {
+                        publicChannels.remove(channel)
+                    }
+                }
+            }
+            val safeChannel = channel?.let { TvQrLoginStateMachine.redactSensitivePath(it) }
+            Log.w(TAG, "Server unsubscribed $safeChannel (code $code)")
+            if (tvSetupUuid != null) {
+                if (code < UNSUBSCRIBE_RESUBSCRIBE_MIN) {
+                    DiagnosticLogger.w("TvQrLogin", "ws_server_unsubscribed_permanent code=$code")
+                    handler.post {
+                        onTvSetupSubscribeResult?.invoke(tvSetupUuid, false, code)
+                    }
+                } else {
+                    DiagnosticLogger.w("TvQrLogin", "ws_server_unsubscribed_resubscribe code=$code")
+                    handler.post {
+                        onTvSetupUnsubscribed?.invoke(tvSetupUuid)
+                    }
+                }
+            }
             if (channel != null && code >= UNSUBSCRIBE_RESUBSCRIBE_MIN) {
                 handler.postDelayed({ resubscribe(channel) }, BASE_RECONNECT_DELAY_MS)
             }
@@ -565,14 +640,19 @@ class KcikChatWebSocket(
 
     private fun addPublic(channels: List<String>) {
         channels.forEach { channel ->
-            val added = synchronized(publicChannels) { publicChannels.add(channel) }
-            if (added) sendSubscribe(channel)
+            val shouldSend = synchronized(publicChannels) {
+                publicChannels.add(channel) && connected
+            }
+            if (shouldSend) sendSubscribe(channel)
         }
     }
 
     private fun removePublic(channels: List<String>) {
         channels.forEach { channel ->
-            val removed = synchronized(publicChannels) { publicChannels.remove(channel) }
+            val removed = synchronized(publicChannels) {
+                confirmedTvSetupChannels.remove(channel)
+                publicChannels.remove(channel)
+            }
             if (removed) sendUnsubscribe(channel)
         }
     }
@@ -643,14 +723,18 @@ class KcikChatWebSocket(
 
     fun subscribeToTvSetup(uuid: String) {
         currentTvSetupUuid = uuid
-        addPublic(listOf("tv-setup-$uuid"))
-        Log.d(TAG, "Requested subscription to tv-setup: $uuid")
+        addPublic(listOf(TvQrLoginStateMachine.tvSetupChannel(uuid)))
+        Log.d(TAG, "Requested subscription to tv-setup-[redacted]")
     }
 
     fun unsubscribeFromTvSetup(uuid: String) {
-        removePublic(listOf("tv-setup-$uuid"))
+        val channel = TvQrLoginStateMachine.tvSetupChannel(uuid)
+        removePublic(listOf(channel))
         if (currentTvSetupUuid == uuid) currentTvSetupUuid = null
     }
+
+    fun isTvSetupSubscribed(uuid: String): Boolean =
+        connected && TvQrLoginStateMachine.tvSetupChannel(uuid) in confirmedTvSetupChannels
 
     fun unsubscribeFromOnlyChat() {
         currentChatroomId?.let { id -> removePublic(listOf("chatrooms.$id.v2")) }
@@ -990,8 +1074,14 @@ class KcikChatWebSocket(
                     }
                 }
                 "App\\Events\\SetupTvEvent", "SetupTvEvent" -> {
-                    event.data?.let { dataString ->
-                        onEventReceived("App\\Events\\SetupTvEvent", dataString)
+                    if (onTvSetupEvent != null) {
+                        handler.post {
+                            onTvSetupEvent?.invoke(event.channel, event.data)
+                        }
+                    } else {
+                        event.data?.let { dataString ->
+                            onEventReceived("App\\Events\\SetupTvEvent", dataString)
+                        }
                     }
                 }
                 else -> {
@@ -1012,7 +1102,8 @@ class KcikChatWebSocket(
                             onEventReceived(cleanEventName, dataString)
                         }
                     } else {
-                        Log.d(TAG, "Unhandled event: $rawEventName on channel ${event.channel}")
+                        val safeChannel = event.channel?.let { TvQrLoginStateMachine.redactSensitivePath(it) }
+                        Log.d(TAG, "Unhandled event: $rawEventName on channel $safeChannel")
                     }
                 }
             }

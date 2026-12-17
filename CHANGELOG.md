@@ -6,6 +6,19 @@
 
 ## [Unreleased]
 
+## [2.6.12] - 2026-12-17
+
+### Исправлено
+- **Android TV QR-вход: адаптивная вёрстка `loginPanel`:** двухколоночная раскладка (`layout_weight="1"`, отступы `36dp`), `ScrollView` для левой карточки с 2FA, `qrCodeContainer` `168dp`, сокращённые `qr_login_instructions` с рекомендацией KCIKTV Mobile, тихая зона QR `margin = 2`. 6 проверочных цифр и кнопка «Повторить» больше не обрезаются ни на 1080p TV (`960×540dp`, 5% overscan, `fontScale=1.15`), ни на узких `800×450dp` экранах.
+- **Android TV QR-вход: WebSocket и жизненный цикл:** добавлен `TvQrLoginStateMachine`; QR показывается только после подтверждения Centrifugo `subscribe` ACK (при отключённом WS вызывается `manualReconnect()`, таймаут 10 с -> статус + кнопка «Повторить» с новым UUID). Обработан серверный `unsubscribe` push (`onTvSetupUnsubscribed`), QR мгновенно скрывается, `SetupTvEvent` дедуплицируется. `MenuState.LOGIN` защищён от `showInfoOverlay()` / `StreamerIsLive`, видео и чат восстанавливаются после `onStop -> onResume`, фокус D-pad удерживается внутри `loginPanel`.
+- **Android TV вход по почте и паролю (HTTP 429 и тихий таймаут):** `webViewContainer` переводится в `360×640dp` `VISIBLE` (`alpha=0.01`, `blocksDescendants`) при открытом логине и в `GONE` при закрытии (`playerView.visibility` не меняется — инвариант Allwinner H616). Убрано ложное срабатывание `script[src*="fp"]`; добавлена реальная проверка готовности `window.KPSDK`/`window._kpsdk` (`15s`); запрещена отправка неподписанного POST без `x-kpsdk-ct`; исправлен `Sec-Ch-Ua-Mobile`. Авто-фолбек `webview_direct` при 429 / отсутствии `x-kpsdk-ct` (и primary на API < 26 без `SCOPE_ALL`). Исправлено проглатывание `TimeoutCancellationException`, добавлены обработчики ошибок WebView, `tvEmailLoginJob` отменяется при закрытии, cookies берутся снимком из `CookieManager`, сообщения об ошибках понятные и локализованные. Удалён неиспользуемый `LoginJsInterface.onLoginBody`.
+
+### Улучшено
+- **Диагностика и приватность:** события `DiagnosticLogger` (`TvQrLogin`, `TvEmailLogin`) и маскирование UUID в путях (`[redacted]`) в `RetrofitClient` и `KcikChatWebSocket` без логирования токенов, паролей, куки, кодов и тел ответов.
+
+### Тесты
+- Добавлен `TvQrLoginStateMachineTest` (20 тестов), расширен `TvLoginPolicyTest` (10 тестов); всего 45 наборов / 367 юнит-тестов.
+
 ## [2.6.11] - 2026-12-15
 
 ### Добавлено

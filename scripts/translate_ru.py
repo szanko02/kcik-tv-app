@@ -112,7 +112,7 @@ GLOSSARY_BY_KEY: dict[str, str] = {
     "tv_daily_reward_menu_title": "Ежедневный кейс",
     "tv_daily_reward_login_required": "Войдите в аккаунт, чтобы открывать ежедневный кейс и учитывать время просмотра",
     "tv_daily_reward_skip_hint": "Нажмите «Назад» или OK, чтобы пропустить анимацию",
-    "qr_login_instructions": "1. Откройте на телефоне приложение KcikTV и войдите в аккаунт.\\n2. Перейдите в Профиль → QR-вход для ТВ и отсканируйте этот QR-код (или отсканируйте камерой, если KcikTV установлен).\\n3. Не открывайте ссылку в обычном браузере: kick.com/tv/login возвращает ошибку 404.\\n4. Убедитесь, что код на экране совпадает с кодом на телефоне.",
+    "qr_login_instructions": "Сканируйте в KCIKTV Mobile (Профиль → QR-вход для ТВ, рекомендуется) или Kick.\\nУбедитесь, что 6-значный код совпадает.",
     # General / buttons / tabs
     "preview_label": "Предпросмотр",
     "retry": "Повторить",
@@ -595,6 +595,24 @@ GLOSSARY_BY_KEY: dict[str, str] = {
     # Mature Content Settings
     "setting_hide_mature_warning": "Скрывать предупреждение 18+",
     "setting_hide_mature_warning_desc": "Пропускать экран подтверждения возраста 18+ в режиме Android TV",
+    # TV QR Login Status
+    "tv_qr_status_connecting": "Подключение к Kick…",
+    "tv_qr_status_reconnecting": "Соединение прервано. Переподключение…",
+    "tv_qr_status_ready": "Готово к сканированию",
+    "tv_qr_status_completing": "Завершение входа…",
+    "tv_qr_error_connect_timeout": "Таймаут подключения. Нажмите «Повторить» для нового QR.",
+    "tv_qr_error_subscribe_failed": "Ошибка QR-канала (%1$d). Нажмите «Повторить» для нового QR.",
+    "tv_qr_error_ws_disconnected": "Не удалось подключиться к Kick. Нажмите «Повторить».",
+    "tv_qr_error_qr_generate": "Не удалось создать QR-код. Нажмите «Повторить».",
+    "tv_qr_error_exchange_http": "Ошибка входа на ТВ (HTTP %1$d). Нажмите «Повторить» для нового QR.",
+    "tv_qr_error_exchange_network": "Ошибка сети при входе. Нажмите «Повторить» для нового QR.",
+    "tv_qr_error_user_fetch_http": "Ошибка загрузки профиля (HTTP %1$d). Нажмите «Повторить» для нового QR.",
+    "tv_qr_error_user_fetch_network": "Ошибка сети при загрузке профиля. Нажмите «Повторить» для нового QR.",
+    # TV Email Login Errors
+    "tv_login_error_rate_limited": "Слишком много попыток или защита Kick (HTTP 429). Подождите 1 минуту или войдите по QR-коду через KCIKTV Mobile.",
+    "tv_login_error_security_warmup": "Проверка безопасности Kick ещё загружается. Подождите пару секунд и нажмите «Войти» снова или войдите по QR-коду через KCIKTV Mobile.",
+    "tv_login_error_page_not_ready": "Не удалось загрузить страницу входа. Проверьте сеть и попробуйте снова или войдите по QR-коду через KCIKTV Mobile.",
+    "tv_login_error_timeout": "Превышено время ожидания ответа Kick. Попробуйте ещё раз или войдите по QR-коду через KCIKTV Mobile.",
 }
 
 # Idiomatic Russian overrides for <string-array> items keyed by (array_name, 0-based index).

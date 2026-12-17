@@ -16,11 +16,11 @@ import com.google.zxing.qrcode.QRCodeWriter
 import java.util.EnumMap
 
 object QRUtils {
-    fun generateQRCode(text: String, size: Int): Bitmap? {
+    fun generateQRCode(text: String, size: Int, margin: Int = 1): Bitmap? {
         return try {
             val hints = EnumMap<EncodeHintType, Any>(EncodeHintType::class.java)
             hints[EncodeHintType.CHARACTER_SET] = "UTF-8"
-            hints[EncodeHintType.MARGIN] = 1
+            hints[EncodeHintType.MARGIN] = margin.coerceAtLeast(0)
             
             val writer = QRCodeWriter()
             val bitMatrix = writer.encode(text, BarcodeFormat.QR_CODE, size, size, hints)

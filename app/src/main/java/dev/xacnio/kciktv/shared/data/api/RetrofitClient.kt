@@ -81,6 +81,7 @@ object RetrofitClient {
         }
         .addInterceptor { chain ->
             val request = chain.request()
+            val safePath = dev.xacnio.kciktv.shared.ui.tv.TvQrLoginStateMachine.redactSensitivePath(request.url.encodedPath)
             val startNs = System.nanoTime()
             val response = try {
                 chain.proceed(request)
@@ -88,7 +89,7 @@ object RetrofitClient {
                 val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
                 dev.xacnio.kciktv.shared.util.DiagnosticLogger.w(
                     "HTTP",
-                    "${request.method} ${request.url.host}${request.url.encodedPath} -> ${e.javaClass.simpleName} (${elapsedMs}ms)"
+                    "${request.method} ${request.url.host}$safePath -> ${e.javaClass.simpleName} (${elapsedMs}ms)"
                 )
                 throw e
             }
@@ -96,14 +97,14 @@ object RetrofitClient {
                 val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
                 dev.xacnio.kciktv.shared.util.DiagnosticLogger.w(
                     "HTTP",
-                    "${request.method} ${request.url.host}${request.url.encodedPath} -> ${response.code} (${elapsedMs}ms)"
+                    "${request.method} ${request.url.host}$safePath -> ${response.code} (${elapsedMs}ms)"
                 )
             }
             if (response.code == 401 && !dev.xacnio.kciktv.shared.data.mock.MockConfig.enabled) {
                 val authHeader = request.header("Authorization")
                 val host = request.url.host
                 if (!authHeader.isNullOrBlank() && (host == "kick.com" || host == "web.kick.com")) {
-                    android.util.Log.w("RetrofitClient", "401 from ${request.method} ${request.url.host}${request.url.encodedPath}")
+                    android.util.Log.w("RetrofitClient", "401 from ${request.method} ${request.url.host}$safePath")
                     val now = System.currentTimeMillis()
                     if (isSessionCheck(request.url) || now - lastUnauthorizedNotifyMs > 3000L) {
                         lastUnauthorizedNotifyMs = now
