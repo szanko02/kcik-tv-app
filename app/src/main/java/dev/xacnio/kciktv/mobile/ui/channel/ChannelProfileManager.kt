@@ -39,6 +39,8 @@ import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.model.*
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
 import dev.xacnio.kciktv.shared.data.repository.ChannelRepository
+import dev.xacnio.kciktv.shared.data.util.PreloadCache
+import dev.xacnio.kciktv.shared.ui.following.FavoriteChannelsPolicy
 import dev.xacnio.kciktv.shared.ui.theme.AppThemePalette
 import dev.xacnio.kciktv.shared.ui.theme.MaterialYouPalette
 import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
@@ -76,7 +78,41 @@ class ChannelProfileManager(
     val currentProfileSlug: String? get() = loadedProfileSlug
     private var lastFilterSlug: String? = null
     private var loadedChannel: ChannelDetailResponse? = null  // Store loaded channel for clips/vods
-    private var currentProfileIsFollowing: Boolean = false
+    private var loadedProfileOwnerKey: String? = null
+    private val profileFollowState = ProfileFollowStateTracker()
+
+    private fun currentAccountOwnerKey(): String? =
+        if (prefs.isLoggedIn && !prefs.authToken.isNullOrBlank()) {
+            PreloadCache.accountOwnerKey(prefs.userId, prefs.username, prefs.authToken)
+        } else {
+            null
+        }
+
+    fun isShowingChannel(channelSlug: String?): Boolean {
+        val target = channelSlug?.let { FavoriteChannelsPolicy.normalizeSlug(it) }?.takeIf { it.isNotEmpty() }
+            ?: return false
+        val active = (loadedChannel?.slug ?: loadedProfileSlug ?: requestedProfileSlug)
+            ?.let { FavoriteChannelsPolicy.normalizeSlug(it) }
+            ?.takeIf { it.isNotEmpty() }
+            ?: return false
+        return active == target
+    }
+
+    fun clearForAccountChange() {
+        val slugToReload = if (isChannelProfileVisible) {
+            loadedChannel?.slug ?: loadedProfileSlug ?: requestedProfileSlug
+        } else {
+            null
+        }
+        profileFollowState.clear()
+        loadedProfileOwnerKey = null
+        loadedProfileSlug = null
+        loadedChannel = null
+        renderChannelProfileFollowButton(false)
+        if (!slugToReload.isNullOrBlank()) {
+            loadChannelProfile(slugToReload, forceRefresh = true)
+        }
+    }
 
     private var previousContainerId: Int = R.id.homeScreenContainer
     
@@ -166,10 +202,23 @@ class ChannelProfileManager(
         activity.updateNavigationBarColor(false) // Transparent for channel profile
         activity.setCurrentScreen(MobilePlayerActivity.AppScreen.CHANNEL_PROFILE)
         
-        // Switch to MiniPlayer only if a stream is actively playing (skip for offline channels)
+        // Switch to MiniPlayer only if allowed and a stream is actively playing (skip for offline channels)
         if (activity.currentChannel != null) {
-            if (!activity.miniPlayerManager.isMiniPlayerMode && activity.isStreamPlaying) {
-                activity.enterMiniPlayerMode()
+            val isStreamFeedActive = try { activity.streamFeedManager.isFeedActive } catch (e: Exception) { false }
+            val isClipFeedActive = try { activity.clipFeedManager.isFeedActive } catch (e: Exception) { false }
+            val allowMiniPlayer = dev.xacnio.kciktv.mobile.ui.player.MiniPlayerSwipePolicy.canEnterMiniPlayer(
+                noMiniPlayerEnabled = prefs.noMiniPlayerEnabled,
+                isStreamActive = activity.isStreamPlaying,
+                isFeedActive = isStreamFeedActive || isClipFeedActive
+            )
+            if (allowMiniPlayer) {
+                if (!activity.miniPlayerManager.isMiniPlayerMode) {
+                    activity.enterMiniPlayerMode()
+                }
+            } else if (prefs.noMiniPlayerEnabled) {
+                activity.isHomeScreenVisible = false
+                activity.miniPlayerManager.closeMiniPlayer()
+                activity.handleMiniPlayerClosedCleanup()
             }
             binding.playerScreenContainer.visibility =
                 if (activity.miniPlayerManager.isMiniPlayerMode) View.VISIBLE else View.GONE
@@ -280,9 +329,12 @@ class ChannelProfileManager(
         requestedProfileSlug = channelSlug
         val requestedTab = initialTab.coerceIn(0, 3)
         val swipeRefreshLayout = binding.channelProfileContainer.root
+        val requestOwnerKey = currentAccountOwnerKey()
+        val requestToken = if (prefs.isLoggedIn) prefs.authToken?.takeIf { it.isNotBlank() } else null
         
-        // Cache Check: If already loaded and not forcing refresh, skip network fetch but still select requested tab
-        if (channelSlug == loadedProfileSlug && !forceRefresh) {
+        // Cache Check: If already loaded for this exact account owner and not forcing refresh,
+        // skip network fetch but still select requested tab.
+        if (channelSlug == loadedProfileSlug && loadedProfileOwnerKey == requestOwnerKey && !forceRefresh) {
             swipeRefreshLayout.isRefreshing = false
             selectProfileTab(requestedTab)
             return
@@ -291,10 +343,11 @@ class ChannelProfileManager(
         val layout = binding.channelProfileContainer
         val isSwipeRefresh = swipeRefreshLayout.isRefreshing
         
-        // Reset scroll position to top when loading a new profile
-        if (channelSlug != loadedProfileSlug) {
+        // Reset scroll position and bound follow state when loading a new profile or account owner
+        if (channelSlug != loadedProfileSlug || loadedProfileOwnerKey != requestOwnerKey) {
             loadedChannel = null
-            currentProfileIsFollowing = false
+            loadedProfileOwnerKey = null
+            profileFollowState.clear()
             layout.scrollView.scrollTo(0, 0)
             // Select requested tab immediately if tabs are already attached
             selectProfileTab(requestedTab)
@@ -307,9 +360,7 @@ class ChannelProfileManager(
         }
         
         lifecycleScope.launch {
-            val token = withContext(Dispatchers.IO) {
-                prefs.authToken
-            }
+            val token = requestToken
 
             try {
                 kotlinx.coroutines.coroutineScope {
@@ -326,6 +377,23 @@ class ChannelProfileManager(
                     val userMeResult = userMeDeferred?.await()
 
                     withContext(Dispatchers.Main) {
+                        if (requestedProfileSlug != channelSlug) {
+                            return@withContext
+                        }
+                        val currentOwner = currentAccountOwnerKey()
+                        val currentToken = if (prefs.isLoggedIn) prefs.authToken?.takeIf { it.isNotBlank() } else null
+                        if (currentOwner != requestOwnerKey || currentToken != requestToken) {
+                            if (isSwipeRefresh) {
+                                swipeRefreshLayout.isRefreshing = false
+                            } else {
+                                layout.loadingOverlay.stopShimmer()
+                                layout.loadingOverlay.visibility = View.GONE
+                            }
+                            if (isChannelProfileVisible) {
+                                loadChannelProfile(channelSlug, forceRefresh = true, initialTab = requestedTab)
+                            }
+                            return@withContext
+                        }
                         // Stop Loading / Refreshing
                         if (isSwipeRefresh) {
                             swipeRefreshLayout.isRefreshing = false
@@ -336,11 +404,19 @@ class ChannelProfileManager(
                         
                         channelResult.onSuccess { channel ->
                             loadedProfileSlug = channelSlug // Mark as loaded
+                            loadedProfileOwnerKey = requestOwnerKey
                             val userMe = userMeResult?.getOrNull()
                             val livestreamInfo = livestreamResult.getOrNull()
-                            updateChannelProfileUI(channel, userMe, livestreamInfo, initialTab = requestedTab)
+                            updateChannelProfileUI(
+                                channel,
+                                userMe,
+                                livestreamInfo,
+                                initialTab = requestedTab,
+                                ownerKey = requestOwnerKey
+                            )
                         }.onFailure { error ->
                             loadedProfileSlug = null // Failed, allow retry
+                            loadedProfileOwnerKey = null
                             Toast.makeText(activity, activity.getString(R.string.channel_load_failed, error.message), Toast.LENGTH_SHORT).show()
                         }
                     }
@@ -354,6 +430,7 @@ class ChannelProfileManager(
                         layout.loadingOverlay.visibility = View.GONE
                     }
                     loadedProfileSlug = null
+                    loadedProfileOwnerKey = null
                     Toast.makeText(activity, activity.getString(R.string.operation_failed, e.message), Toast.LENGTH_SHORT).show()
                 }
             }
@@ -364,7 +441,8 @@ class ChannelProfileManager(
         channel: ChannelDetailResponse, 
         userMe: ChannelUserMeResponse? = null,
         livestreamResponse: LivestreamResponse? = null,
-        initialTab: Int = 0
+        initialTab: Int = 0,
+        ownerKey: String? = currentAccountOwnerKey()
     ) {
         loadedChannel = channel  // Store for clips/vods playback
         val layout = binding.channelProfileContainer
@@ -688,21 +766,32 @@ class ChannelProfileManager(
         }
         
         // Follow Button State
-        val isSelf = channel.slug == prefs.userSlug
+        val profileSlug = channel.slug ?: loadedProfileSlug ?: requestedProfileSlug
+        val isSelf = !prefs.userSlug.isNullOrBlank() && profileSlug.equals(prefs.userSlug, ignoreCase = true)
         if (isSelf) {
-            currentProfileIsFollowing = false
+            profileFollowState.clear()
             binding.channelProfileContainer.root.findViewById<View>(R.id.btnFollow)?.visibility = View.GONE
         } else {
             binding.channelProfileContainer.root.findViewById<View>(R.id.btnFollow)?.visibility = View.VISIBLE
-            val isFollowing = userMe?.isFollowing ?: (channel.following == true)
-            currentProfileIsFollowing = isFollowing
-            activity.currentIsFollowing = isFollowing // Update global state
-            updateChannelProfileFollowButton(isFollowing)
+            val isFollowing = if (prefs.isLoggedIn) {
+                userMe?.isFollowing ?: (channel.following == true)
+            } else {
+                false
+            }
+            profileFollowState.bindProfile(
+                ownerKey = ownerKey,
+                channelSlug = profileSlug,
+                isFollowing = isFollowing
+            )
+            if (activity.currentChannel?.slug.equals(profileSlug, ignoreCase = true)) {
+                activity.currentIsFollowing = isFollowing
+            }
+            renderChannelProfileFollowButton(isFollowing)
         }
 
         layout.btnFollow.setOnClickListener {
              val item = ChannelItem.fromChannelDetailResponse(channel)
-             if (activity.currentIsFollowing) {
+             if (profileFollowState.isFollowingFor(currentAccountOwnerKey(), profileSlug)) {
                  activity.showUnfollowDialog(item)
              } else {
                  activity.followChannel(item)
@@ -738,11 +827,35 @@ class ChannelProfileManager(
             MaterialYouPalette.withAlpha(palette.accent, 0.125f)
         )
         layout.refreshProfile.setColorSchemeColors(palette.accent)
-        updateChannelProfileFollowButton(activity.currentIsFollowing)
+        renderChannelProfileFollowButton(profileFollowState.isFollowing)
     }
 
-    fun updateChannelProfileFollowButton(isFollowing: Boolean) {
-        currentProfileIsFollowing = isFollowing
+    fun updateChannelProfileFollowButton(
+        isFollowing: Boolean,
+        channelSlug: String? = null,
+        ownerKey: String? = currentAccountOwnerKey()
+    ) {
+        val activeOwner = currentAccountOwnerKey()
+        if (ownerKey.isNullOrBlank() || activeOwner == null || ownerKey != activeOwner) {
+            return
+        }
+        if (!profileFollowState.applyUpdateIfMatching(ownerKey, channelSlug, isFollowing)) {
+            return
+        }
+        renderChannelProfileFollowButton(isFollowing)
+    }
+
+    fun restoreChannelProfileFollowButton(
+        channelSlug: String? = null,
+        ownerKey: String? = currentAccountOwnerKey()
+    ) {
+        if (!profileFollowState.matches(ownerKey, channelSlug)) {
+            return
+        }
+        renderChannelProfileFollowButton(profileFollowState.isFollowing)
+    }
+
+    private fun renderChannelProfileFollowButton(isFollowing: Boolean) {
         // Access via root view to ensure we find the newly added elements
         val container = binding.channelProfileContainer.root
         val btnFollowIcon = container.findViewById<ImageView>(R.id.btnFollowIcon)
@@ -1289,7 +1402,8 @@ class ChannelProfileManager(
         val displayName = matchingChannel?.user?.username?.takeIf { it.isNotBlank() } ?: slug
         val channelUrl = "https://kick.com/$slug"
         val isSelf = !prefs.userSlug.isNullOrBlank() && slug.equals(prefs.userSlug, ignoreCase = true)
-        val isFollowing = matchingChannel != null && !isSelf && currentProfileIsFollowing
+        val isFollowing = matchingChannel != null && !isSelf &&
+            profileFollowState.isFollowingFor(currentAccountOwnerKey(), slug)
 
         val dialog = BottomSheetDialog(activity)
         val view = LayoutInflater.from(activity)
@@ -1332,10 +1446,11 @@ class ChannelProfileManager(
         // 3. Open in external browser (target browser package explicitly to avoid App Links loop)
         view.findViewById<View>(R.id.optionOpenInBrowser)?.setOnClickListener {
             dialog.dismiss()
-            if (binding.playerScreenContainer.visibility == View.VISIBLE) {
-                activity.enterPiPNow()
-            }
-            DialogUtils.openInBrowser(activity, channelUrl)
+            DialogUtils.openInBrowser(
+                activity,
+                channelUrl,
+                enterPipBeforeLaunch = binding.playerScreenContainer.visibility == View.VISIBLE
+            )
         }
 
         // 4. Open on Kick (WebView)
@@ -1388,6 +1503,52 @@ class ChannelProfileManager(
             optionNotif?.visibility = View.GONE
         }
 
+        // 5b. Add / Remove Favorite Channel
+        val optionFavorite = view.findViewById<View>(R.id.optionToggleFavorite)
+        val isFavorite = slug.isNotBlank() && FavoriteChannelsPolicy.isFavorite(prefs.favoriteChannelSlugs, slug)
+        if (canShowChannelFavoriteOption(
+                isSelf = isSelf,
+                slug = slug,
+                isLoggedIn = prefs.isLoggedIn,
+                isFollowing = isFollowing,
+                isFavorite = isFavorite
+            )
+        ) {
+            optionFavorite?.visibility = View.VISIBLE
+            view.findViewById<ImageView>(R.id.iconToggleFavorite)?.apply {
+                setImageResource(R.drawable.ic_star)
+                if (isFavorite) {
+                    tag = "theme_ignore"
+                    imageTintList = ColorStateList.valueOf(Color.parseColor("#FFD700"))
+                } else {
+                    tag = null
+                }
+            }
+            view.findViewById<TextView>(R.id.textToggleFavorite)?.setText(
+                if (isFavorite) R.string.profile_remove_favorite
+                else R.string.profile_add_favorite
+            )
+            optionFavorite?.setOnClickListener {
+                if (!isFavorite && !(prefs.isLoggedIn && isFollowing)) {
+                    dialog.dismiss()
+                    return@setOnClickListener
+                }
+                val updated = FavoriteChannelsPolicy.toggleFavorite(prefs.favoriteChannelSlugs, slug)
+                val nowFavorite = FavoriteChannelsPolicy.isFavorite(updated, slug)
+                prefs.favoriteChannelSlugs = updated
+                activity.followingManager.refreshFavoriteOrdering()
+                dialog.dismiss()
+                val toastRes = if (nowFavorite) {
+                    R.string.profile_added_favorite_toast
+                } else {
+                    R.string.profile_removed_favorite_toast
+                }
+                Toast.makeText(activity, activity.getString(toastRes, displayName), Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            optionFavorite?.visibility = View.GONE
+        }
+
         // 6. Refresh profile
         view.findViewById<View>(R.id.optionRefreshProfile)?.setOnClickListener {
             dialog.dismiss()
@@ -1428,5 +1589,54 @@ class ChannelProfileManager(
         
         android.util.Log.d("ChannelProfileManager", "  -> return false (default)")
         return false
+    }
+}
+
+internal fun canShowChannelFavoriteOption(
+    isSelf: Boolean,
+    slug: String,
+    isLoggedIn: Boolean,
+    isFollowing: Boolean,
+    isFavorite: Boolean
+): Boolean = !isSelf && slug.isNotBlank() && ((isLoggedIn && isFollowing) || isFavorite)
+
+internal class ProfileFollowStateTracker {
+    var ownerKey: String? = null
+        private set
+    var channelSlug: String? = null
+        private set
+    var isFollowing: Boolean = false
+        private set
+
+    fun bindProfile(ownerKey: String?, channelSlug: String?, isFollowing: Boolean) {
+        val normalizedSlug = channelSlug?.let { FavoriteChannelsPolicy.normalizeSlug(it) }?.takeIf { it.isNotEmpty() }
+        val normalizedOwner = ownerKey?.takeIf { it.isNotBlank() }
+        this.ownerKey = normalizedOwner
+        this.channelSlug = normalizedSlug
+        this.isFollowing = if (normalizedOwner != null && normalizedSlug != null) isFollowing else false
+    }
+
+    fun applyUpdateIfMatching(ownerKey: String?, channelSlug: String?, isFollowing: Boolean): Boolean {
+        if (!matches(ownerKey, channelSlug)) return false
+        this.isFollowing = isFollowing
+        return true
+    }
+
+    fun isFollowingFor(ownerKey: String?, channelSlug: String?): Boolean =
+        matches(ownerKey, channelSlug) && isFollowing
+
+    fun matches(ownerKey: String?, channelSlug: String?): Boolean {
+        val boundOwner = this.ownerKey ?: return false
+        val boundSlug = this.channelSlug ?: return false
+        val targetOwner = ownerKey?.takeIf { it.isNotBlank() } ?: return false
+        val targetSlug = channelSlug?.let { FavoriteChannelsPolicy.normalizeSlug(it) }?.takeIf { it.isNotEmpty() }
+            ?: return false
+        return boundOwner == targetOwner && boundSlug == targetSlug
+    }
+
+    fun clear() {
+        ownerKey = null
+        channelSlug = null
+        isFollowing = false
     }
 }

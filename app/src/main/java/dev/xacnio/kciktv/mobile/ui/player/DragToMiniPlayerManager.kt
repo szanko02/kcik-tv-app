@@ -67,7 +67,8 @@ class DragToMiniPlayerManager(private val activity: MobilePlayerActivity) {
      * Stores the initial touch position for potential drag.
      */
     fun onTouchDown(rawX: Float, rawY: Float): Boolean {
-        // Don't start drag if already in mini player mode, fullscreen, landscape, or theatre mode
+        // Don't start drag if mini-player is disabled or already in mini player mode, fullscreen, landscape, or theatre mode
+        if (activity.prefs.noMiniPlayerEnabled) return false
         if (activity.miniPlayerManager.isMiniPlayerMode) return false
         if (activity.videoZoomController.isZoomed) return false
         if (activity.isFullscreen) return false
@@ -95,6 +96,7 @@ class DragToMiniPlayerManager(private val activity: MobilePlayerActivity) {
      * Called on ACTION_MOVE. Returns true if this manager is handling the drag.
      */
     fun onTouchMove(rawX: Float, rawY: Float): Boolean {
+        if (activity.prefs.noMiniPlayerEnabled && !isDragging) return false
         if (activity.miniPlayerManager.isMiniPlayerMode) return false
         if (activity.videoZoomController.isZoomed) return false
         if (activity.isFullscreen) return false

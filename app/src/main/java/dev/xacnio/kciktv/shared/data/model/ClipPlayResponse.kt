@@ -140,3 +140,99 @@ data class ClipDownloadResponse(
     @SerializedName("url")
     val url: String?
 )
+
+/**
+ * Response from GET https://web.kick.com/api/v1/clips/{clipId}
+ */
+data class WebClipDetailResponse(
+    @SerializedName("data")
+    val data: WebClipDetailData? = null,
+    @SerializedName("message")
+    val message: String? = null
+)
+
+data class WebClipDetailData(
+    @SerializedName("id")
+    val id: String? = null,
+
+    @SerializedName("title")
+    val title: String? = null,
+
+    @SerializedName(value = "playback_url", alternate = ["clip_url", "video_url"])
+    val playbackUrl: String? = null,
+
+    @SerializedName("thumbnail_url")
+    val thumbnailUrl: String? = null,
+
+    @SerializedName("duration")
+    val duration: Int? = null,
+
+    @SerializedName(value = "views_count", alternate = ["view_count", "views"])
+    val viewsCount: Int? = null,
+
+    @SerializedName("started_at")
+    val startedAt: String? = null,
+
+    @SerializedName("created_at")
+    val createdAt: String? = null,
+
+    @SerializedName("is_mature")
+    val isMature: Boolean? = null,
+
+    @SerializedName("category")
+    val category: ClipCategory? = null,
+
+    @SerializedName("creator")
+    val creator: ClipCreator? = null,
+
+    @SerializedName("channel")
+    val channel: ClipChannel? = null,
+
+    @SerializedName("video")
+    val video: WebClipVideo? = null
+) {
+    fun toClipPlayDetails(fallbackClipId: String? = null): ClipPlayDetails {
+        val resolvedId = id?.takeIf { it.isNotBlank() } ?: fallbackClipId
+        val resolvedPlaybackUrl = playbackUrl?.takeIf { it.isNotBlank() }
+        val resolvedThumbnailUrl = thumbnailUrl?.takeIf { it.isNotBlank() }
+        val resolvedVod = video?.id?.takeIf { it.isNotBlank() }?.let { ClipVod(id = it) }
+        return ClipPlayDetails(
+            id = resolvedId,
+            livestreamId = null,
+            categoryId = category?.id?.toString(),
+            channelId = channel?.id,
+            userId = creator?.id,
+            title = title,
+            clipUrl = resolvedPlaybackUrl,
+            thumbnailUrl = resolvedThumbnailUrl,
+            videoUrl = resolvedPlaybackUrl,
+            views = viewsCount,
+            viewCount = viewsCount,
+            duration = duration,
+            startedAt = startedAt?.takeIf { it.isNotBlank() },
+            createdAt = createdAt?.takeIf { it.isNotBlank() },
+            vodStartsAt = video?.offset,
+            isMature = isMature,
+            vod = resolvedVod,
+            category = category,
+            creator = creator,
+            channel = channel
+        )
+    }
+}
+
+data class WebClipVideo(
+    @SerializedName("id")
+    val id: String? = null,
+
+    @SerializedName("offset")
+    val offset: Long? = null,
+
+    @SerializedName("title")
+    val title: String? = null
+)
+
+fun WebClipDetailResponse.toClipPlayResponse(fallbackClipId: String? = null): ClipPlayResponse? {
+    val item = data ?: return null
+    return ClipPlayResponse(clip = item.toClipPlayDetails(fallbackClipId))
+}

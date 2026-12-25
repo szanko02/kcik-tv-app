@@ -388,7 +388,6 @@ class InternalBrowserSheet : BottomSheetDialogFragment() {
                 webView.stopLoading()
                 webView.loadUrl("about:blank")
                 webView.clearHistory()
-                webView.clearCache(true)
                 webView.onPause()
                 (webView.parent as? ViewGroup)?.removeView(webView)
                 webView.removeAllViews()

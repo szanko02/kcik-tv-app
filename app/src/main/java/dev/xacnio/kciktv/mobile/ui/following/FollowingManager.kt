@@ -31,6 +31,8 @@ import dev.xacnio.kciktv.shared.util.ThumbnailCacheHelper
 import jp.wasabeef.glide.transformations.BlurTransformation
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import dev.xacnio.kciktv.mobile.ui.browse.BrowseManager
@@ -40,16 +42,21 @@ import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
 import dev.xacnio.kciktv.shared.data.util.PreloadCache
 import dev.xacnio.kciktv.shared.ui.adapter.FollowingCategoriesAdapter
 import dev.xacnio.kciktv.shared.ui.adapter.OfflineChannelAdapter
+import dev.xacnio.kciktv.shared.ui.following.FavoriteChannelsPolicy
 import dev.xacnio.kciktv.shared.ui.theme.AppThemePalette
 import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
+import dev.xacnio.kciktv.shared.worker.NotificationWorkScheduler
 
 class FollowingManager(private val activity: MobilePlayerActivity) {
     private val binding = activity.binding
     private val prefs = activity.prefs
     private val repository = activity.repository
 
-    private var followingNextCursor: String? = null
-    private var isFollowingLoading = false
+    private val loadTracker = FollowingListLoadTracker()
+    private var cachedOwnerKey: String? = null
+    private var activeCategoriesGeneration = 0L
+    private var followingLoadJob: Job? = null
+    private var followedCategoriesJob: Job? = null
     private var followingLiveChannelsList = mutableListOf<ChannelItem>()
     private var followingOfflineChannelsList = mutableListOf<ChannelItem>()
     private var followingLiveAdapter: RecyclerView.Adapter<RecyclerView.ViewHolder>? = null
@@ -57,6 +64,34 @@ class FollowingManager(private val activity: MobilePlayerActivity) {
     private var followingCategoriesAdapter: dev.xacnio.kciktv.shared.ui.adapter.FollowingCategoriesAdapter? = null
 
     private val TAG = "FollowingManager"
+
+    init {
+        bindFollowingLoginButton()
+    }
+
+    private fun bindFollowingLoginButton() {
+        binding.followingScreenContainer.followingLoginButton.setOnClickListener {
+            val intent = android.content.Intent(activity, dev.xacnio.kciktv.mobile.LoginActivity::class.java)
+            activity.startActivity(intent)
+        }
+    }
+
+    private fun applyEmptyStateUi(showEmptyContainer: Boolean) {
+        val container = binding.followingScreenContainer
+        val isSignedIn = prefs.isLoggedIn && !prefs.authToken.isNullOrBlank()
+        val ui = resolveFollowingEmptyStateUi(
+            isLoggedIn = isSignedIn,
+            showEmptyContainer = showEmptyContainer
+        )
+        container.followingEmptyState.visibility = if (ui.showEmptyContainer) View.VISIBLE else View.GONE
+        container.followingEmptyStateText.text = activity.getString(
+            when (ui.mode) {
+                FollowingEmptyStateMode.LOGIN_REQUIRED -> R.string.login_required_following
+                FollowingEmptyStateMode.NO_FOLLOWED_CHANNELS -> R.string.following_empty_state
+            }
+        )
+        container.followingLoginButton.visibility = if (ui.showLoginButton) View.VISIBLE else View.GONE
+    }
 
     fun showFollowingScreen() {
         // Only pause player if NOT in mini-player mode
@@ -81,22 +116,16 @@ class FollowingManager(private val activity: MobilePlayerActivity) {
         
         // Setup listeners (only once)
         setupFollowingScreen()
+        syncOwnerOrClear()
         
         // Check Login Status for UI Setup
         val container = binding.followingScreenContainer
         container.followingSwipeRefresh.visibility = View.VISIBLE
         container.followingSwipeRefresh.isEnabled = true
         
-        if (!prefs.isLoggedIn) {
+        if (!prefs.isLoggedIn || prefs.authToken.isNullOrBlank()) {
             // Show Login Required UI
-            container.followingEmptyState.visibility = View.VISIBLE
-            container.followingEmptyStateText.text = activity.getString(R.string.login_required_following)
-            container.followingLoginButton.visibility = View.VISIBLE
-            
-            container.followingLoginButton.setOnClickListener {
-                val intent = android.content.Intent(activity, dev.xacnio.kciktv.mobile.LoginActivity::class.java)
-                activity.startActivity(intent)
-            }
+            applyEmptyStateUi(showEmptyContainer = true)
             
             // Hide Content (but NOT Continue Watching container specifically, let loadContinueWatching handle it)
             container.followingLiveSection.visibility = View.GONE
@@ -105,9 +134,11 @@ class FollowingManager(private val activity: MobilePlayerActivity) {
             container.followingShimmerLayout.root.visibility = View.GONE
             
         } else {
-            // Logged In - Reset UI state
-            container.followingEmptyStateText.text = activity.getString(R.string.following_empty_state)
-            container.followingLoginButton.visibility = View.GONE
+            // Logged In - Reset UI state according to current login state
+            val showEmpty = activity.followingDataLoaded &&
+                followingLiveChannelsList.isEmpty() &&
+                followingOfflineChannelsList.isEmpty()
+            applyEmptyStateUi(showEmptyContainer = showEmpty)
         }
         
         // Only load data if not already loaded (pull-to-refresh still works)
@@ -123,10 +154,11 @@ class FollowingManager(private val activity: MobilePlayerActivity) {
 
     private fun setupFollowingScreen() {
         val container = binding.followingScreenContainer
+        bindFollowingLoginButton()
         
         // Swipe refresh
         container.followingSwipeRefresh.setOnRefreshListener {
-            followingNextCursor = null
+            loadTracker.nextCursor = null
             loadFollowingData()
         }
         
@@ -158,32 +190,250 @@ class FollowingManager(private val activity: MobilePlayerActivity) {
         container.followingLoginButton.setTextColor(palette.onAccent)
     }
 
-    fun refreshForAccountSwitch() {
-        followingNextCursor = null
+    private fun currentOwnerKey(): String? =
+        if (prefs.isLoggedIn) PreloadCache.accountOwnerKey(prefs.userId, prefs.username, prefs.authToken)
+        else null
+
+    private fun syncOwnerOrClear(): String? {
+        val currentOwner = currentOwnerKey()
+        if (currentOwner != cachedOwnerKey) {
+            clearForAccountChange()
+        }
+        return currentOwner
+    }
+
+    private fun isFollowingScreenActive(): Boolean =
+        activity.currentScreen == MobilePlayerActivity.AppScreen.FOLLOWING &&
+            binding.followingScreenContainer.root.visibility == View.VISIBLE
+
+    private fun applyHasFollowedUpdate(update: FollowingHasFollowedUpdate) {
+        when (update) {
+            FollowingHasFollowedUpdate.SET_TRUE ->
+                NotificationWorkScheduler.updateHasFollowedChannels(activity, true, prefs)
+            FollowingHasFollowedUpdate.SET_FALSE ->
+                NotificationWorkScheduler.updateHasFollowedChannels(activity, false, prefs)
+            FollowingHasFollowedUpdate.UNCHANGED -> Unit
+        }
+    }
+
+    private fun resetLoadingUiAfterCancellation() {
+        val container = binding.followingScreenContainer
+        container.followingSwipeRefresh.isRefreshing = false
+        container.followingShimmerLayout.root.visibility = View.GONE
+        container.followingLoadMoreSpinner.visibility = View.GONE
+        if (loadTracker.nextCursor != null) {
+            container.followingLoadMoreButton.visibility = View.VISIBLE
+            container.followingLoadMoreButton.isEnabled = true
+            container.followingLoadMoreButton.setText(R.string.load_more)
+        } else {
+            container.followingLoadMoreButton.visibility = View.GONE
+        }
+    }
+
+    fun clearForAccountChange() {
+        followingLoadJob?.cancel()
+        followingLoadJob = null
+        followedCategoriesJob?.cancel()
+        followedCategoriesJob = null
+        loadTracker.resetForAccountChange()
+        activeCategoriesGeneration++
+        cachedOwnerKey = currentOwnerKey()
         followingLiveChannelsList.clear()
         followingOfflineChannelsList.clear()
+        followingLiveAdapter?.notifyDataSetChanged()
+        followingOfflineAdapter?.submitList(emptyList())
+        followingCategoriesAdapter?.updateData(emptyList())
+        val container = binding.followingScreenContainer
+        container.followingSwipeRefresh.isRefreshing = false
+        container.followingLiveSection.visibility = View.GONE
+        container.followingOfflineSection.visibility = View.GONE
+        container.followingCategoriesSection.visibility = View.GONE
+        container.followingLoadMoreButton.visibility = View.GONE
+        container.followingLoadMoreSpinner.visibility = View.GONE
+        applyEmptyStateUi(showEmptyContainer = !prefs.isLoggedIn || prefs.authToken.isNullOrBlank())
+        activity.followingDataLoaded = false
+    }
+
+    fun refreshForAccountSwitch() {
+        clearForAccountChange()
         loadFollowingData()
     }
 
-    fun loadFollowingData(isLoadMore: Boolean = false) {
-        if (isFollowingLoading) return
-        
-        isFollowingLoading = true
+    fun onChannelFollowed(slug: String, ownerKey: String? = currentOwnerKey()) {
+        val currentOwner = syncOwnerOrClear() ?: return
+        val mutation = loadTracker.onConfirmedFollow(
+            requestOwnerKey = ownerKey,
+            currentOwnerKey = currentOwner,
+            slug = slug,
+            isFollowingScreenActive = isFollowingScreenActive()
+        )
+        if (!mutation.applied) return
+
+        followingLoadJob?.cancel()
+        followingLoadJob = null
+
+        if (mutation.shouldMarkDataStale) {
+            activity.followingDataLoaded = false
+        }
+        if (PreloadCache.getFollowingStreamsForTabForOwner(currentOwner)?.isEmpty() == true) {
+            PreloadCache.setFollowingStreamsForTab(null, null)
+        }
+        applyHasFollowedUpdate(mutation.hasFollowedUpdate)
+
+        if (mutation.shouldReloadFirstPageNow) {
+            loadFollowingData(isLoadMore = false, useCache = false)
+        } else if (mutation.invalidatedInFlightLoad) {
+            resetLoadingUiAfterCancellation()
+        }
+    }
+
+    fun onChannelUnfollowed(slug: String, ownerKey: String? = currentOwnerKey()) {
+        val currentOwner = syncOwnerOrClear() ?: return
+        applyConfirmedUnfollowInternal(
+            slug = slug,
+            requestOwnerKey = ownerKey,
+            currentOwnerKey = currentOwner,
+            toastUsername = null
+        )
+    }
+
+    private fun applyConfirmedUnfollowInternal(
+        slug: String,
+        requestOwnerKey: String?,
+        currentOwnerKey: String,
+        toastUsername: String?
+    ): FollowingUnfollowOutcome? {
+        val mutation = loadTracker.onConfirmedUnfollow(
+            requestOwnerKey = requestOwnerKey,
+            currentOwnerKey = currentOwnerKey,
+            slug = slug,
+            liveChannels = followingLiveChannelsList,
+            offlineChannels = followingOfflineChannelsList,
+            isFollowingScreenActive = isFollowingScreenActive()
+        )
+        val outcome = mutation.unfollowOutcome
+        if (!mutation.applied || outcome == null) return null
+
+        followingLoadJob?.cancel()
+        followingLoadJob = null
+
+        val removedLocally = outcome.removedLiveIndex != -1 || outcome.removedOfflineIndex != -1
+        if (outcome.removedLiveIndex != -1) {
+            followingLiveAdapter?.notifyDataSetChanged()
+            if (followingLiveChannelsList.isEmpty()) {
+                binding.followingScreenContainer.followingLiveSection.visibility = View.GONE
+            }
+        }
+        if (outcome.removedOfflineIndex != -1) {
+            followingOfflineAdapter?.submitList(followingOfflineChannelsList.toList())
+            if (followingOfflineChannelsList.isEmpty()) {
+                binding.followingScreenContainer.followingOfflineSection.visibility = View.GONE
+            }
+        }
+        if (removedLocally && toastUsername != null) {
+            Toast.makeText(
+                activity,
+                "${activity.getString(R.string.unfollowed)} $toastUsername",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+
+        applyHasFollowedUpdate(mutation.hasFollowedUpdate)
+
+        if (outcome.confirmedNoFollowedChannels) {
+            PreloadCache.setFollowingStreamsForTab(emptyList(), currentOwnerKey)
+        } else if (removedLocally && outcome.hasRemainingLocalChannels && loadTracker.lastFetchComplete) {
+            PreloadCache.setFollowingStreamsForTab(
+                followingLiveChannelsList + followingOfflineChannelsList,
+                currentOwnerKey
+            )
+        } else {
+            val targetSlug = FavoriteChannelsPolicy.normalizeSlug(slug)
+            PreloadCache.getFollowingStreamsForTabForOwner(currentOwnerKey)?.let { cachedList ->
+                val filtered = cachedList.filterNot {
+                    FavoriteChannelsPolicy.normalizeSlug(it.slug) == targetSlug
+                }
+                if (filtered.size != cachedList.size) {
+                    if (filtered.isNotEmpty()) {
+                        PreloadCache.setFollowingStreamsForTab(filtered, currentOwnerKey)
+                    } else {
+                        PreloadCache.setFollowingStreamsForTab(null, null)
+                    }
+                }
+            }
+        }
+
+        if (mutation.shouldMarkDataStale) {
+            activity.followingDataLoaded = false
+        }
+
+        if (mutation.shouldReloadFirstPageNow) {
+            loadFollowingData(isLoadMore = false, useCache = false)
+        } else {
+            if (mutation.invalidatedInFlightLoad) {
+                resetLoadingUiAfterCancellation()
+            }
+            if (removedLocally &&
+                !outcome.hasRemainingLocalChannels &&
+                (activity.followingDataLoaded || toastUsername != null)
+            ) {
+                applyEmptyStateUi(showEmptyContainer = true)
+            }
+        }
+        return outcome
+    }
+
+    fun loadFollowingData(isLoadMore: Boolean = false, useCache: Boolean = true) {
+        val requestOwner = syncOwnerOrClear()
+        if (loadTracker.isLoading) return
+
+        val requestToken = prefs.authToken
         val container = binding.followingScreenContainer
-        
+
+        if (!prefs.isLoggedIn || requestToken.isNullOrBlank() || requestOwner == null) {
+            if (!isLoadMore) {
+                loadContinueWatching()
+            }
+            container.followingSwipeRefresh.isRefreshing = false
+            container.followingShimmerLayout.root.visibility = View.GONE
+            container.followingLiveSection.visibility = View.GONE
+            container.followingOfflineSection.visibility = View.GONE
+            container.followingCategoriesSection.visibility = View.GONE
+            container.followingLoadMoreButton.visibility = View.GONE
+            container.followingLoadMoreSpinner.visibility = View.GONE
+            applyEmptyStateUi(showEmptyContainer = true)
+            return
+        }
+
+        val loadToken = loadTracker.beginLoad(
+            ownerKey = requestOwner,
+            authToken = requestToken,
+            isLoadMore = isLoadMore
+        ) ?: return
+
         if (isLoadMore) {
             container.followingLoadMoreButton.isEnabled = false
             container.followingLoadMoreButton.text = ""
             container.followingLoadMoreSpinner.visibility = View.VISIBLE
         } else {
-            followingNextCursor = null
-
-            // If the home page already fetched following streams during this session, show
-            // them instantly (no shimmer) and then refresh in the background.
-            val cached = PreloadCache.followingStreamsForTab
-            if (cached != null && !isLoadMore) {
-                val liveChannels = cached.filter { it.isLive }
-                val offlineChannels = cached.filter { !it.isLive }
+            // If the home page or splash launcher already fetched following streams for this
+            // exact account, show them instantly (no shimmer) and then refresh in the background.
+            val cached = if (useCache) {
+                PreloadCache.getFollowingStreamsForTabForOwner(requestOwner)
+                    ?: PreloadCache.getFollowingStreamsForOwner(requestOwner)?.takeIf { it.isNotEmpty() }
+            } else {
+                null
+            }
+            if (cached != null) {
+                val favorites = prefs.favoriteChannelSlugs
+                val liveChannels = FavoriteChannelsPolicy.prioritizeFavorites(
+                    cached.filter { it.isLive },
+                    favorites
+                ) { it.slug }
+                val offlineChannels = FavoriteChannelsPolicy.prioritizeFavorites(
+                    cached.filter { !it.isLive },
+                    favorites
+                ) { it.slug }
                 followingLiveChannelsList.clear()
                 followingOfflineChannelsList.clear()
                 followingLiveChannelsList.addAll(liveChannels)
@@ -196,7 +446,7 @@ class FollowingManager(private val activity: MobilePlayerActivity) {
                 container.followingShimmerLayout.shimmerCategoriesSection.visibility = View.VISIBLE
                 container.followingShimmerLayout.shimmerChannelsSection.visibility = View.GONE
                 container.followingSwipeRefresh.visibility = View.VISIBLE
-                container.followingEmptyState.visibility = View.GONE
+                applyEmptyStateUi(showEmptyContainer = false)
                 container.followingCategoriesSection.visibility = View.GONE
                 if (followingLiveChannelsList.isNotEmpty()) {
                     container.followingLiveSection.visibility = View.VISIBLE
@@ -208,6 +458,7 @@ class FollowingManager(private val activity: MobilePlayerActivity) {
                 if (followingOfflineChannelsList.isNotEmpty()) {
                     container.followingOfflineSection.visibility = View.VISIBLE
                     setupFollowingOfflineAdapter(container.followingOfflineRecycler)
+                    followingOfflineAdapter?.updateFavorites(prefs.favoriteChannelSlugs)
                     followingOfflineAdapter?.submitList(followingOfflineChannelsList.toList())
                 } else {
                     container.followingOfflineSection.visibility = View.GONE
@@ -217,11 +468,12 @@ class FollowingManager(private val activity: MobilePlayerActivity) {
             } else {
                 container.followingShimmerLayout.root.visibility = View.VISIBLE
                 container.followingShimmerLayout.shimmerCategoriesSection.visibility = View.VISIBLE
+                container.followingShimmerLayout.shimmerChannelsSection.visibility = View.VISIBLE
                 container.followingSwipeRefresh.visibility = View.VISIBLE
                 container.followingLiveSection.visibility = View.GONE
                 container.followingOfflineSection.visibility = View.GONE
                 container.followingCategoriesSection.visibility = View.GONE
-                container.followingEmptyState.visibility = View.GONE
+                applyEmptyStateUi(showEmptyContainer = false)
             }
 
             // Load followed categories (only on fresh load/refresh and if logged in)
@@ -230,51 +482,96 @@ class FollowingManager(private val activity: MobilePlayerActivity) {
             }
             loadContinueWatching()
         }
-        
-        if (!prefs.isLoggedIn) {
-            container.followingSwipeRefresh.isRefreshing = false
-            container.followingShimmerLayout.root.visibility = View.GONE
-            container.followingEmptyState.visibility = View.VISIBLE
-            container.followingEmptyStateText.text = activity.getString(R.string.login_required_following)
-            container.followingLoginButton.visibility = View.VISIBLE
-            isFollowingLoading = false
-            return
-        }
-        
-        activity.lifecycleScope.launch(Dispatchers.IO) {
+
+        val cursorToFetch = loadTracker.nextCursor
+        followingLoadJob?.cancel()
+        followingLoadJob = activity.lifecycleScope.launch(Dispatchers.IO) {
             try {
-                val token = prefs.authToken ?: ""
-                val result = repository.getFollowingLiveStreams(token, followingNextCursor)
+                val result = repository.getFollowingLiveStreams(requestToken, cursorToFetch)
                 val data = result.getOrNull()
-                
+
                 if (data != null) {
                     val allChannels = data.channels
                     val liveChannels = allChannels.filter { it.isLive }
                     val offlineChannels = allChannels.filter { !it.isLive }
-                    followingNextCursor = data.nextCursor
-                    
+
                     withContext(Dispatchers.Main) {
+                        val decision = loadTracker.evaluateLoadResponse(
+                            token = loadToken,
+                            currentLoggedIn = prefs.isLoggedIn,
+                            currentOwnerKey = currentOwnerKey(),
+                            currentAuthToken = prefs.authToken,
+                            channels = allChannels,
+                            responseNextCursor = data.nextCursor,
+                            isCompleteFollowingList = data.isCompleteFollowingList
+                        )
+                        if (!decision.shouldApply) {
+                            return@withContext
+                        }
+                        loadTracker.finishLoadIfCurrent(loadToken.generation)
+                        applyHasFollowedUpdate(decision.hasFollowedUpdate)
+                        if (decision.shouldUpdateTabCache) {
+                            PreloadCache.setFollowingStreamsForTab(allChannels, requestOwner)
+                        }
                         container.followingSwipeRefresh.isRefreshing = false
                         container.followingShimmerLayout.root.visibility = View.GONE
                         container.followingSwipeRefresh.visibility = View.VISIBLE
-                        
+
                         if (!isLoadMore) {
                             followingLiveChannelsList.clear()
                             followingOfflineChannelsList.clear()
                         }
-                        
+
+                        val hasMore = decision.nextCursor != null
                         if (allChannels.isEmpty() && followingLiveChannelsList.isEmpty() && followingOfflineChannelsList.isEmpty()) {
-                            container.followingEmptyState.visibility = View.VISIBLE
+                            applyEmptyStateUi(showEmptyContainer = !hasMore)
                             container.followingLiveSection.visibility = View.GONE
                             container.followingOfflineSection.visibility = View.GONE
-                            container.followingLoadMoreButton.visibility = View.GONE
+                            container.followingLoadMoreButton.visibility = if (hasMore) View.VISIBLE else View.GONE
+                            container.followingLoadMoreButton.isEnabled = true
+                            container.followingLoadMoreButton.setText(R.string.load_more)
+                            if (isLoadMore) container.followingLoadMoreSpinner.visibility = View.GONE
                         } else {
-                            container.followingEmptyState.visibility = View.GONE
-                            
-                            // Update Lists
-                            followingLiveChannelsList.addAll(liveChannels)
-                            followingOfflineChannelsList.addAll(offlineChannels)
-                            
+                            applyEmptyStateUi(showEmptyContainer = false)
+
+                            // Update Lists (deduplicating across pages by normalized slug) & prioritize favorites
+                            val favorites = prefs.favoriteChannelSlugs
+                            val existingLiveSlugs = followingLiveChannelsList
+                                .map { FavoriteChannelsPolicy.normalizeSlug(it.slug) }
+                                .filter { it.isNotEmpty() }
+                                .toMutableSet()
+                            for (ch in liveChannels) {
+                                val normalized = FavoriteChannelsPolicy.normalizeSlug(ch.slug)
+                                if (normalized.isEmpty() || existingLiveSlugs.add(normalized)) {
+                                    followingLiveChannelsList.add(ch)
+                                }
+                            }
+                            val sortedLive = FavoriteChannelsPolicy.prioritizeFavorites(
+                                followingLiveChannelsList,
+                                favorites
+                            ) { it.slug }
+                            followingLiveChannelsList.clear()
+                            followingLiveChannelsList.addAll(sortedLive)
+
+                            val existingOfflineSlugs = followingOfflineChannelsList
+                                .map { FavoriteChannelsPolicy.normalizeSlug(it.slug) }
+                                .filter { it.isNotEmpty() }
+                                .toMutableSet()
+                            for (ch in offlineChannels) {
+                                val normalized = FavoriteChannelsPolicy.normalizeSlug(ch.slug)
+                                if (normalized.isEmpty() ||
+                                    (normalized !in existingLiveSlugs && existingOfflineSlugs.add(normalized))
+                                ) {
+                                    followingOfflineChannelsList.add(ch)
+                                }
+                            }
+                            val sortedOffline = FavoriteChannelsPolicy.prioritizeFavorites(
+                                followingOfflineChannelsList,
+                                favorites
+                            ) { it.slug }
+                            followingOfflineChannelsList.clear()
+                            followingOfflineChannelsList.addAll(sortedOffline)
+
                             // Live channels section
                             if (followingLiveChannelsList.isNotEmpty()) {
                                 if (container.followingLiveSection.visibility != View.VISIBLE) {
@@ -287,7 +584,7 @@ class FollowingManager(private val activity: MobilePlayerActivity) {
                             } else {
                                 container.followingLiveSection.visibility = View.GONE
                             }
-                            
+
                             // Offline channels section
                             if (followingOfflineChannelsList.isNotEmpty()) {
                                 if (container.followingOfflineSection.visibility != View.VISIBLE) {
@@ -296,48 +593,73 @@ class FollowingManager(private val activity: MobilePlayerActivity) {
                                     container.followingOfflineSection.animate().alpha(1f).setDuration(400).start()
                                 }
                                 setupFollowingOfflineAdapter(container.followingOfflineRecycler)
-                                
-                                // Force DiffUtil to detect changes
-                                val newOfflineList = followingOfflineChannelsList.toList()
-                                followingOfflineAdapter?.submitList(newOfflineList) {
-                                     followingOfflineAdapter?.notifyDataSetChanged()
-                                }
+                                followingOfflineAdapter?.updateFavorites(prefs.favoriteChannelSlugs)
+                                followingOfflineAdapter?.submitList(followingOfflineChannelsList.toList())
                             } else {
                                 container.followingOfflineSection.visibility = View.GONE
                             }
-                            
+
                             // Load more button
-                        val hasMore = followingNextCursor != null
-                        container.followingLoadMoreButton.visibility = if (hasMore) View.VISIBLE else View.GONE
-                        container.followingLoadMoreButton.isEnabled = true
-                        container.followingLoadMoreButton.setText(R.string.load_more)
-                        if (isLoadMore) container.followingLoadMoreSpinner.visibility = View.GONE
+                            container.followingLoadMoreButton.visibility = if (hasMore) View.VISIBLE else View.GONE
+                            container.followingLoadMoreButton.isEnabled = true
+                            container.followingLoadMoreButton.setText(R.string.load_more)
+                            if (isLoadMore) container.followingLoadMoreSpinner.visibility = View.GONE
                         }
                         activity.followingDataLoaded = true
                     }
                 } else {
                     withContext(Dispatchers.Main) {
+                        if (!loadTracker.isCurrentRequest(
+                                token = loadToken,
+                                currentLoggedIn = prefs.isLoggedIn,
+                                currentOwnerKey = currentOwnerKey(),
+                                currentAuthToken = prefs.authToken
+                            )
+                        ) {
+                            return@withContext
+                        }
+                        loadTracker.finishLoadIfCurrent(loadToken.generation)
                         container.followingSwipeRefresh.isRefreshing = false
                         container.followingShimmerLayout.root.visibility = View.GONE
                         container.followingSwipeRefresh.visibility = View.VISIBLE
+                        if (isLoadMore) {
+                            container.followingLoadMoreSpinner.visibility = View.GONE
+                            container.followingLoadMoreButton.visibility = View.VISIBLE
+                            container.followingLoadMoreButton.isEnabled = true
+                            container.followingLoadMoreButton.setText(R.string.load_more)
+                        }
                         Toast.makeText(activity, activity.getString(R.string.data_load_failed), Toast.LENGTH_SHORT).show()
                     }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to load following data", e)
                 withContext(Dispatchers.Main) {
+                    if (!loadTracker.isCurrentRequest(
+                            token = loadToken,
+                            currentLoggedIn = prefs.isLoggedIn,
+                            currentOwnerKey = currentOwnerKey(),
+                            currentAuthToken = prefs.authToken
+                        )
+                    ) {
+                        return@withContext
+                    }
+                    loadTracker.finishLoadIfCurrent(loadToken.generation)
                     container.followingSwipeRefresh.isRefreshing = false
                     container.followingShimmerLayout.root.visibility = View.GONE
                     container.followingSwipeRefresh.visibility = View.VISIBLE
                     if (isLoadMore) {
-                         container.followingLoadMoreSpinner.visibility = View.GONE
-                         container.followingLoadMoreButton.visibility = View.VISIBLE
-                         container.followingLoadMoreButton.isEnabled = true
-                         container.followingLoadMoreButton.setText(R.string.load_more)
+                        container.followingLoadMoreSpinner.visibility = View.GONE
+                        container.followingLoadMoreButton.visibility = View.VISIBLE
+                        container.followingLoadMoreButton.isEnabled = true
+                        container.followingLoadMoreButton.setText(R.string.load_more)
                     }
                 }
             } finally {
-                isFollowingLoading = false
+                withContext(Dispatchers.Main + NonCancellable) {
+                    loadTracker.finishLoadIfCurrent(loadToken.generation)
+                }
             }
         }
     }
@@ -369,7 +691,7 @@ class FollowingManager(private val activity: MobilePlayerActivity) {
             }
         }
         
-        recyclerView.setItemViewCacheSize(6)
+        recyclerView.setItemViewCacheSize(10)
         recyclerView.setHasFixedSize(true)
         
         if (followingLiveAdapter == null) {
@@ -379,6 +701,7 @@ class FollowingManager(private val activity: MobilePlayerActivity) {
                     val thumbnail: ImageView = view.findViewById(R.id.channelThumbnail)
                     val profilePic: ImageView = view.findViewById(R.id.channelProfilePic)
                     val username: TextView = view.findViewById(R.id.channelUsername)
+                    val favoriteStar: ImageView? = view.findViewById(R.id.channelFavoriteStar)
                     val category: TextView = view.findViewById(R.id.channelCategory)
                     val streamerName: TextView = view.findViewById(R.id.channelStreamerName)
                     val viewerCount: TextView = view.findViewById(R.id.viewerCount)
@@ -446,6 +769,12 @@ class FollowingManager(private val activity: MobilePlayerActivity) {
                     }
                     
                     holder.username.text = channel.username
+                    holder.favoriteStar?.visibility =
+                        if (FavoriteChannelsPolicy.isFavorite(prefs.favoriteChannelSlugs, channel.slug)) {
+                            View.VISIBLE
+                        } else {
+                            View.GONE
+                        }
                     val localizedCategory = CategoryUtils.getLocalizedCategoryName(
                         holder.category.context,
                         channel.categoryName,
@@ -539,7 +868,9 @@ class FollowingManager(private val activity: MobilePlayerActivity) {
                     showUnfollowDialog(channel)
                 },
                 themeColor = ThemeEngine.resolve(activity, prefs).accent
-            )
+            ).apply {
+                updateFavorites(prefs.favoriteChannelSlugs)
+            }
         }
         
         if (recyclerView.adapter == null) {
@@ -549,14 +880,23 @@ class FollowingManager(private val activity: MobilePlayerActivity) {
 
     fun loadFollowedCategories() {
         val container = binding.followingScreenContainer
-        
-        activity.lifecycleScope.launch(Dispatchers.IO) {
+        val requestOwner = currentOwnerKey() ?: return
+        val requestToken = prefs.authToken ?: return
+        val requestGen = ++activeCategoriesGeneration
+
+        followedCategoriesJob?.cancel()
+        followedCategoriesJob = activity.lifecycleScope.launch(Dispatchers.IO) {
             try {
-                val token = prefs.authToken ?: ""
-                val result = repository.getFollowedCategories(token)
+                val result = repository.getFollowedCategories(requestToken)
                 val categories = result.getOrNull()
                 
                 withContext(Dispatchers.Main) {
+                    if (requestGen != activeCategoriesGeneration ||
+                        requestOwner != currentOwnerKey() ||
+                        requestToken != prefs.authToken
+                    ) {
+                        return@withContext
+                    }
                     // Hide categories shimmer when categories load (regardless of result)
                     container.followingShimmerLayout.shimmerCategoriesSection.visibility = View.GONE
                     
@@ -571,9 +911,17 @@ class FollowingManager(private val activity: MobilePlayerActivity) {
                         container.followingCategoriesSection.visibility = View.GONE
                     }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to load followed categories", e)
                 withContext(Dispatchers.Main) {
+                    if (requestGen != activeCategoriesGeneration ||
+                        requestOwner != currentOwnerKey() ||
+                        requestToken != prefs.authToken
+                    ) {
+                        return@withContext
+                    }
                     // Hide categories shimmer even on error
                     container.followingShimmerLayout.shimmerCategoriesSection.visibility = View.GONE
                     container.followingCategoriesSection.visibility = View.GONE
@@ -827,6 +1175,29 @@ class FollowingManager(private val activity: MobilePlayerActivity) {
         }
     }
 
+    fun refreshFavoriteOrdering() {
+        val favorites = prefs.favoriteChannelSlugs
+        if (followingLiveChannelsList.isNotEmpty()) {
+            val sortedLive = FavoriteChannelsPolicy.prioritizeFavorites(
+                followingLiveChannelsList,
+                favorites
+            ) { it.slug }
+            followingLiveChannelsList.clear()
+            followingLiveChannelsList.addAll(sortedLive)
+            followingLiveAdapter?.notifyDataSetChanged()
+        }
+        followingOfflineAdapter?.updateFavorites(favorites)
+        if (followingOfflineChannelsList.isNotEmpty()) {
+            val sortedOffline = FavoriteChannelsPolicy.prioritizeFavorites(
+                followingOfflineChannelsList,
+                favorites
+            ) { it.slug }
+            followingOfflineChannelsList.clear()
+            followingOfflineChannelsList.addAll(sortedOffline)
+            followingOfflineAdapter?.submitList(followingOfflineChannelsList.toList())
+        }
+    }
+
     private fun showUnfollowDialog(channel: ChannelItem) {
         val title = activity.getString(R.string.unfollow_confirm_title, channel.username)
         
@@ -842,31 +1213,338 @@ class FollowingManager(private val activity: MobilePlayerActivity) {
     }
 
     private fun performUnfollow(channel: ChannelItem) {
+        val requestOwner = currentOwnerKey() ?: return
+        val requestToken = prefs.authToken ?: return
         activity.lifecycleScope.launch(Dispatchers.IO) {
-            val token = prefs.authToken ?: return@launch
-            val result = repository.unfollowChannel(channel.slug, token)
+            val result = repository.unfollowChannel(channel.slug, requestToken)
             
             withContext(Dispatchers.Main) {
+                if (requestOwner != currentOwnerKey() || requestToken != prefs.authToken) {
+                    return@withContext
+                }
                 if (result.isSuccess) {
-                    val index = followingOfflineChannelsList.indexOfFirst { it.slug == channel.slug }
-                    if (index != -1) {
-                        followingOfflineChannelsList.removeAt(index)
-                        followingOfflineAdapter?.submitList(followingOfflineChannelsList.toList())
-                        
-                        Toast.makeText(activity, "${activity.getString(R.string.unfollowed)} ${channel.username}", Toast.LENGTH_SHORT).show()
-                        
-                        if (followingOfflineChannelsList.isEmpty()) {
-                            binding.followingScreenContainer.followingOfflineSection.visibility = View.GONE
-                        }
-                        
-                         if (followingLiveChannelsList.isEmpty() && followingOfflineChannelsList.isEmpty()) {
-                             binding.followingScreenContainer.followingEmptyState.visibility = View.VISIBLE
-                         }
+                    val currentOwner = syncOwnerOrClear() ?: return@withContext
+                    if (requestOwner != currentOwner) return@withContext
+                    if (FavoriteChannelsPolicy.isFavorite(prefs.favoriteChannelSlugs, channel.slug)) {
+                        prefs.favoriteChannelSlugs = FavoriteChannelsPolicy.toggleFavorite(
+                            prefs.favoriteChannelSlugs,
+                            channel.slug
+                        )
                     }
+                    followingOfflineAdapter?.updateFavorites(prefs.favoriteChannelSlugs)
+
+                    applyConfirmedUnfollowInternal(
+                        slug = channel.slug,
+                        requestOwnerKey = requestOwner,
+                        currentOwnerKey = currentOwner,
+                        toastUsername = channel.username
+                    )
+                    activity.channelProfileManager.updateChannelProfileFollowButton(
+                        isFollowing = false,
+                        channelSlug = channel.slug,
+                        ownerKey = requestOwner
+                    )
                 } else {
                     Toast.makeText(activity, activity.getString(R.string.operation_failed, result.exceptionOrNull()?.message), Toast.LENGTH_SHORT).show()
                 }
             }
         }
+    }
+}
+
+internal enum class FollowingEmptyStateMode {
+    LOGIN_REQUIRED,
+    NO_FOLLOWED_CHANNELS
+}
+
+internal data class FollowingEmptyStateUi(
+    val showEmptyContainer: Boolean,
+    val mode: FollowingEmptyStateMode,
+    val showLoginButton: Boolean
+)
+
+internal fun resolveFollowingEmptyStateUi(
+    isLoggedIn: Boolean,
+    showEmptyContainer: Boolean
+): FollowingEmptyStateUi {
+    return if (!isLoggedIn) {
+        FollowingEmptyStateUi(
+            showEmptyContainer = showEmptyContainer,
+            mode = FollowingEmptyStateMode.LOGIN_REQUIRED,
+            showLoginButton = true
+        )
+    } else {
+        FollowingEmptyStateUi(
+            showEmptyContainer = showEmptyContainer,
+            mode = FollowingEmptyStateMode.NO_FOLLOWED_CHANNELS,
+            showLoginButton = false
+        )
+    }
+}
+
+internal data class FollowingUnfollowOutcome(
+    val removedLiveIndex: Int,
+    val removedOfflineIndex: Int,
+    val hasRemainingLocalChannels: Boolean,
+    val confirmedNoFollowedChannels: Boolean
+)
+
+internal fun applyConfirmedChannelUnfollow(
+    requestOwnerKey: String?,
+    currentOwnerKey: String?,
+    slug: String,
+    liveChannels: MutableList<ChannelItem>,
+    offlineChannels: MutableList<ChannelItem>,
+    nextCursor: String?,
+    lastFetchComplete: Boolean
+): FollowingUnfollowOutcome? {
+    if (requestOwnerKey.isNullOrBlank() ||
+        currentOwnerKey.isNullOrBlank() ||
+        requestOwnerKey != currentOwnerKey
+    ) {
+        return null
+    }
+    val targetSlug = FavoriteChannelsPolicy.normalizeSlug(slug)
+    if (targetSlug.isEmpty()) return null
+
+    val liveIndex = liveChannels.indexOfFirst {
+        FavoriteChannelsPolicy.normalizeSlug(it.slug) == targetSlug
+    }
+    if (liveIndex != -1) {
+        liveChannels.removeAt(liveIndex)
+    }
+
+    val offlineIndex = offlineChannels.indexOfFirst {
+        FavoriteChannelsPolicy.normalizeSlug(it.slug) == targetSlug
+    }
+    if (offlineIndex != -1) {
+        offlineChannels.removeAt(offlineIndex)
+    }
+
+    val hasRemaining = liveChannels.isNotEmpty() || offlineChannels.isNotEmpty()
+    val confirmedEmpty = !hasRemaining && nextCursor == null && lastFetchComplete
+    return FollowingUnfollowOutcome(
+        removedLiveIndex = liveIndex,
+        removedOfflineIndex = offlineIndex,
+        hasRemainingLocalChannels = hasRemaining,
+        confirmedNoFollowedChannels = confirmedEmpty
+    )
+}
+
+internal enum class FollowingHasFollowedUpdate {
+    UNCHANGED,
+    SET_TRUE,
+    SET_FALSE
+}
+
+internal data class FollowingLoadStartToken(
+    val generation: Long,
+    val ownerKey: String,
+    val authToken: String,
+    val isLoadMore: Boolean
+)
+
+internal data class FollowingLoadResponseDecision(
+    val shouldApply: Boolean,
+    val nextCursor: String? = null,
+    val nextLastFetchComplete: Boolean = false,
+    val hasFollowedUpdate: FollowingHasFollowedUpdate = FollowingHasFollowedUpdate.UNCHANGED,
+    val shouldUpdateTabCache: Boolean = false
+) {
+    companion object {
+        fun ignoreStale(): FollowingLoadResponseDecision =
+            FollowingLoadResponseDecision(shouldApply = false)
+    }
+}
+
+internal data class FollowingMutationResult(
+    val applied: Boolean,
+    val invalidatedInFlightLoad: Boolean = false,
+    val shouldReloadFirstPageNow: Boolean = false,
+    val shouldMarkDataStale: Boolean = false,
+    val hasFollowedUpdate: FollowingHasFollowedUpdate = FollowingHasFollowedUpdate.UNCHANGED,
+    val unfollowOutcome: FollowingUnfollowOutcome? = null
+)
+
+internal class FollowingListLoadTracker {
+    var activeLoadGeneration: Long = 0L
+        private set
+    var isLoading: Boolean = false
+        private set
+    var nextCursor: String? = null
+    var lastFetchComplete: Boolean = false
+        private set
+
+    fun beginLoad(
+        ownerKey: String?,
+        authToken: String?,
+        isLoadMore: Boolean
+    ): FollowingLoadStartToken? {
+        if (isLoading) return null
+        if (ownerKey.isNullOrBlank() || authToken.isNullOrBlank()) return null
+        isLoading = true
+        val gen = ++activeLoadGeneration
+        if (!isLoadMore) {
+            nextCursor = null
+            lastFetchComplete = false
+        }
+        return FollowingLoadStartToken(
+            generation = gen,
+            ownerKey = ownerKey,
+            authToken = authToken,
+            isLoadMore = isLoadMore
+        )
+    }
+
+    fun isCurrentRequest(
+        token: FollowingLoadStartToken,
+        currentLoggedIn: Boolean,
+        currentOwnerKey: String?,
+        currentAuthToken: String?
+    ): Boolean {
+        return token.generation == activeLoadGeneration &&
+            currentLoggedIn &&
+            !currentOwnerKey.isNullOrBlank() &&
+            token.ownerKey == currentOwnerKey &&
+            !currentAuthToken.isNullOrBlank() &&
+            token.authToken == currentAuthToken
+    }
+
+    fun finishLoadIfCurrent(generation: Long) {
+        if (generation == activeLoadGeneration) {
+            isLoading = false
+        }
+    }
+
+    fun resetForAccountChange(): Boolean {
+        val hadInFlight = isLoading
+        activeLoadGeneration++
+        isLoading = false
+        nextCursor = null
+        lastFetchComplete = false
+        return hadInFlight
+    }
+
+    fun invalidateInFlightLoad(): Boolean {
+        val hadInFlight = isLoading
+        activeLoadGeneration++
+        isLoading = false
+        return hadInFlight
+    }
+
+    fun evaluateLoadResponse(
+        token: FollowingLoadStartToken,
+        currentLoggedIn: Boolean,
+        currentOwnerKey: String?,
+        currentAuthToken: String?,
+        channels: List<ChannelItem>,
+        responseNextCursor: String?,
+        isCompleteFollowingList: Boolean
+    ): FollowingLoadResponseDecision {
+        if (!isCurrentRequest(token, currentLoggedIn, currentOwnerKey, currentAuthToken)) {
+            return FollowingLoadResponseDecision.ignoreStale()
+        }
+
+        val updatedComplete = if (!token.isLoadMore) {
+            isCompleteFollowingList
+        } else {
+            lastFetchComplete && isCompleteFollowingList
+        }
+        nextCursor = responseNextCursor
+        lastFetchComplete = updatedComplete
+
+        val hasFollowedUpdate = when {
+            channels.isNotEmpty() -> FollowingHasFollowedUpdate.SET_TRUE
+            !token.isLoadMore && isCompleteFollowingList && responseNextCursor == null ->
+                FollowingHasFollowedUpdate.SET_FALSE
+            else -> FollowingHasFollowedUpdate.UNCHANGED
+        }
+
+        val shouldUpdateTabCache = !token.isLoadMore &&
+            isCompleteFollowingList &&
+            (channels.isNotEmpty() || responseNextCursor == null)
+
+        return FollowingLoadResponseDecision(
+            shouldApply = true,
+            nextCursor = responseNextCursor,
+            nextLastFetchComplete = updatedComplete,
+            hasFollowedUpdate = hasFollowedUpdate,
+            shouldUpdateTabCache = shouldUpdateTabCache
+        )
+    }
+
+    fun onConfirmedFollow(
+        requestOwnerKey: String?,
+        currentOwnerKey: String?,
+        slug: String,
+        isFollowingScreenActive: Boolean
+    ): FollowingMutationResult {
+        if (requestOwnerKey.isNullOrBlank() ||
+            currentOwnerKey.isNullOrBlank() ||
+            requestOwnerKey != currentOwnerKey
+        ) {
+            return FollowingMutationResult(applied = false)
+        }
+        val targetSlug = FavoriteChannelsPolicy.normalizeSlug(slug)
+        if (targetSlug.isEmpty()) {
+            return FollowingMutationResult(applied = false)
+        }
+
+        val hadInFlight = invalidateInFlightLoad()
+        nextCursor = null
+        lastFetchComplete = false
+
+        return FollowingMutationResult(
+            applied = true,
+            invalidatedInFlightLoad = hadInFlight,
+            shouldReloadFirstPageNow = isFollowingScreenActive,
+            shouldMarkDataStale = true,
+            hasFollowedUpdate = FollowingHasFollowedUpdate.SET_TRUE
+        )
+    }
+
+    fun onConfirmedUnfollow(
+        requestOwnerKey: String?,
+        currentOwnerKey: String?,
+        slug: String,
+        liveChannels: MutableList<ChannelItem>,
+        offlineChannels: MutableList<ChannelItem>,
+        isFollowingScreenActive: Boolean
+    ): FollowingMutationResult {
+        val outcome = applyConfirmedChannelUnfollow(
+            requestOwnerKey = requestOwnerKey,
+            currentOwnerKey = currentOwnerKey,
+            slug = slug,
+            liveChannels = liveChannels,
+            offlineChannels = offlineChannels,
+            nextCursor = nextCursor,
+            lastFetchComplete = lastFetchComplete
+        ) ?: return FollowingMutationResult(applied = false)
+
+        val hadInFlight = invalidateInFlightLoad()
+        val removedLocally = outcome.removedLiveIndex != -1 || outcome.removedOfflineIndex != -1
+        val needsFreshFetch = hadInFlight ||
+            (!outcome.hasRemainingLocalChannels && !outcome.confirmedNoFollowedChannels) ||
+            (!removedLocally && !outcome.confirmedNoFollowedChannels)
+
+        if (needsFreshFetch) {
+            nextCursor = null
+            lastFetchComplete = false
+        }
+
+        val hasFollowedUpdate = when {
+            outcome.confirmedNoFollowedChannels -> FollowingHasFollowedUpdate.SET_FALSE
+            removedLocally && outcome.hasRemainingLocalChannels -> FollowingHasFollowedUpdate.SET_TRUE
+            else -> FollowingHasFollowedUpdate.UNCHANGED
+        }
+
+        return FollowingMutationResult(
+            applied = true,
+            invalidatedInFlightLoad = hadInFlight,
+            shouldReloadFirstPageNow = needsFreshFetch && isFollowingScreenActive,
+            shouldMarkDataStale = needsFreshFetch,
+            hasFollowedUpdate = hasFollowedUpdate,
+            unfollowOutcome = outcome
+        )
     }
 }

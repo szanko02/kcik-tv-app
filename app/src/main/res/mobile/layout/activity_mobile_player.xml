@@ -706,131 +706,201 @@
             android:gravity="end|center_vertical"
             android:visibility="gone">
 
-            <LinearLayout
-                android:id="@+id/sleepTimerBadge"
-                android:layout_width="wrap_content"
-                android:layout_height="30dp"
-                android:layout_marginEnd="8dp"
-                android:background="@drawable/bg_pill_dark"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingHorizontal="10dp"
-                android:visibility="gone"
-                android:clickable="true"
-                android:focusable="true"
-                android:contentDescription="@string/sleep_timer">
+            <HorizontalScrollView
+                android:id="@+id/videoTopBarScroll"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:scrollbars="none"
+                android:overScrollMode="never"
+                android:fillViewport="true"
+                android:requiresFadingEdge="horizontal"
+                android:fadingEdgeLength="16dp">
 
-                <ImageView
-                    android:layout_width="14dp"
-                    android:layout_height="14dp"
-                    android:src="@drawable/ic_timer"
-                    app:tint="#53FC18" />
-
-                <TextView
-                    android:id="@+id/sleepTimerBadgeText"
+                <LinearLayout
+                    android:id="@+id/videoTopBarItems"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="5dp"
-                    android:fontFamily="monospace"
-                    android:textColor="#FFFFFF"
-                    android:textSize="11sp"
-                    android:textStyle="bold"
-                    tools:text="14:52" />
-            </LinearLayout>
+                    android:orientation="horizontal"
+                    android:gravity="end|center_vertical">
 
-            <TextView
-                android:id="@+id/videoQualityBadge"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="8dp"
-                android:textColor="#FFFFFF"
-                android:textStyle="bold"
-                android:textSize="12sp"
-                android:shadowColor="#80000000"
-                android:shadowDx="0"
-                android:shadowDy="2"
-                android:shadowRadius="4"
-                tools:text="1080p60" />
+                    <LinearLayout
+                        android:id="@+id/sleepTimerBadge"
+                        android:layout_width="wrap_content"
+                        android:layout_height="30dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/bg_pill_dark"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingHorizontal="10dp"
+                        android:visibility="gone"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:contentDescription="@string/sleep_timer">
 
-            <FrameLayout
-                android:id="@+id/clipButtonContainer"
-                android:layout_width="36dp"
-                android:layout_height="36dp"
-                android:layout_marginEnd="8dp">
+                        <ImageView
+                            android:layout_width="14dp"
+                            android:layout_height="14dp"
+                            android:src="@drawable/ic_timer"
+                            app:tint="#53FC18" />
 
-                <ImageButton
-                    android:id="@+id/clipButton"
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent"
-                    android:background="@drawable/bg_item_ripple"
-                    android:src="@drawable/ic_clip"
-                    android:padding="8dp"
-                    android:scaleType="fitCenter"
-                    app:tint="#FFFFFF" />
+                        <TextView
+                            android:id="@+id/sleepTimerBadgeText"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="5dp"
+                            android:fontFamily="monospace"
+                            android:textColor="#FFFFFF"
+                            android:textSize="11sp"
+                            android:textStyle="bold"
+                            tools:text="14:52" />
+                    </LinearLayout>
 
-                <ProgressBar
-                    android:id="@+id/clipButtonSpinner"
-                    android:layout_width="24dp"
-                    android:layout_height="24dp"
-                    android:layout_gravity="center"
-                    android:indeterminateTint="#53FC18"
-                    android:visibility="gone" />
-            </FrameLayout>
+                    <TextView
+                        android:id="@+id/batteryLabel"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="10dp"
+                        android:background="@null"
+                        android:drawablePadding="4dp"
+                        android:gravity="center_vertical"
+                        android:fontFamily="monospace"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:shadowColor="#B3000000"
+                        android:shadowDx="0"
+                        android:shadowDy="1"
+                        android:shadowRadius="3"
+                        android:visibility="gone"
+                        tools:text="85%" />
 
-            <!-- Landscape Side Chat Mode (Side-by-side vs Overlay) -->
-            <ImageButton
-                android:id="@+id/sideChatModeButton"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:layout_marginEnd="8dp"
-                android:background="@drawable/bg_item_ripple"
-                android:padding="8dp"
-                android:scaleType="fitCenter"
-                android:src="@drawable/ic_side_chat_docked"
-                android:visibility="gone"
-                android:contentDescription="@string/side_chat_mode_switch_cd"
-                app:tint="#FFFFFF" />
+                    <TextView
+                        android:id="@+id/latencyLabel"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="10dp"
+                        android:background="@null"
+                        android:gravity="center_vertical"
+                        android:fontFamily="monospace"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:shadowColor="#B3000000"
+                        android:shadowDx="0"
+                        android:shadowDy="1"
+                        android:shadowRadius="3"
+                        android:visibility="gone"
+                        tools:text="1.8s" />
 
-            <!-- Landscape Side Chat Show/Hide Toggle -->
-            <ImageButton
-                android:id="@+id/sideChatToggleButton"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:layout_marginEnd="8dp"
-                android:background="@drawable/bg_item_ripple"
-                android:padding="8dp"
-                android:scaleType="fitCenter"
-                android:src="@drawable/ic_chat"
-                android:visibility="gone"
-                android:contentDescription="@string/side_chat_toggle_show"
-                app:tint="#FFFFFF" />
+                    <TextView
+                        android:id="@+id/videoQualityBadge"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="8dp"
+                        android:textColor="#FFFFFF"
+                        android:textStyle="bold"
+                        android:textSize="12sp"
+                        android:shadowColor="#80000000"
+                        android:shadowDx="0"
+                        android:shadowDy="2"
+                        android:shadowRadius="4"
+                        tools:text="1080p60" />
 
-            <!-- Fullscreen video scale (Fit / Zoom / Fill), shown only in landscape fullscreen -->
-            <ImageButton
-                android:id="@+id/fullscreenScaleButton"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:layout_marginEnd="8dp"
-                android:background="@drawable/bg_item_ripple"
-                android:padding="8dp"
-                android:scaleType="fitCenter"
-                android:src="@drawable/ic_video_scale"
-                android:visibility="gone"
-                android:contentDescription="@null"
-                app:tint="#FFFFFF" />
+                    <FrameLayout
+                        android:id="@+id/clipButtonContainer"
+                        android:layout_width="36dp"
+                        android:layout_height="36dp"
+                        android:layout_marginEnd="8dp">
 
-            <ImageButton
-                android:id="@+id/pipButton"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:layout_marginEnd="8dp"
-                android:background="@drawable/bg_item_ripple"
-                android:padding="8dp"
-                android:scaleType="fitCenter"
-                android:src="@drawable/ic_pip"
-                android:visibility="gone"
-                android:contentDescription="@string/pip_mode_action"
-                app:tint="#FFFFFF" />
+                        <ImageButton
+                            android:id="@+id/clipButton"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:background="@drawable/bg_item_ripple"
+                            android:src="@drawable/ic_clip"
+                            android:padding="8dp"
+                            android:scaleType="fitCenter"
+                            app:tint="#FFFFFF" />
+
+                        <ProgressBar
+                            android:id="@+id/clipButtonSpinner"
+                            android:layout_width="24dp"
+                            android:layout_height="24dp"
+                            android:layout_gravity="center"
+                            android:indeterminateTint="#53FC18"
+                            android:visibility="gone" />
+                    </FrameLayout>
+
+                    <!-- Landscape Side Chat Mode (Side-by-side vs Overlay) -->
+                    <ImageButton
+                        android:id="@+id/sideChatModeButton"
+                        android:layout_width="40dp"
+                        android:layout_height="40dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/bg_item_ripple"
+                        android:padding="8dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_side_chat_docked"
+                        android:visibility="gone"
+                        android:contentDescription="@string/side_chat_mode_switch_cd"
+                        app:tint="#FFFFFF" />
+
+                    <!-- Landscape Side Chat Show/Hide Toggle -->
+                    <ImageButton
+                        android:id="@+id/sideChatToggleButton"
+                        android:layout_width="40dp"
+                        android:layout_height="40dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/bg_item_ripple"
+                        android:padding="8dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_chat"
+                        android:visibility="gone"
+                        android:contentDescription="@string/side_chat_toggle_show"
+                        app:tint="#FFFFFF" />
+
+                    <!-- Fullscreen video scale (Fit / Zoom / Fill), shown only in landscape fullscreen -->
+                    <ImageButton
+                        android:id="@+id/fullscreenScaleButton"
+                        android:layout_width="40dp"
+                        android:layout_height="40dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/bg_item_ripple"
+                        android:padding="8dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_video_scale"
+                        android:visibility="gone"
+                        android:contentDescription="@null"
+                        app:tint="#FFFFFF" />
+
+                    <ImageButton
+                        android:id="@+id/pipButton"
+                        android:layout_width="40dp"
+                        android:layout_height="40dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/bg_item_ripple"
+                        android:padding="8dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_pip"
+                        android:visibility="gone"
+                        android:contentDescription="@string/pip_mode_action"
+                        app:tint="#FFFFFF" />
+
+                    <ImageButton
+                        android:id="@+id/refreshPlayerButton"
+                        android:layout_width="40dp"
+                        android:layout_height="40dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/bg_item_ripple"
+                        android:padding="8dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_refresh"
+                        android:visibility="gone"
+                        android:contentDescription="@string/player_refresh_cd"
+                        app:tint="#FFFFFF" />
+                </LinearLayout>
+            </HorizontalScrollView>
 
             <ImageButton
                 android:id="@+id/videoSettingsButton"
@@ -1002,6 +1072,42 @@
                 android:secondaryProgressTint="#80FFFFFF"
                 android:max="1000"
                 android:progress="1000" />
+        </LinearLayout>
+
+        <!-- Brightness / Volume Swipe Gesture Feedback Pill -->
+        <LinearLayout
+            android:id="@+id/gestureFeedbackBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:background="@drawable/bg_pill_dark"
+            android:clickable="false"
+            android:elevation="12dp"
+            android:focusable="false"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="16dp"
+            android:paddingVertical="10dp"
+            android:visibility="gone">
+
+            <ImageView
+                android:id="@+id/gestureFeedbackIcon"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_brightness"
+                app:tint="#FFFFFF" />
+
+            <TextView
+                android:id="@+id/gestureFeedbackText"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:fontFamily="monospace"
+                android:textColor="#FFFFFF"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                tools:text="65%" />
         </LinearLayout>
 
         <!-- Loading Overlay (Solid Black to hide ghost frame) -->

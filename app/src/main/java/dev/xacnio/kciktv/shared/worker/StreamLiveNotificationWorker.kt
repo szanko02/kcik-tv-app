@@ -2,7 +2,9 @@
  * File: StreamLiveNotificationWorker.kt
  *
  * Description: Background WorkManager worker that polls followed live channels
- * and posts notifications when non-muted streamers go live.
+ * via a single lightweight API call, adapts to Battery Saver and consecutive
+ * errors with exponential backoff, and posts notifications when non-muted
+ * streamers go live.
  *
  * Author: Xacnio
  *
@@ -17,18 +19,20 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.work.CoroutineWorker
-import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import java.io.IOException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import retrofit2.HttpException
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.shared.data.api.RetrofitClient
 import dev.xacnio.kciktv.shared.data.model.ChannelItem
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
 import dev.xacnio.kciktv.shared.data.repository.ChannelRepository
+import dev.xacnio.kciktv.shared.data.util.PreloadCache
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import retrofit2.HttpException
+import java.io.IOException
 import java.util.Locale
 
 class StreamLiveNotificationWorker(
@@ -41,51 +45,124 @@ class StreamLiveNotificationWorker(
         const val EXTRA_OPEN_CHANNEL_SLUG = "open_channel_slug"
         private const val MAX_NOTIFICATIONS_PER_CYCLE = 5
         private const val LIVE_GROUP_KEY = "kciktv.live_streams"
+        private val pollMutex = Mutex()
     }
 
     @SuppressLint("MissingPermission")
-    override suspend fun doWork(): Result {
+    override suspend fun doWork(): Result = pollMutex.withLock {
         val prefs = AppPreferences(applicationContext)
         val token = prefs.authToken
         if (!prefs.liveNotificationsEnabled || !prefs.isLoggedIn || token.isNullOrBlank()) {
-            return Result.success()
+            NotificationWorkScheduler.cancelLiveStreamChecks(applicationContext)
+            return@withLock Result.success()
         }
         if (!NotificationChannels.canPostNotifications(applicationContext)) {
-            return Result.success()
+            NotificationWorkScheduler.rescheduleAfterWork(applicationContext, prefs)
+            return@withLock Result.success()
         }
+
+        val triggerSource = CheckTriggerSource.fromWireValue(
+            inputData.getString(NotificationWorkScheduler.KEY_TRIGGER_SOURCE)
+        )
+        val effectiveInterval = LiveStreamNotificationPolicy.effectiveIntervalMinutes(
+            requestedMinutes = prefs.liveNotificationsIntervalMinutes,
+            isPowerSaveMode = NotificationWorkScheduler.isPowerSaveMode(applicationContext)
+        )
+        val nowMs = System.currentTimeMillis()
+        val pollDecision = NotificationWorkScheduler.evaluatePollState(
+            context = applicationContext,
+            prefs = prefs,
+            triggerSource = triggerSource,
+            nowMs = nowMs,
+            effectiveIntervalMinutes = effectiveInterval
+        )
+        if (!pollDecision.shouldPoll) {
+            if (triggerSource == CheckTriggerSource.ALARM) {
+                val override = pollDecision.retryAfterMs.takeIf { it > 0L }
+                NotificationWorkScheduler.rescheduleAfterWork(applicationContext, prefs, override)
+            } else if (pollDecision.skipReason != SkipReason.BACKOFF_ACTIVE &&
+                pollDecision.skipReason != SkipReason.DUPLICATE_COOLDOWN
+            ) {
+                NotificationWorkScheduler.cancelFastAlarm(applicationContext)
+            }
+            return@withLock Result.success()
+        }
+
+        if (prefs.authToken != token || !prefs.liveNotificationsEnabled) {
+            NotificationWorkScheduler.rescheduleAfterWork(applicationContext, prefs)
+            return@withLock Result.success()
+        }
+
+        val ownerKey = PreloadCache.accountOwnerKey(prefs.userId, prefs.username, token)
+        NotificationWorkScheduler.recordAttempt(applicationContext, nowMs, ownerKey)
 
         // Critical for cold background worker process: apply proxy settings before any network call.
         RetrofitClient.refreshProxy(prefs)
 
-        val result = ChannelRepository().getFollowingLiveStreams(token)
-        return withContext(Dispatchers.Main.immediate) {
+        val result = ChannelRepository().getFollowingLiveStreamsForNotifications(token)
+        withContext(Dispatchers.Main.immediate) {
             // A response for an account that was switched out must not affect the new account.
-            if (prefs.authToken != token || !prefs.liveNotificationsEnabled) return@withContext Result.success()
+            if (prefs.authToken != token || !prefs.liveNotificationsEnabled) {
+                NotificationWorkScheduler.rescheduleAfterWork(applicationContext, prefs)
+                return@withContext Result.success()
+            }
 
             val failure = result.exceptionOrNull()
             if (failure != null) {
                 Log.w(TAG, "Following live streams check failed", failure)
-                return@withContext when (classifyLiveCheckFailure(failure)) {
-                    LiveCheckFailure.UNAUTHORIZED -> {
-                        WorkManager.getInstance(applicationContext)
-                            .cancelUniqueWork(NotificationWorkScheduler.WORK_NAME_STREAM_LIVE_CHECK)
+                return@withContext when (resolveLiveCheckFailureAction(failure)) {
+                    LiveCheckFailureAction.CANCEL_ALL -> {
+                        NotificationWorkScheduler.cancelLiveStreamChecks(applicationContext)
                         Result.failure()
                     }
-                    LiveCheckFailure.TRANSIENT -> Result.retry()
-                    LiveCheckFailure.PERMANENT -> Result.failure()
+                    LiveCheckFailureAction.BACKOFF_AND_RESCHEDULE_ALARM -> {
+                        val backoffDelayMs = NotificationWorkScheduler.recordTransientFailure(
+                            context = applicationContext,
+                            nowMs = System.currentTimeMillis(),
+                            baseIntervalMinutes = effectiveInterval,
+                            expectedOwnerKey = ownerKey
+                        )
+                        // Return success so WorkManager does not run its 30s retry loop and drain battery.
+                        NotificationWorkScheduler.rescheduleAfterWork(
+                            applicationContext,
+                            prefs,
+                            delayOverrideMs = backoffDelayMs
+                        )
+                        Result.success()
+                    }
+                    LiveCheckFailureAction.BACKOFF_AND_KEEP_PERIODIC_ONLY -> {
+                        // Do not re-arm the fast alarm chain on permanent/ambiguous HTTP errors (400/403/404);
+                        // keep WorkManager's periodic safety net alive with exponential backoff.
+                        NotificationWorkScheduler.recordTransientFailure(
+                            context = applicationContext,
+                            nowMs = System.currentTimeMillis(),
+                            baseIntervalMinutes = effectiveInterval.coerceAtLeast(
+                                LiveStreamNotificationPolicy.WORK_MANAGER_MIN_INTERVAL_MINUTES
+                            ),
+                            expectedOwnerKey = ownerKey
+                        )
+                        NotificationWorkScheduler.cancelFastAlarm(applicationContext)
+                        Result.failure()
+                    }
                 }
             }
 
-            notifyNewLiveStreams(prefs, result.getOrThrow().channels)
+            NotificationWorkScheduler.recordSuccess(applicationContext, ownerKey)
+            notifyNewLiveStreams(prefs, token, result.getOrThrow())
+            NotificationWorkScheduler.rescheduleAfterWork(applicationContext, prefs)
+            Result.success()
         }
     }
 
     @SuppressLint("MissingPermission")
     private fun notifyNewLiveStreams(
         prefs: AppPreferences,
+        expectedToken: String,
         allChannels: List<ChannelItem>
-    ): Result {
-
+    ) {
+        if (prefs.authToken != expectedToken || !prefs.liveNotificationsEnabled) {
+            return
+        }
         val liveSnapshots = allChannels
             .filter { it.isLive && it.slug.isNotBlank() }
             .map { it.toLiveChannelSnapshot() }
@@ -96,10 +173,13 @@ class StreamLiveNotificationWorker(
             mutedSlugs = prefs.liveNotificationsMutedSlugs
         )
 
+        if (prefs.authToken != expectedToken || !prefs.liveNotificationsEnabled) {
+            return
+        }
         prefs.notifiedLiveSessions = diff.nextNotifiedKeys
 
         if (diff.toNotify.isEmpty()) {
-            return Result.success()
+            return
         }
 
         NotificationChannels.ensureChannels(applicationContext)
@@ -147,8 +227,6 @@ class StreamLiveNotificationWorker(
                 Log.e(TAG, "Failed to post live notification for ${snap.slug}", e)
             }
         }
-
-        return Result.success()
     }
 
     private fun notificationIdForSlug(slug: String): Int {
@@ -159,11 +237,25 @@ class StreamLiveNotificationWorker(
 
 internal enum class LiveCheckFailure { UNAUTHORIZED, TRANSIENT, PERMANENT }
 
+internal enum class LiveCheckFailureAction {
+    CANCEL_ALL,
+    BACKOFF_AND_RESCHEDULE_ALARM,
+    BACKOFF_AND_KEEP_PERIODIC_ONLY
+}
+
 internal fun classifyLiveCheckFailure(failure: Throwable): LiveCheckFailure {
     val status = (failure as? HttpException)?.code()
     return when {
         status == 401 -> LiveCheckFailure.UNAUTHORIZED
-        (status != null && status in 500..599) || failure is IOException -> LiveCheckFailure.TRANSIENT
+        status == 408 || status == 429 || (status != null && status in 500..599) || failure is IOException ->
+            LiveCheckFailure.TRANSIENT
         else -> LiveCheckFailure.PERMANENT
     }
 }
+
+internal fun resolveLiveCheckFailureAction(failure: Throwable): LiveCheckFailureAction =
+    when (classifyLiveCheckFailure(failure)) {
+        LiveCheckFailure.UNAUTHORIZED -> LiveCheckFailureAction.CANCEL_ALL
+        LiveCheckFailure.TRANSIENT -> LiveCheckFailureAction.BACKOFF_AND_RESCHEDULE_ALARM
+        LiveCheckFailure.PERMANENT -> LiveCheckFailureAction.BACKOFF_AND_KEEP_PERIODIC_ONLY
+    }

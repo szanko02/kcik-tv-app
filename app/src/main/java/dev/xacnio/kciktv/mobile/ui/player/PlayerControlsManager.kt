@@ -79,6 +79,8 @@ class PlayerControlsManager(private val activity: MobilePlayerActivity) {
     fun stopPlayer() {
         try {
             // Cancel any ongoing stream loading operations first
+            activity.playerGestureManager.cancelGestureFeedback()
+            activity.playerGestureManager.restoreWindowBrightness()
             activity.playerManager.cancelLoadingOperations()
             
             // Fully stop (not just pause) the IVS player

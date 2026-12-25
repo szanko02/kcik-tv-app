@@ -11,12 +11,17 @@
 package dev.xacnio.kciktv.mobile.ui.player
 
 import android.annotation.SuppressLint
+import android.content.Context
+import android.media.AudioManager
+import android.provider.Settings
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
+import android.view.WindowManager
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 
 class PlayerGestureManager(private val activity: MobilePlayerActivity) {
@@ -29,6 +34,40 @@ class PlayerGestureManager(private val activity: MobilePlayerActivity) {
     private var pinchTriggeredInGesture = false
     private var cumulativePinchScale = 1.0f
     private var blockSingleFingerUntilUp = false
+
+    // Brightness / Volume vertical swipe gesture state
+    private var verticalGestureZone = PlayerBrightnessVolumeGesturePolicy.GestureZone.NONE
+    private var verticalGestureLocked = false
+    private var verticalGesturePointerId = MotionEvent.INVALID_POINTER_ID
+    private var verticalGestureStartRawX = 0f
+    private var verticalGestureStartRawY = 0f
+    private var verticalGestureStartBrightness = PlayerBrightnessVolumeGesturePolicy.DEFAULT_BRIGHTNESS
+    private var verticalGestureStartVolume = 0
+    private var verticalGestureMaxVolume = 0
+    private var hideGestureBadgeRunnable: Runnable? = null
+
+    fun restoreWindowBrightness() {
+        val window = activity.window ?: return
+        val lp = window.attributes
+        if (lp.screenBrightness != WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) {
+            lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            window.attributes = lp
+        }
+    }
+
+    fun cancelGestureFeedback() {
+        hideGestureBadgeRunnable?.let { activity.mainHandler.removeCallbacks(it) }
+        hideGestureBadgeRunnable = null
+        verticalGestureZone = PlayerBrightnessVolumeGesturePolicy.GestureZone.NONE
+        verticalGestureLocked = false
+        verticalGesturePointerId = MotionEvent.INVALID_POINTER_ID
+        if (activity.isPlayerBindingReady()) {
+            val badge = activity.binding.gestureFeedbackBadge
+            badge.animate().cancel()
+            badge.visibility = View.GONE
+            badge.alpha = 1f
+        }
+    }
 
     private fun isPinchZoomEligible(): Boolean {
         val isInPip = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N &&
@@ -75,6 +114,84 @@ class PlayerGestureManager(private val activity: MobilePlayerActivity) {
             ?.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.displayCutout())
             ?.top ?: 0
         return statusBarTopPx to cutoutTopPx
+    }
+
+    private fun readBottomSystemInsetPx(): Int {
+        val rootInsets = ViewCompat.getRootWindowInsets(activity.binding.root)
+        return rootInsets
+            ?.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.navigationBars())
+            ?.bottom ?: 0
+    }
+
+    private fun resolveSystemBrightnessFraction(): Float {
+        return try {
+            val raw = Settings.System.getInt(
+                activity.contentResolver,
+                Settings.System.SCREEN_BRIGHTNESS,
+                128
+            )
+            if (raw in 0..255) {
+                (raw / 255f).coerceIn(
+                    PlayerBrightnessVolumeGesturePolicy.MIN_BRIGHTNESS,
+                    PlayerBrightnessVolumeGesturePolicy.MAX_BRIGHTNESS
+                )
+            } else {
+                PlayerBrightnessVolumeGesturePolicy.DEFAULT_BRIGHTNESS
+            }
+        } catch (_: Exception) {
+            PlayerBrightnessVolumeGesturePolicy.DEFAULT_BRIGHTNESS
+        }
+    }
+
+    private fun showGestureFeedback(
+        zone: PlayerBrightnessVolumeGesturePolicy.GestureZone,
+        percent: Int
+    ) {
+        val badge = activity.binding.gestureFeedbackBadge
+        hideGestureBadgeRunnable?.let { activity.mainHandler.removeCallbacks(it) }
+        hideGestureBadgeRunnable = null
+        badge.animate().cancel()
+        badge.alpha = 1f
+        badge.visibility = View.VISIBLE
+
+        val iconRes = when (zone) {
+            PlayerBrightnessVolumeGesturePolicy.GestureZone.BRIGHTNESS -> R.drawable.ic_brightness
+            PlayerBrightnessVolumeGesturePolicy.GestureZone.VOLUME -> {
+                if (percent <= 0) R.drawable.ic_volume_off else R.drawable.ic_volume_on
+            }
+            PlayerBrightnessVolumeGesturePolicy.GestureZone.NONE -> return
+        }
+        activity.binding.gestureFeedbackIcon.setImageResource(iconRes)
+        activity.binding.gestureFeedbackText.text = "$percent%"
+    }
+
+    private fun scheduleHideGestureFeedback(delayMs: Long = 800L) {
+        hideGestureBadgeRunnable?.let { activity.mainHandler.removeCallbacks(it) }
+        val runnable = Runnable {
+            val badge = activity.binding.gestureFeedbackBadge
+            if (badge.visibility == View.VISIBLE) {
+                badge.animate()
+                    .alpha(0f)
+                    .setDuration(150L)
+                    .withEndAction {
+                        badge.visibility = View.GONE
+                        badge.alpha = 1f
+                    }
+                    .start()
+            }
+        }
+        hideGestureBadgeRunnable = runnable
+        activity.mainHandler.postDelayed(runnable, delayMs)
+    }
+
+    private fun resetVerticalGestureState(hideBadgeNow: Boolean = false) {
+        val wasLocked = verticalGestureLocked
+        verticalGestureZone = PlayerBrightnessVolumeGesturePolicy.GestureZone.NONE
+        verticalGestureLocked = false
+        verticalGesturePointerId = MotionEvent.INVALID_POINTER_ID
+        if (wasLocked || hideBadgeNow) {
+            scheduleHideGestureFeedback(if (hideBadgeNow) 0L else 800L)
+        }
     }
 
     private fun resolveScreenDimensions(): Pair<Int, Int> {
@@ -192,7 +309,7 @@ class PlayerGestureManager(private val activity: MobilePlayerActivity) {
             }
             
             override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
-                if (isPinching || blockSingleFingerUntilUp) return false
+                if (isPinching || blockSingleFingerUntilUp || verticalGestureLocked) return false
                 if (!isTouchOnSideChat && activity.videoZoomController.isZoomed) {
                     return activity.videoZoomController.onPan(-distanceX, -distanceY)
                 }
@@ -286,7 +403,7 @@ class PlayerGestureManager(private val activity: MobilePlayerActivity) {
             }
 
             override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
-                 if (isPinching || blockSingleFingerUntilUp) return false
+                 if (isPinching || blockSingleFingerUntilUp || verticalGestureLocked) return false
                  if (!isTouchOnSideChat && activity.videoZoomController.isZoomed) return true
                  if (e1 == null) return false
 
@@ -394,6 +511,8 @@ class PlayerGestureManager(private val activity: MobilePlayerActivity) {
                 pinchTriggeredInGesture = false
                 cumulativePinchScale = 1.0f
                 blockSingleFingerUntilUp = false
+                verticalGestureZone = PlayerBrightnessVolumeGesturePolicy.GestureZone.NONE
+                verticalGestureLocked = false
             }
 
             // Map playerView local coords back to unscaled videoContainer viewport coords so
@@ -425,7 +544,20 @@ class PlayerGestureManager(private val activity: MobilePlayerActivity) {
                     action == MotionEvent.ACTION_POINTER_DOWN ||
                     action == MotionEvent.ACTION_POINTER_UP
 
+                if (isMultiTouch) {
+                    val wasVerticalLocked = verticalGestureLocked
+                    if (verticalGestureZone != PlayerBrightnessVolumeGesturePolicy.GestureZone.NONE || wasVerticalLocked) {
+                        resetVerticalGestureState(hideBadgeNow = true)
+                    }
+                    if (!canPinchVideo && wasVerticalLocked) {
+                        blockSingleFingerUntilUp = true
+                        cancelSingleFingerGesture(detectorEvent)
+                        return@OnTouchListener true
+                    }
+                }
+
                 if (canPinchVideo && (isMultiTouch || isPinching || playerScaleGestureDetector.isInProgress)) {
+                    resetVerticalGestureState(hideBadgeNow = true)
                     if (!blockSingleFingerUntilUp) {
                         blockSingleFingerUntilUp = true
                         cancelSingleFingerGesture(detectorEvent)
@@ -459,12 +591,150 @@ class PlayerGestureManager(private val activity: MobilePlayerActivity) {
 
                 when (action) {
                     MotionEvent.ACTION_DOWN -> {
+                        // Snapshot potential brightness/volume vertical gesture zone on videoContainer
+                        if (!isTouchOnSideChat &&
+                            !isPointOnOverlayElement(event.rawX, event.rawY) &&
+                            !isPointInSideChat(event.rawX, event.rawY)
+                        ) {
+                            val containerLoc = IntArray(2)
+                            container.getLocationOnScreen(containerLoc)
+                            val localX = event.rawX - containerLoc[0]
+                            val localY = event.rawY - containerLoc[1]
+                            val (screenWidth, screenHeight) = resolveScreenDimensions()
+                            val isVisualLandscape = screenWidth > screenHeight
+                            val isInPip = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N &&
+                                activity.isInPictureInPictureMode
+                            val (statusBarTopPx, cutoutTopPx) = readTopSystemInsetsPx()
+                            val navBarBottomPx = readBottomSystemInsetPx()
+                            val zone = PlayerBrightnessVolumeGesturePolicy.resolveEligibleZone(
+                                startX = localX,
+                                startY = localY,
+                                widthPx = container.width.takeIf { it > 0 } ?: screenWidth,
+                                heightPx = container.height.takeIf { it > 0 } ?: screenHeight,
+                                density = activity.resources.displayMetrics.density,
+                                gesturesEnabled = activity.prefs.playerGesturesEnabled,
+                                verticalGesturesEnabled = activity.prefs.playerVerticalGesturesEnabled,
+                                isFullscreen = activity.isFullscreen,
+                                isTheatreMode = activity.fullscreenToggleManager.isTheatreMode,
+                                isVisualLandscape = isVisualLandscape,
+                                statusBarTopInsetPx = statusBarTopPx,
+                                cutoutTopInsetPx = cutoutTopPx,
+                                navBarBottomInsetPx = navBarBottomPx,
+                                isInPip = isInPip,
+                                isMiniPlayer = activity.miniPlayerManager.isMiniPlayerMode,
+                                isZoomed = activity.videoZoomController.isZoomed,
+                                isTouchOnSideChat = isTouchOnSideChat
+                            )
+                            if (zone != PlayerBrightnessVolumeGesturePolicy.GestureZone.NONE) {
+                                verticalGestureZone = zone
+                                verticalGesturePointerId = event.getPointerId(0)
+                                verticalGestureStartRawX = event.rawX
+                                verticalGestureStartRawY = event.rawY
+                                when (zone) {
+                                    PlayerBrightnessVolumeGesturePolicy.GestureZone.BRIGHTNESS -> {
+                                        verticalGestureStartBrightness =
+                                            PlayerBrightnessVolumeGesturePolicy.resolveInitialBrightness(
+                                                windowBrightness = activity.window.attributes.screenBrightness,
+                                                fallbackSystemBrightness = resolveSystemBrightnessFraction()
+                                            )
+                                    }
+                                    PlayerBrightnessVolumeGesturePolicy.GestureZone.VOLUME -> {
+                                        val audioManager = activity.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                                        verticalGestureMaxVolume =
+                                            audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 0
+                                        verticalGestureStartVolume =
+                                            audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0
+                                    }
+                                    PlayerBrightnessVolumeGesturePolicy.GestureZone.NONE -> Unit
+                                }
+                            }
+                        }
+
                         // Always notify drag manager of touch start
                         dragManager.onTouchDown(event.rawX, event.rawY)
                         // Always pass to gesture detector so it can track onDown
                         playerGestureDetector.onTouchEvent(detectorEvent)
                     }
                     MotionEvent.ACTION_MOVE -> {
+                        if (!dragManager.isDragToMiniActive &&
+                            verticalGestureZone != PlayerBrightnessVolumeGesturePolicy.GestureZone.NONE
+                        ) {
+                            val activePointerIndex = if (verticalGesturePointerId != MotionEvent.INVALID_POINTER_ID) {
+                                event.findPointerIndex(verticalGesturePointerId)
+                            } else {
+                                -1
+                            }
+                            if (event.pointerCount > 1 || activePointerIndex < 0) {
+                                resetVerticalGestureState(hideBadgeNow = true)
+                            }
+                        }
+                        if (!dragManager.isDragToMiniActive &&
+                            verticalGestureZone != PlayerBrightnessVolumeGesturePolicy.GestureZone.NONE
+                        ) {
+                            val deltaX = event.rawX - verticalGestureStartRawX
+                            val deltaY = event.rawY - verticalGestureStartRawY
+                            val density = activity.resources.displayMetrics.density
+
+                            if (!verticalGestureLocked) {
+                                if (PlayerBrightnessVolumeGesturePolicy.isVerticalGesture(deltaX, deltaY, density)) {
+                                    verticalGestureLocked = true
+                                    cancelSingleFingerGesture(detectorEvent)
+                                } else if (kotlin.math.abs(deltaX) > PlayerBrightnessVolumeGesturePolicy.startSlopPx(density) &&
+                                    kotlin.math.abs(deltaX) > kotlin.math.abs(deltaY)
+                                ) {
+                                    // Horizontal swipe (e.g. side chat) — disarm vertical gesture
+                                    verticalGestureZone = PlayerBrightnessVolumeGesturePolicy.GestureZone.NONE
+                                    verticalGesturePointerId = MotionEvent.INVALID_POINTER_ID
+                                }
+                            }
+
+                            if (verticalGestureLocked) {
+                                val containerHeight = container.height.takeIf { it > 0 }
+                                    ?: resolveScreenDimensions().second
+                                val fullRangePx = PlayerBrightnessVolumeGesturePolicy.computeFullRangePx(
+                                    containerHeightPx = containerHeight,
+                                    density = density
+                                )
+                                when (verticalGestureZone) {
+                                    PlayerBrightnessVolumeGesturePolicy.GestureZone.BRIGHTNESS -> {
+                                        val nextBrightness = PlayerBrightnessVolumeGesturePolicy.computeBrightness(
+                                            startBrightness = verticalGestureStartBrightness,
+                                            deltaY = deltaY,
+                                            fullRangePx = fullRangePx
+                                        )
+                                        val lp = activity.window.attributes
+                                        lp.screenBrightness = nextBrightness
+                                        activity.window.attributes = lp
+                                        showGestureFeedback(
+                                            PlayerBrightnessVolumeGesturePolicy.GestureZone.BRIGHTNESS,
+                                            PlayerBrightnessVolumeGesturePolicy.brightnessToPercent(nextBrightness)
+                                        )
+                                    }
+                                    PlayerBrightnessVolumeGesturePolicy.GestureZone.VOLUME -> {
+                                        val audioManager = activity.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                                        if (audioManager != null && verticalGestureMaxVolume > 0) {
+                                            val nextVolume = PlayerBrightnessVolumeGesturePolicy.computeVolume(
+                                                startVolume = verticalGestureStartVolume,
+                                                maxVolume = verticalGestureMaxVolume,
+                                                deltaY = deltaY,
+                                                fullRangePx = fullRangePx
+                                            )
+                                            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, nextVolume, 0)
+                                            showGestureFeedback(
+                                                PlayerBrightnessVolumeGesturePolicy.GestureZone.VOLUME,
+                                                PlayerBrightnessVolumeGesturePolicy.volumeToPercent(
+                                                    nextVolume,
+                                                    verticalGestureMaxVolume
+                                                )
+                                            )
+                                        }
+                                    }
+                                    PlayerBrightnessVolumeGesturePolicy.GestureZone.NONE -> Unit
+                                }
+                                return@OnTouchListener true
+                            }
+                        }
+
                         if (dragManager.isDragToMiniActive) {
                             // Drag-to-mini is actively handling - don't pass to gesture detector
                             dragManager.onTouchMove(event.rawX, event.rawY)
@@ -478,6 +748,13 @@ class PlayerGestureManager(private val activity: MobilePlayerActivity) {
                         }
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        if (verticalGestureLocked) {
+                            resetVerticalGestureState(hideBadgeNow = false)
+                            return@OnTouchListener true
+                        }
+                        verticalGestureZone = PlayerBrightnessVolumeGesturePolicy.GestureZone.NONE
+                        verticalGesturePointerId = MotionEvent.INVALID_POINTER_ID
+
                         if (dragManager.isDragToMiniActive) {
                             // Drag-to-mini was active, let it handle the release
                             dragManager.onTouchUp(event.rawY)

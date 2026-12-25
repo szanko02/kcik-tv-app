@@ -14,7 +14,6 @@ import android.content.Context
 import android.content.DialogInterface
 import android.graphics.Color
 import android.content.res.ColorStateList
-import android.content.res.Resources
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
@@ -503,7 +502,7 @@ object ThemeEngine {
         val managesOwnInternalBg = view is CardView || view is MaterialButton || view is Chip
         if (!managesOwnInternalBg) {
             if (palette.isMaterialYou) {
-                val freshBg = cloneBaselineDrawable(snapshot.origBgConstantState, snapshot.origBgColorFallback, view.resources)
+                val freshBg = cloneBaselineDrawable(snapshot.origBgConstantState, snapshot.origBgColorFallback)
                 if (freshBg != null) {
                     val remapped = remapDrawable(freshBg, palette, isThinDivider, snapshot.bgResId)
                     setViewBackgroundPreservingPadding(view, remapped)
@@ -513,7 +512,7 @@ object ThemeEngine {
                 }
             } else {
                 if (snapshot.origBgConstantState != null || snapshot.origBgColorFallback != null) {
-                    val restoredBg = cloneBaselineDrawable(snapshot.origBgConstantState, snapshot.origBgColorFallback, view.resources)
+                    val restoredBg = cloneBaselineDrawable(snapshot.origBgConstantState, snapshot.origBgColorFallback)
                     setViewBackgroundPreservingPadding(view, restoredBg)
                 }
                 view.backgroundTintList = snapshot.origBgTint
@@ -525,7 +524,7 @@ object ThemeEngine {
         if (snapshot.origFgConstantState != null || snapshot.origFgTint != null) {
             if (palette.isMaterialYou) {
                 snapshot.origFgConstantState?.let { cs ->
-                    val freshFg = cloneBaselineDrawable(cs, null, view.resources)
+                    val freshFg = cloneBaselineDrawable(cs, null)
                     view.foreground = remapDrawable(freshFg, palette, isThinDivider)
                 }
                 snapshot.origFgTint?.let { origTint ->
@@ -533,7 +532,7 @@ object ThemeEngine {
                 }
             } else {
                 snapshot.origFgConstantState?.let { cs ->
-                    view.foreground = cloneBaselineDrawable(cs, null, view.resources)
+                    view.foreground = cloneBaselineDrawable(cs, null)
                 }
                 view.foregroundTintList = snapshot.origFgTint
             }
@@ -899,13 +898,31 @@ object ThemeEngine {
         fun applyNow() {
             val density = dialog.context.resources.displayMetrics.density
             val decorView = dialog.window?.decorView
-            if (palette.isMaterialYou && (decorView?.background as? ColorDrawable)?.alpha != 0) {
-                dialog.window?.setBackgroundDrawable(
-                    makeRoundedBg(palette.surfaceElevated, 4f, density, palette.divider, 1f)
-                )
-            }
+            val origBg = decorView?.background
+            val isTransparentBg = (origBg as? ColorDrawable)?.alpha == 0
+
+            // Apply tree colors first so recolorDialogBackground runs last on the original window
+            // background (preserving InsetDrawable insets and exact cornerRadius/shapeAppearanceModel).
             applyToViewTree(decorView, palette)
-            if (palette.isMaterialYou && ColorUtils.calculateLuminance(palette.surfaceElevated) < 0.18) {
+
+            val dialogStrokePx = (1f * density).roundToInt().coerceAtLeast(1)
+            val recoloredBg = if (palette.isMaterialYou && !isTransparentBg) {
+                recolorDialogBackground(
+                    origBg,
+                    palette.surfaceElevated,
+                    palette.divider,
+                    dialogStrokePx
+                )
+            } else {
+                null
+            }
+            if (recoloredBg != null) {
+                dialog.window?.setBackgroundDrawable(recoloredBg)
+            }
+            if (palette.isMaterialYou &&
+                (recoloredBg != null || isTransparentBg) &&
+                ColorUtils.calculateLuminance(palette.surfaceElevated) < 0.18
+            ) {
                 applyDarkDialogTextColors(decorView, palette)
             }
 
@@ -981,6 +998,91 @@ object ThemeEngine {
     ): T = styleAlertDialog(dialog, palette)
 
     // --- Internal Helpers ---
+
+    /**
+     * Clones and recolors a dialog window background in place so outer insets (InsetDrawable)
+     * and exact corner radii / ShapeAppearanceModel remain identical to the default theme.
+     * Returns null when the drawable type should be left untouched (e.g. transparent or 9-patch).
+     */
+    private fun recolorDialogBackground(
+        original: Drawable?,
+        fillColor: Int,
+        strokeColor: Int,
+        strokeWidthPx: Int
+    ): Drawable? {
+        if (original == null) return null
+        if ((original as? ColorDrawable)?.alpha == 0) return null
+        // Call newDrawable() without Resources so programmatic GradientDrawable/InsetDrawable/
+        // LayerDrawable (whose ConstantState.mDensity is DENSITY_DEFAULT=160 with already-scaled
+        // pixel radii/strokes/insets) are NOT density-scaled a second time by Android.
+        val cloned = (original.constantState?.newDrawable() ?: original).mutate()
+        return if (recolorDialogDrawableInPlace(cloned, fillColor, strokeColor, strokeWidthPx)) {
+            cloned
+        } else {
+            null
+        }
+    }
+
+    private fun recolorDialogDrawableInPlace(
+        drawable: Drawable,
+        fillColor: Int,
+        strokeColor: Int,
+        strokeWidthPx: Int
+    ): Boolean {
+        return when (drawable) {
+            is ColorDrawable -> {
+                if (drawable.alpha == 0) return false
+                drawable.color = fillColor
+                true
+            }
+            is GradientDrawable -> {
+                drawable.setColor(fillColor)
+                if (strokeWidthPx > 0) {
+                    drawable.setStroke(strokeWidthPx, strokeColor)
+                }
+                true
+            }
+            is MaterialShapeDrawable -> {
+                drawable.fillColor = ColorStateList.valueOf(fillColor)
+                if (strokeWidthPx > 0) {
+                    drawable.setStroke(strokeWidthPx.toFloat(), strokeColor)
+                }
+                true
+            }
+            is LayerDrawable -> {
+                var changed = false
+                for (i in 0 until drawable.numberOfLayers) {
+                    if (drawable.getId(i) == android.R.id.mask) continue
+                    val child = drawable.getDrawable(i) ?: continue
+                    val mutated = child.mutate()
+                    if (recolorDialogDrawableInPlace(mutated, fillColor, strokeColor, strokeWidthPx)) {
+                        if (mutated !== child) drawable.setDrawable(i, mutated)
+                        changed = true
+                    }
+                }
+                changed
+            }
+            is DrawableWrapper -> {
+                val inner = drawable.drawable ?: return false
+                val mutated = inner.mutate()
+                val changed = recolorDialogDrawableInPlace(mutated, fillColor, strokeColor, strokeWidthPx)
+                if (changed && mutated !== inner) {
+                    drawable.drawable = mutated
+                }
+                changed
+            }
+            is DrawableWrapperCompat -> {
+                val inner = drawable.drawable ?: return false
+                val mutated = inner.mutate()
+                val changed = recolorDialogDrawableInPlace(mutated, fillColor, strokeColor, strokeWidthPx)
+                if (changed && mutated !== inner) {
+                    drawable.drawable = mutated
+                }
+                changed
+            }
+            else -> false
+        }
+    }
 
     private fun applyDarkDialogTextColors(view: View?, palette: AppThemePalette) {
         if (view == null || shouldSkipView(view)) return
@@ -1078,7 +1180,7 @@ object ThemeEngine {
             if (snapshot.origProgressDrawableState != null && currentPd != null) {
                 val prevBounds = Rect(currentPd.bounds)
                 val prevLevel = currentPd.level
-                val freshPd = cloneBaselineDrawable(snapshot.origProgressDrawableState, null, view.resources)
+                val freshPd = cloneBaselineDrawable(snapshot.origProgressDrawableState, null)
                 val mappedPd = remapDrawable(freshPd ?: currentPd, palette)
                 if (mappedPd != null && mappedPd !== currentPd) {
                     if (!prevBounds.isEmpty) mappedPd.bounds = prevBounds
@@ -1109,7 +1211,7 @@ object ThemeEngine {
                 val currentThumb = view.thumb
                 if (snapshot.origThumbState != null && currentThumb != null) {
                     val prevBounds = Rect(currentThumb.bounds)
-                    val freshThumb = cloneBaselineDrawable(snapshot.origThumbState, null, view.resources)
+                    val freshThumb = cloneBaselineDrawable(snapshot.origThumbState, null)
                     val mappedThumb = remapDrawable(freshThumb ?: currentThumb, palette)
                     if (mappedThumb != null && mappedThumb !== currentThumb) {
                         if (!prevBounds.isEmpty) mappedThumb.bounds = prevBounds
@@ -1123,7 +1225,7 @@ object ThemeEngine {
             if (snapshot.origProgressDrawableState != null && currentPd != null) {
                 val prevBounds = Rect(currentPd.bounds)
                 val prevLevel = currentPd.level
-                val restoredPd = cloneBaselineDrawable(snapshot.origProgressDrawableState, null, view.resources)
+                val restoredPd = cloneBaselineDrawable(snapshot.origProgressDrawableState, null)
                 if (restoredPd != null) {
                     if (!prevBounds.isEmpty) restoredPd.bounds = prevBounds
                     restoredPd.level = prevLevel
@@ -1140,7 +1242,7 @@ object ThemeEngine {
                 val currentThumb = view.thumb
                 if (snapshot.origThumbState != null && currentThumb != null) {
                     val prevBounds = Rect(currentThumb.bounds)
-                    val restoredThumb = cloneBaselineDrawable(snapshot.origThumbState, null, view.resources)
+                    val restoredThumb = cloneBaselineDrawable(snapshot.origThumbState, null)
                     if (restoredThumb != null) {
                         if (!prevBounds.isEmpty) restoredThumb.bounds = prevBounds
                         view.thumb = restoredThumb
@@ -1257,20 +1359,27 @@ object ThemeEngine {
         }
     }
 
-    private fun clonePrivateConstantState(drawable: Drawable?, res: Resources): Drawable.ConstantState? {
+    /**
+     * Clones a Drawable's ConstantState without passing Resources to newDrawable().
+     * Passing Resources triggers GradientDrawable/InsetDrawable/LayerDrawable density scaling
+     * from DENSITY_DEFAULT (160) to densityDpi on programmatically constructed drawables whose
+     * corner radii, strokes, and insets are already in device pixels, multiplying them by density
+     * a second time (e.g. 24dp bottom sheet corners becoming 48dp at 320dpi or 72dp at 480dpi).
+     * Resource-inflated drawables already hold resolved device-density dimensions in ConstantState.
+     */
+    private fun clonePrivateConstantState(drawable: Drawable?): Drawable.ConstantState? {
         val cs = drawable?.constantState ?: return null
         return runCatching {
-            cs.newDrawable(res).mutate().constantState ?: cs
+            cs.newDrawable().mutate().constantState ?: cs
         }.getOrElse { cs }
     }
 
     private fun cloneBaselineDrawable(
         cs: Drawable.ConstantState?,
-        colorFallback: Int?,
-        res: Resources
+        colorFallback: Int?
     ): Drawable? {
         if (cs != null) {
-            val cloned = runCatching { cs.newDrawable(res).mutate() }.getOrNull()
+            val cloned = runCatching { cs.newDrawable().mutate() }.getOrNull()
             if (cloned != null) return cloned
         }
         if (colorFallback != null) {
@@ -1399,14 +1508,13 @@ object ThemeEngine {
     }
 
     private fun captureOrRefreshBaseline(view: View, s: ViewThemeSnapshot) {
-        val res = view.resources
         val managesOwnInternalBg = view is CardView || view is MaterialButton || view is Chip
 
         if (!s.baselineCaptured) {
             s.baselineCaptured = true
             if (!managesOwnInternalBg) {
                 val bg = view.background
-                s.origBgConstantState = clonePrivateConstantState(bg, res)
+                s.origBgConstantState = clonePrivateConstantState(bg)
                 s.origBgColorFallback = (bg as? ColorDrawable)?.color
                 s.lastAppliedBgIdentity = System.identityHashCode(bg)
             }
@@ -1418,7 +1526,7 @@ object ThemeEngine {
             )
 
             val fg = view.foreground
-            s.origFgConstantState = clonePrivateConstantState(fg, res)
+            s.origFgConstantState = clonePrivateConstantState(fg)
             s.lastAppliedFgIdentity = System.identityHashCode(fg)
             s.origFgTint = view.foregroundTintList
 
@@ -1460,11 +1568,11 @@ object ThemeEngine {
                 s.origIndeterminateTint = view.indeterminateTintList
                 s.origProgressTint = view.progressTintList
                 s.origProgressBgTint = view.progressBackgroundTintList
-                s.origProgressDrawableState = clonePrivateConstantState(view.progressDrawable, res)
+                s.origProgressDrawableState = clonePrivateConstantState(view.progressDrawable)
                 s.lastAppliedProgressDrawableIdentity = System.identityHashCode(view.progressDrawable)
                 if (view is SeekBar) {
                     s.origThumbTint = view.thumbTintList
-                    s.origThumbState = clonePrivateConstantState(view.thumb, res)
+                    s.origThumbState = clonePrivateConstantState(view.thumb)
                     s.lastAppliedThumbIdentity = System.identityHashCode(view.thumb)
                 }
             }
@@ -1511,7 +1619,7 @@ object ThemeEngine {
             if (currentBgId != s.lastAppliedBgIdentity) {
                 val colorFallback = (currentBg as? ColorDrawable)?.color
                 if (colorFallback == null || !isColorFromPalette(colorFallback, prevPalette)) {
-                    s.origBgConstantState = clonePrivateConstantState(currentBg, res)
+                    s.origBgConstantState = clonePrivateConstantState(currentBg)
                     s.origBgColorFallback = colorFallback
                     s.bgResId = 0
                 }
@@ -1546,7 +1654,7 @@ object ThemeEngine {
             val pd = view.progressDrawable
             val pdId = System.identityHashCode(pd)
             if (pdId != s.lastAppliedProgressDrawableIdentity) {
-                s.origProgressDrawableState = clonePrivateConstantState(pd, res)
+                s.origProgressDrawableState = clonePrivateConstantState(pd)
                 s.lastAppliedProgressDrawableIdentity = pdId
             }
         }

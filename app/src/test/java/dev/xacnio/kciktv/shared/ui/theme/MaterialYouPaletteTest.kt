@@ -318,6 +318,21 @@ class MaterialYouPaletteTest {
         assertEquals("#0A0B0C", MaterialYouPalette.toCssHex(0xFF0A0B0C.toInt()))
     }
 
+    @Test
+    fun appThemePalette_containsColorAndIdentityTokensOnly_noShapeTokens() {
+        val forbiddenShapeKeywords = listOf("radius", "corner", "shape", "inset", "padding", "stroke")
+        val fieldNames = AppThemePalette::class.java.declaredFields
+            .map { it.name.lowercase() }
+        for (field in fieldNames) {
+            for (keyword in forbiddenShapeKeywords) {
+                assertFalse(
+                    "AppThemePalette field '$field' must not carry shape/geometry token '$keyword'",
+                    field.contains(keyword)
+                )
+            }
+        }
+    }
+
     companion object {
         private val PROFILE_COLORS = listOf(
             "#FFD899", "#FFC466", "#FF9D00", "#FBCFD8", "#F2708A", "#E9113C", "#DEB2FF", "#BC66FF",

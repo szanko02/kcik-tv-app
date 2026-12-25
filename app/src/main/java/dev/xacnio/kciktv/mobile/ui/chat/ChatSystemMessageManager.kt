@@ -37,6 +37,7 @@ class ChatSystemMessageManager(private val activity: MobilePlayerActivity) {
                 type = MessageType.SYSTEM,
                 iconResId = iconResId
             )
+            if (chatUiManager.isMessageBlacklisted(systemMessage)) return@runOnUiThread
             chatUiManager.chatAdapter.addMessages(listOf(systemMessage))
             if (chatUiManager.isChatAutoScrollEnabled) {
                 scrollToBottom()
@@ -55,6 +56,7 @@ class ChatSystemMessageManager(private val activity: MobilePlayerActivity) {
                 sender = ChatSender(0, activity.getString(R.string.chat_system_username), null, null),
                 type = MessageType.INFO
             )
+            if (chatUiManager.isMessageBlacklisted(infoMessage)) return@runOnUiThread
             chatUiManager.chatAdapter.addMessages(listOf(infoMessage))
             if (chatUiManager.isChatAutoScrollEnabled) {
                 scrollToBottom()

@@ -253,12 +253,12 @@
     <string name="settings_category_third_party">Сторонние компоненты</string>
     <string name="blerp_title">Blerp</string>
     <string name="blerp_desc">Поддержка потоков со звуковыми мемами, эффектами и эмоциями.</string>
-    <string name="settings_player_desc">Настройки качества, фонового звука и воспроизведения</string>
-    <string name="settings_appearance_desc">Языковые и визуальные предпочтения</string>
+    <string name="settings_player_desc">Качество, воспроизведение, жесты и полный экран</string>
+    <string name="settings_appearance_desc">Язык, шрифт, Material You, значок и начальный экран</string>
     <string name="settings_third_party_desc">Blerp и другие интеграции</string>
-    <string name="settings_app_desc">Обновления, информация о версии и многое другое</string>
+    <string name="settings_app_desc">Режим ТВ, ссылки Kick, обновления и о приложении</string>
     <string name="settings_category_advanced">Дополнительно</string>
-    <string name="settings_category_advanced_desc">Экспериментальные функции и инструменты</string>
+    <string name="settings_category_advanced_desc">Прокси, WebView, кэш, резервная копия и диагностика</string>
     <string name="settings_kick_webview">Kick WebView</string>
     <string name="settings_kick_webview_desc">Откройте Kick.com во внутреннем браузере (прошедшем проверку подлинности)</string>
     <string name="settings_clear_cache">Очистить кэш</string>
@@ -1563,6 +1563,7 @@
     <string name="setting_live_notifications_desc">Уведомлять, когда отслеживаемые каналы выходят в эфир</string>
     <string name="setting_live_notifications_interval">Интервал проверки эфиров</string>
     <string name="interval_minutes_format">Каждые %1$d мин</string>
+    <string name="interval_minutes_power_save_hint">Каждые %1$d мин (15 мин в энергосбережении)</string>
     <string name="setting_live_notifications_muted">Заглушенные каналы</string>
     <string name="live_notifications_muted_none">Нет</string>
     <string name="live_notifications_muted_count">Заглушено: %1$d</string>
@@ -1707,4 +1708,147 @@
     <string name="tv_login_error_security_warmup">Проверка безопасности Kick ещё загружается. Подождите пару секунд и нажмите «Войти» снова или войдите по QR-коду через KCIKTV Mobile.</string>
     <string name="tv_login_error_page_not_ready">Не удалось загрузить страницу входа. Проверьте сеть и попробуйте снова или войдите по QR-коду через KCIKTV Mobile.</string>
     <string name="tv_login_error_timeout">Превышено время ожидания ответа Kick. Попробуйте ещё раз или войдите по QR-коду через KCIKTV Mobile.</string>
+
+    <!-- Stall Recovery & Screen-Off -->
+    <string name="setting_auto_reload_stall">Автоперезапуск при зависании</string>
+    <string name="setting_auto_reload_stall_desc">Автоматически перезапускать поток при долгой буферизации</string>
+    <string name="setting_stall_timeout">Таймаут зависания</string>
+    <string name="setting_stall_timeout_desc">Время ожидания перед автоперезапуском зависшего потока</string>
+    <string name="stall_timeout_seconds_value">%d с</string>
+    <string name="setting_screen_off_stalled">Гасить экран при зависании</string>
+    <string name="setting_screen_off_stalled_desc">Разрешать экрану гаснуть через 30 с буферизации и по окончании эфира</string>
+
+    <!-- Chat Display, Local Blacklist & Copy-Send -->
+    <string name="chat_alternating_rows">Чередование фона строк</string>
+    <string name="chat_alternating_rows_subtitle">Слегка затемнять каждую вторую строку чата</string>
+    <string name="chat_colored_me">Цветные /me-сообщения</string>
+    <string name="chat_colored_me_subtitle">Окрашивать весь текст /me-сообщений в цвет ника</string>
+    <string name="chat_blacklist_words">Чёрный список слов</string>
+    <string name="chat_blacklist_words_subtitle">Скрывать сообщения чата с указанными словами и фразами</string>
+    <string name="chat_blacklist_words_hint">По одному слову или фразе на строку (или через запятую)</string>
+    <string name="chat_blacklist_users">Чёрный список пользователей</string>
+    <string name="chat_blacklist_users_subtitle">Локально скрывать сообщения указанных пользователей</string>
+    <string name="chat_blacklist_users_hint">По одному логину на строку (или через запятую)</string>
+    <string name="chat_blacklist_saved">Чёрный список обновлён</string>
+    <string name="chat_blacklist_cleared">Чёрный список очищен</string>
+    <string name="chat_blacklist_clear">Очистить</string>
+    <string name="action_copy_and_send">Копировать и отправить</string>
+
+    <!-- Mini-Player, Fullscreen Battery & Active Chatters -->
+    <string name="setting_no_mini_player">Отключить мини-плеер</string>
+    <string name="setting_no_mini_player_desc">Закрывать плеер сразу при сворачивании вместо мини-плеера</string>
+    <string name="setting_mini_player_swipe_close">Смахивание мини-плеера для закрытия</string>
+    <string name="setting_mini_player_swipe_close_desc">Закрывать мини-плеер смахиванием за край экрана</string>
+    <string name="setting_fullscreen_battery_badge">Заряд батареи в полном экране</string>
+    <string name="setting_fullscreen_battery_badge_desc">Показывать процент заряда батареи на оверлее в полном экране</string>
+    <string name="setting_show_chatters_count">Показывать активных в чате</string>
+    <string name="setting_show_chatters_count_desc">Выводить число активных участников чата в скобках рядом со зрителями</string>
+
+    <!-- Startup Screen Settings -->
+    <string name="setting_startup_screen">Начальный экран</string>
+    <string name="setting_startup_screen_desc">Выберите экран, который открывается при запуске приложения</string>
+    <string name="startup_screen_home">Главная</string>
+    <string name="startup_screen_home_desc">Рекомендуемые стримы, категории и популярные клипы</string>
+    <string name="startup_screen_following">Подписки</string>
+    <string name="startup_screen_following_desc">Отслеживаемые каналы в эфире и офлайн</string>
+    <string name="startup_screen_browse">Обзор (В эфире)</string>
+    <string name="startup_screen_browse_desc">Общий список прямых трансляций</string>
+    <string name="startup_screen_browse_categories">Обзор (Категории)</string>
+    <string name="startup_screen_browse_categories_desc">Каталог игр и категорий</string>
+    <string name="startup_screen_browse_clips">Обзор (Клипы)</string>
+    <string name="startup_screen_browse_clips_desc">Популярные клипы</string>
+    <string name="startup_screen_feed">Лента стримов</string>
+    <string name="startup_screen_feed_desc">Вертикальная полноэкранная лента стримов</string>
+
+    <!-- Settings Badges -->
+    <string name="badge_new">НОВОЕ</string>
+
+    <!-- Player Gestures, Startup Quality & QoL -->
+    <string name="setting_player_gestures">Жесты яркости и громкости</string>
+    <string name="setting_player_gestures_desc">Вертикальный свайп слева для яркости и справа для громкости в полном экране</string>
+    <string name="setting_player_vertical_gestures">Жесты в вертикальном полном экране и театре</string>
+    <string name="setting_player_vertical_gestures_desc">Включить жесты яркости и громкости в портретном полном экране и режиме театра</string>
+    <string name="setting_default_quality_wifi">Качество по умолчанию (Wi-Fi)</string>
+    <string name="setting_default_quality_cellular">Качество по умолчанию (Мобильная сеть)</string>
+    <string name="quality_max">Максимум</string>
+    <string name="setting_normal_latency">Обычная задержка</string>
+    <string name="setting_normal_latency_desc">Отключить низкую задержку для более стабильного буфера на слабой сети</string>
+    <string name="setting_latency_label">Индикатор задержки в плеере</string>
+    <string name="setting_latency_label_desc">Показывать задержку прямого эфира на оверлее плеера</string>
+    <string name="setting_player_refresh_button">Кнопка перезагрузки на плеере</string>
+    <string name="setting_player_refresh_button_desc">Показывать отдельную кнопку перезагрузки на верхней панели плеера</string>
+    <string name="player_refresh_cd">Перезагрузить поток</string>
+
+    <!-- Favorite Channels -->
+    <string name="profile_add_favorite">Добавить в избранное</string>
+    <string name="profile_remove_favorite">Убрать из избранного</string>
+    <string name="profile_added_favorite_toast">%s добавлен в избранное</string>
+    <string name="profile_removed_favorite_toast">%s удалён из избранного</string>
+    <string name="favorite_channel_cd">Избранный канал</string>
+
+    <!-- Chat Noise Filters, Highlight Words & QoL -->
+    <string name="chat_hide_bots">Скрывать сообщения ботов</string>
+    <string name="chat_hide_bots_subtitle">Скрывать сообщения известных чат-ботов (BotRix, KickBot, Nightbot и др.)</string>
+    <string name="chat_hide_sub_notices">Скрывать уведомления о подписках и подарках</string>
+    <string name="chat_hide_sub_notices_subtitle">Скрывать в чате сообщения о подписках, подаренных сабах и праздниках</string>
+    <string name="chat_hide_redemptions">Скрывать награды за баллы канала</string>
+    <string name="chat_hide_redemptions_subtitle">Скрывать сообщения о получении наград в чате</string>
+    <string name="chat_hide_service_messages">Скрывать служебные сообщения</string>
+    <string name="chat_hide_service_messages_subtitle">Скрывать системные уведомления о подключении и режиме чата</string>
+    <string name="chat_highlight_words">Слова для подсветки</string>
+    <string name="chat_highlight_words_subtitle">Подсвечивать сообщения с указанными словами и фразами</string>
+    <string name="chat_highlight_words_hint">По одному слову или фразе на строку (или через запятую)</string>
+    <string name="chat_highlight_words_saved">Слова для подсветки обновлены</string>
+    <string name="chat_highlight_words_cleared">Слова для подсветки очищены</string>
+    <string name="setting_chat_no_link_disclaimer">Открывать ссылки без предупреждения</string>
+    <string name="setting_chat_no_link_disclaimer_desc">Открывать ссылки из чата сразу, без окна подтверждения</string>
+    <string name="setting_chat_link_pip">Авто-PiP при открытии ссылок из чата</string>
+    <string name="setting_chat_link_pip_desc">Переходить в «Картинку в картинке» перед запуском браузера или приложения из чата</string>
+    <string name="setting_chat_no_copy_toast">Отключить тост о копировании</string>
+    <string name="setting_chat_no_copy_toast_desc">Не показывать всплывающее уведомление после копирования сообщения или ссылки</string>
+
+    <!-- Settings Search -->
+    <string name="settings_search_hint">Поиск настроек…</string>
+    <string name="settings_search_clear_cd">Очистить поиск</string>
+
+    <!-- ReTwitch-style Settings Organization -->
+    <string name="settings_main_section_watching">Просмотр</string>
+    <string name="settings_main_section_community">Общение</string>
+    <string name="settings_main_section_app">Приложение</string>
+    <string name="settings_main_section_service">Сервис</string>
+    <string name="settings_category_chat">Чат</string>
+    <string name="settings_chat_desc">Оверлей, фильтры сообщений, подсветка и ссылки</string>
+    <string name="settings_category_notifications">Уведомления</string>
+    <string name="settings_notifications_desc">Оповещения о прямых эфирах, интервал и исключения</string>
+    <string name="settings_sub_player_buttons">Кнопки и показатели</string>
+    <string name="settings_sub_player_buttons_desc">Кнопка перезагрузки, задержка, батарея и активные в чате</string>
+    <string name="settings_sub_player_gestures">Жесты и мини-плеер</string>
+    <string name="settings_sub_player_gestures_desc">Яркость, громкость, свайпы, зум, PiP и мини-плеер</string>
+    <string name="settings_sub_player_fullscreen">Полный экран и просмотр</string>
+    <string name="settings_sub_player_fullscreen_desc">Поворот, вырез, масштаб, театр, лента и 18+</string>
+    <string name="settings_section_quality_on_start">Качество при запуске</string>
+    <string name="settings_section_playback">Воспроизведение</string>
+    <string name="settings_section_more">Разделы</string>
+    <string name="settings_section_player_buttons">Кнопки</string>
+    <string name="settings_section_player_readouts">Показатели</string>
+    <string name="settings_section_gestures">Жесты</string>
+    <string name="settings_section_mini_player_pip">Картинка в картинке и мини-плеер</string>
+    <string name="settings_section_fullscreen_display">Полный экран и экран</string>
+    <string name="settings_section_feed_content">Лента и контент</string>
+    <string name="settings_section_chat_overlay">Чат на видео и оверлей</string>
+    <string name="settings_section_chat_filters">Фильтры сообщений</string>
+    <string name="settings_section_chat_highlights_links">Подсветка и ссылки</string>
+    <string name="settings_section_reset">Сброс</string>
+    <string name="settings_section_theme_visuals">Оформление</string>
+    <string name="settings_section_navigation">Навигация</string>
+    <string name="settings_section_system_links">Система и ссылки</string>
+    <string name="settings_section_updates">Обновления</string>
+    <string name="settings_section_about">О приложении</string>
+    <string name="settings_section_network_web">Сеть и веб</string>
+    <string name="settings_section_storage_diagnostics">Хранилище и диагностика</string>
+    <string name="settings_section_proxy_connection">Подключение</string>
+    <string name="settings_section_proxy_auth">Авторизация и проверка</string>
+    <string name="settings_section_diag_logs">Логи и отчёты о сбоях</string>
+    <string name="settings_section_diag_backup">Резервная копия</string>
+    <string name="settings_section_diag_cleanup">Очистка</string>
 </resources>

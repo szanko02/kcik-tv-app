@@ -30,6 +30,7 @@ import androidx.webkit.WebViewFeature
 import dev.xacnio.kciktv.shared.data.api.ProxyConfig
 import dev.xacnio.kciktv.shared.data.api.RetrofitClient
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
+import dev.xacnio.kciktv.shared.data.util.PreloadCache
 import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.util.DiagnosticLogger
 import dev.xacnio.kciktv.shared.worker.NotificationWorkScheduler
@@ -848,6 +849,9 @@ class LoginActivity : ComponentActivity() {
                         pureWebViewCookiePollJob?.cancel()
                         prefs.notifiedLiveSessions = emptySet()
                         prefs.commitActiveAccountToList()
+                        PreloadCache.clearFollowing()
+                        val newOwnerKey = PreloadCache.accountOwnerKey(prefs.userId, prefs.username, prefs.authToken)
+                        NotificationWorkScheduler.clearAccountState(this@LoginActivity, newOwnerKey)
                         NotificationWorkScheduler.syncLiveStreamCheck(this@LoginActivity, prefs)
                         Toast.makeText(this@LoginActivity, getString(R.string.login_success_welcome, username), Toast.LENGTH_LONG).show()
                         setResult(android.app.Activity.RESULT_OK)
@@ -1389,6 +1393,9 @@ class LoginActivity : ComponentActivity() {
                             capturedLoginBody = null
                             prefs.notifiedLiveSessions = emptySet()
                             prefs.commitActiveAccountToList()
+                            PreloadCache.clearFollowing()
+                            val newOwnerKey = PreloadCache.accountOwnerKey(prefs.userId, prefs.username, prefs.authToken)
+                            NotificationWorkScheduler.clearAccountState(this@LoginActivity, newOwnerKey)
                             NotificationWorkScheduler.syncLiveStreamCheck(this@LoginActivity, prefs)
                             CookieManager.getInstance().apply {
                                 removeAllCookies(null)
@@ -1569,7 +1576,6 @@ class LoginActivity : ComponentActivity() {
                 removeJavascriptInterface("KCIKTVLogin")
                 loadUrl("about:blank")
                 clearHistory()
-                clearCache(true)
                 onPause()
                 (parent as? android.view.ViewGroup)?.removeView(this)
                 removeAllViews()

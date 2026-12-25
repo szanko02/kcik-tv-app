@@ -1,4 +1,4 @@
-/**
+﻿/**
  * File: DiagnosticExportManager.kt
  *
  * Description: Builds sanitized diagnostic bundles and portable settings config JSON,
@@ -95,7 +95,7 @@ object DiagnosticExportManager {
             "unavailable"
         }
 
-        val sanitizedSettingsJson = prettyGson.toJson(prefs.exportSafeSettingsMap())
+        val sanitizedSettingsJson = prettyGson.toJson(prefs.exportDiagnosticSettings())
         val lastCrash = DiagnosticLogger.getLastCrashReport()
         val ringLogs = DiagnosticLogger.getRecentLogs(600)
         val rollingLogTail = DiagnosticLogger.getRollingFileLogTail(ROLLING_LOG_TAIL_BYTES)

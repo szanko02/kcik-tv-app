@@ -40,6 +40,18 @@ class ChatDefaultsResetTest {
         assertEquals(100, d["quick_emote_bar_scale"])
         assertEquals(true, d["chat_pinch_to_resize_enabled"])
         assertEquals(true, d["side_chat_resize_handle_enabled"])
+        assertEquals(false, d["chat_alternating_rows_enabled"])
+        assertEquals(false, d["chat_colored_me_enabled"])
+        assertEquals("", d["chat_blacklist_words"])
+        assertEquals("", d["chat_blacklist_users"])
+        assertEquals(false, d["chat_hide_bots_enabled"])
+        assertEquals(false, d["chat_hide_sub_notices_enabled"])
+        assertEquals(false, d["chat_hide_redemptions_enabled"])
+        assertEquals(false, d["chat_hide_service_messages_enabled"])
+        assertEquals("", d["chat_highlight_words"])
+        assertEquals(false, d["chat_no_link_disclaimer_enabled"])
+        assertEquals(false, d["chat_no_copy_toast_enabled"])
+        assertEquals(false, d["chat_link_pip_enabled"])
 
         // Animations, highlights & refresh
         assertEquals("none", d["chat_message_animation"])
@@ -97,6 +109,21 @@ class ChatDefaultsResetTest {
             "auto_pip_enabled",
             "background_audio_enabled",
             "hide_mature_warning",
+            "auto_reload_on_stall_enabled",
+            "stall_timeout_seconds",
+            "screen_off_when_stalled_enabled",
+            "no_mini_player_enabled",
+            "mini_player_swipe_to_close_enabled",
+            "fullscreen_battery_badge_enabled",
+            "show_chatters_count_enabled",
+            "player_gestures_enabled",
+            "player_vertical_gestures_enabled",
+            "default_quality_wifi",
+            "default_quality_cellular",
+            "normal_latency_enabled",
+            "latency_label_enabled",
+            "player_refresh_button_enabled",
+            "favorite_channel_slugs",
             // App / UI / history / battery
             "ui_mode",
             "language",
@@ -142,6 +169,18 @@ class ChatDefaultsResetTest {
             "quick_emote_bar_scale" to 140,
             "highlight_own_messages" to false,
             "chat_randomize_name_color_on_send" to true,
+            "chat_alternating_rows_enabled" to true,
+            "chat_colored_me_enabled" to true,
+            "chat_blacklist_words" to "spam\nscam",
+            "chat_blacklist_users" to "badbot",
+            "chat_hide_bots_enabled" to true,
+            "chat_hide_sub_notices_enabled" to true,
+            "chat_hide_redemptions_enabled" to true,
+            "chat_hide_service_messages_enabled" to true,
+            "chat_highlight_words" to "kick,giveaway",
+            "chat_no_link_disclaimer_enabled" to true,
+            "chat_no_copy_toast_enabled" to true,
+            "chat_link_pip_enabled" to true,
             // Protected entries
             "auth_token" to "secret-token",
             "proxy_host" to "127.0.0.1",

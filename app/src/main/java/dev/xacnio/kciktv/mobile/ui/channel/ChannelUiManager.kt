@@ -26,8 +26,11 @@ import com.bumptech.glide.request.transition.Transition
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.model.ChannelItem
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import dev.xacnio.kciktv.mobile.ui.player.VodManager
+import dev.xacnio.kciktv.shared.data.util.PreloadCache
 import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.util.FormatUtils
 
@@ -43,6 +46,7 @@ class ChannelUiManager(private val activity: MobilePlayerActivity) {
     private val chatConnectionManager get() = activity.chatConnectionManager
     private val chatAdapter get() = activity.chatAdapter
     private var paddingAnimator: ValueAnimator? = null
+    private var followStatusJob: Job? = null
 
     companion object {
         private const val TAG = "ChannelUiManager"
@@ -68,9 +72,8 @@ class ChannelUiManager(private val activity: MobilePlayerActivity) {
         binding.infoTagsText.text = buildTagsText(channel)
         binding.infoTagsText.isSelected = true // For Marquee effect
 
-        binding.viewerCount.text = dev.xacnio.kciktv.shared.util.FormatUtils.formatViewerCount(
-            channel.viewerCount.toLong(),
-            activity.showFullViewerCount
+        binding.viewerCount.text = activity.viewerCountManager.formatLiveViewerCountText(
+            channel.viewerCount.toLong()
         )
 
         binding.viewerCount.setOnClickListener {
@@ -168,8 +171,11 @@ class ChannelUiManager(private val activity: MobilePlayerActivity) {
 
         // For VOD/Clip: Show chat container (unless in unobstructed fullscreen) but hide input, disconnect websocket
         if (!isLive) {
-            // Disconnect live chat websocket
-            chatConnectionManager.disconnect()
+            // Cancel any in-flight live chat initialization and follow fetch, then disconnect live chat websocket
+            followStatusJob?.cancel()
+            followStatusJob = null
+            activity.sessionManager.cancelChannelInit()
+            chatConnectionManager.disconnect(invalidateSession = false)
 
             // Clear existing chat messages
             chatAdapter.clearMessages()
@@ -234,7 +240,23 @@ class ChannelUiManager(private val activity: MobilePlayerActivity) {
     /**
      * Updates contextual channel info (username with verified badge and followers).
      */
-    fun updateContextualChannelInfo(username: String, verified: Boolean, followers: Int, isFollowing: Boolean) {
+    fun updateContextualChannelInfo(
+        username: String,
+        verified: Boolean,
+        followers: Int,
+        isFollowing: Boolean,
+        channelSlug: String? = activity.currentChannel?.slug,
+        expectedSessionGeneration: Long? = null
+    ) {
+        val targetSlug = channelSlug?.takeIf { it.isNotBlank() }
+        if (expectedSessionGeneration != null && targetSlug != null) {
+            if (!activity.sessionManager.isSessionActive(expectedSessionGeneration, targetSlug)) {
+                return
+            }
+        } else if (targetSlug != null && !activity.currentChannel?.slug.equals(targetSlug, ignoreCase = true)) {
+            return
+        }
+
         val sb = android.text.SpannableStringBuilder(username)
 
         if (verified) {
@@ -284,25 +306,47 @@ class ChannelUiManager(private val activity: MobilePlayerActivity) {
         binding.infoChannelName.text = sb
 
         activity.currentIsFollowing = isFollowing
-        activity.updateFollowButtonState()
+        if (targetSlug != null) {
+            activity.infoPanelManager.updateFollowButtonState(
+                channelSlug = targetSlug,
+                isFollowing = isFollowing
+            )
+        }
     }
 
     /**
      * Fetches the follow status for a channel.
      */
     fun fetchChannelFollowStatus(channelSlug: String) {
-        val token = prefs.authToken ?: return
+        followStatusJob?.cancel()
+        followStatusJob = null
+        if (!prefs.isLoggedIn) return
+        val token = prefs.authToken?.takeIf { it.isNotBlank() } ?: return
+        val ownerKey = PreloadCache.accountOwnerKey(prefs.userId, prefs.username, token) ?: return
 
-        activity.lifecycleScope.launch {
+        followStatusJob = activity.lifecycleScope.launch {
             try {
                 // Background fetch to check actual follow status
-                repository.getChannelUserMe(channelSlug, token).onSuccess { data ->
+                val result = repository.getChannelUserMe(channelSlug, token)
+                result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+                result.onSuccess { data ->
+                    if (!prefs.isLoggedIn || prefs.authToken != token) return@onSuccess
+                    if (!activity.currentChannel?.slug.equals(channelSlug, ignoreCase = true)) return@onSuccess
                     val isFollowing = data.isFollowing ?: false
-                    activity.currentIsFollowing = isFollowing
                     activity.runOnUiThread {
-                        activity.updateFollowButtonState()
+                        if (!prefs.isLoggedIn || prefs.authToken != token) return@runOnUiThread
+                        if (activity.currentChannel?.slug.equals(channelSlug, ignoreCase = true)) {
+                            activity.currentIsFollowing = isFollowing
+                        }
+                        activity.infoPanelManager.updateFollowButtonState(
+                            channelSlug = channelSlug,
+                            isFollowing = isFollowing,
+                            ownerKey = ownerKey
+                        )
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to fetch follow status: ${e.message}")
             }
@@ -619,6 +663,10 @@ class ChannelUiManager(private val activity: MobilePlayerActivity) {
     }
 
     fun cleanup() {
+        followStatusJob?.cancel()
+        followStatusJob = null
+        panelAnimator?.cancel()
+        panelAnimator = null
         paddingAnimator?.cancel()
         paddingAnimator = null
         try {

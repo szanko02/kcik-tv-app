@@ -25,19 +25,7 @@ object AppStorageOptimizer {
     internal const val MAX_MENTION_CHANNEL_FILES = 40
 
     private val startupScheduled = AtomicBoolean(false)
-    private val pendingWebViewCacheClear = AtomicBoolean(false)
     private val processStartMs = System.currentTimeMillis()
-
-    /**
-     * Returns true once when startup inspection detected an oversized WebView cache so
-     * [WebViewManager] can safely clear it on the main thread via WebView.clearCache(true)
-     * when idle, instead of deleting open cache files behind Chromium's back.
-     */
-    fun consumePendingWebViewCacheClear(): Boolean = pendingWebViewCacheClear.getAndSet(false)
-
-    internal fun resetPendingWebViewCacheClearForTest() {
-        pendingWebViewCacheClear.set(false)
-    }
 
     /**
      * Allowlisted Chromium cache-only paths relative to `dataDir/app_webview/`.
@@ -108,13 +96,9 @@ object AppStorageOptimizer {
             processStartMs = processStartMs,
             shouldDeleteUpdateApk = shouldDeleteUpdateApk
         )
-        // Only delete non-locked crash dumps on the background thread; if Chromium's live
-        // HTTP/Code cache exceeds threshold, schedule a safe clearCache(true) via WebViewManager
-        // when idle rather than deleting files out from under a running Chromium engine.
+        // Only delete non-locked crash dumps on the background thread; do not wipe Chromium's
+        // live HTTP/Code cache on startup so WebView auth/KPSDK resources stay warm.
         pruneWebViewCrashReports(appWebViewDir)
-        if (measureWebViewCacheBytes(appWebViewDir, cacheDir) > WEBVIEW_CACHE_THRESHOLD_BYTES) {
-            pendingWebViewCacheClear.set(true)
-        }
         pruneLegacyFontPreviews(File(filesDir, "fonts"))
         pruneDirToMaxBytes(
             dir = File(cacheDir, "fonts_preview"),
@@ -194,28 +178,6 @@ object AppStorageOptimizer {
                 target.deleteRecursively()
             }
         }
-    }
-
-    internal fun measureWebViewCacheBytes(
-        appWebViewDir: File,
-        cacheDir: File? = null
-    ): Long {
-        val appWebViewTargets = if (appWebViewDir.isDirectory) {
-            WEBVIEW_CACHE_ONLY_SUBPATHS.map { subpath -> File(appWebViewDir, subpath) }
-        } else {
-            emptyList()
-        }
-        val cacheDirWebViewTargets = if (cacheDir != null && cacheDir.isDirectory) {
-            listOf(
-                File(cacheDir, "WebView"),
-                File(cacheDir, "org.chromium.android_webview")
-            )
-        } else {
-            emptyList()
-        }
-        return (appWebViewTargets + cacheDirWebViewTargets)
-            .filter { it.exists() }
-            .sumOf { directorySizeBytes(it) }
     }
 
     internal fun pruneWebViewCacheDirs(

@@ -13,6 +13,11 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import android.widget.ScrollView
 import dev.xacnio.kciktv.shared.ui.tv.TvPlaybackAbrPolicy
 import dev.xacnio.kciktv.shared.util.DiagnosticExportManager
@@ -25,6 +30,7 @@ import android.provider.Settings
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -40,8 +46,11 @@ import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import dev.xacnio.kciktv.BuildConfig
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
+import dev.xacnio.kciktv.mobile.ui.nav.StartupScreenPolicy
 import dev.xacnio.kciktv.mobile.ui.player.FullscreenSwipeGesturePolicy
+import dev.xacnio.kciktv.mobile.ui.player.NetworkQualityPolicy
 import dev.xacnio.kciktv.mobile.ui.player.PlayerOrientationPolicy
+import dev.xacnio.kciktv.mobile.ui.player.PlayerStallPolicy
 import dev.xacnio.kciktv.mobile.ui.player.VideoCutoutScalingPolicy
 import dev.xacnio.kciktv.mobile.ui.player.VideoScaleMode
 import dev.xacnio.kciktv.R
@@ -58,9 +67,16 @@ import kotlinx.coroutines.withContext
 import dev.xacnio.kciktv.mobile.InternalBrowserSheet
 import dev.xacnio.kciktv.shared.data.api.RetrofitClient
 import dev.xacnio.kciktv.shared.data.util.PreloadCache
+import dev.xacnio.kciktv.shared.ui.chat.ChatNoiseFilterPolicy
 import dev.xacnio.kciktv.shared.ui.font.FontManager
+import dev.xacnio.kciktv.shared.ui.settings.SettingsNewBadgePolicy
+import dev.xacnio.kciktv.shared.ui.settings.SettingsNewBadgeViewHelper
+import dev.xacnio.kciktv.shared.ui.settings.SettingsSearchItem
+import dev.xacnio.kciktv.shared.ui.settings.SettingsSearchPolicy
+import dev.xacnio.kciktv.shared.ui.theme.AppThemePalette
 import dev.xacnio.kciktv.shared.ui.theme.MaterialYouPalette
 import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
+import dev.xacnio.kciktv.shared.worker.LiveStreamNotificationPolicy
 import dev.xacnio.kciktv.shared.worker.NotificationWorkScheduler
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
@@ -91,11 +107,18 @@ class SettingsPanelManager(
     private var activeUpdateJob: kotlinx.coroutines.Job? = null
     private var activeUpdateDialog: AlertDialog? = null
     
+    private data class DetailSheetEntry(
+        val dialog: BottomSheetDialog,
+        val root: View,
+        val container: LinearLayout,
+        val categoryKey: String?,
+        val markSubcategoriesOnDismiss: Boolean,
+        val populate: (LinearLayout) -> Unit
+    )
+
     private var currentDialog: BottomSheetDialog? = null
-    private var detailDialog: BottomSheetDialog? = null
     private var categoriesSheetView: View? = null
-    private var detailSheetView: View? = null
-    private var detailContainerView: LinearLayout? = null
+    private val detailSheetStack = mutableListOf<DetailSheetEntry>()
 
     /**
      * Shows the settings bottom sheet with categories.
@@ -107,6 +130,8 @@ class SettingsPanelManager(
         val view = LayoutInflater.from(activity).inflate(R.layout.bottom_sheet_settings_categories, null)
         categoriesSheetView = view
         dialog.setContentView(view)
+        @Suppress("DEPRECATION")
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         
         // Configure bottom sheet behavior
         val bottomSheet = dialog.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)
@@ -116,14 +141,24 @@ class SettingsPanelManager(
             behavior.skipCollapsed = true
         }
         applyCategoriesSheetTheme()
+        updateCategoryNewBadges(view, ThemeEngine.resolve(activity, prefs))
+        setupSettingsSearch(view)
         
         // Setup category click listeners
         view.findViewById<View>(R.id.categoryPlayer)?.setOnClickListener {
             showPlayerSettings()
         }
+
+        view.findViewById<View>(R.id.categoryChat)?.setOnClickListener {
+            showChatSettings()
+        }
         
         view.findViewById<View>(R.id.categoryAppearance)?.setOnClickListener {
             showAppearanceSettings()
+        }
+
+        view.findViewById<View>(R.id.categoryNotifications)?.setOnClickListener {
+            showNotificationsSettings()
         }
         
         view.findViewById<View>(R.id.categoryThirdParty)?.setOnClickListener {
@@ -179,11 +214,41 @@ class SettingsPanelManager(
         ThemeEngine.styleBottomSheet(dialog, palette)
         root.findViewById<TextView>(R.id.settingsTitle)?.setTextColor(palette.textPrimary)
 
+        root.findViewById<View>(R.id.settingsSearchContainer)?.background =
+            ThemeEngine.makeRoundedBg(
+                palette.surfaceInput,
+                12f,
+                density,
+                strokeColor = palette.divider,
+                strokeWidthDp = 1f
+            )
+        root.findViewById<EditText>(R.id.settingsSearchInput)?.apply {
+            setTextColor(palette.textPrimary)
+            setHintTextColor(palette.textMuted)
+        }
+        root.findViewById<ImageView>(R.id.settingsSearchIcon)?.imageTintList =
+            ColorStateList.valueOf(palette.textMuted)
+        root.findViewById<ImageView>(R.id.settingsSearchClear)?.imageTintList =
+            ColorStateList.valueOf(palette.textSecondary)
+        root.findViewById<TextView>(R.id.settingsSearchEmpty)?.setTextColor(palette.textMuted)
+
+        val sectionHeaderColor = if (palette.isMaterialYou) palette.accent else 0xFF888888.toInt()
+        listOf(
+            R.id.settingsMainSectionWatching,
+            R.id.settingsMainSectionCommunity,
+            R.id.settingsMainSectionApp,
+            R.id.settingsMainSectionService
+        ).forEach { headerId ->
+            root.findViewById<TextView>(headerId)?.setTextColor(sectionHeaderColor)
+        }
+
         val accentTint = ColorStateList.valueOf(palette.accent)
         listOf(
             R.id.categoryPlayer,
-            R.id.categoryAppearance,
+            R.id.categoryChat,
             R.id.categoryThirdParty,
+            R.id.categoryAppearance,
+            R.id.categoryNotifications,
             R.id.categoryApp,
             R.id.categoryAdvanced,
             R.id.categoryDeveloper
@@ -197,59 +262,604 @@ class SettingsPanelManager(
                 }
             }
         }
+        SettingsNewBadgeViewHelper.refreshBadgesInTree(root, palette)
+    }
+
+    private fun isCategoryNew(categoryKey: String): Boolean =
+        SettingsNewBadgePolicy.isCategoryNew(
+            categoryKey = categoryKey,
+            lastSeenVersionCode = prefs.lastSeenSettingsVersionCode,
+            dismissedKeys = prefs.dismissedNewSettingKeys,
+            currentVersionCode = BuildConfig.VERSION_CODE
+        )
+
+    private fun isFeatureNew(featureKey: String?): Boolean {
+        if (featureKey.isNullOrBlank()) return false
+        return SettingsNewBadgePolicy.isFeatureNew(
+            featureKey = featureKey,
+            lastSeenVersionCode = prefs.lastSeenSettingsVersionCode,
+            dismissedKeys = prefs.dismissedNewSettingKeys,
+            currentVersionCode = BuildConfig.VERSION_CODE
+        )
+    }
+
+    private fun getNewBadgeLabel(): String = activity.getString(R.string.badge_new)
+
+    private fun updateCategoryNewBadges(root: View, palette: AppThemePalette) {
+        val badgeLabel = getNewBadgeLabel()
+        val categoryEntries = listOf(
+            R.id.categoryPlayer to SettingsNewBadgePolicy.CATEGORY_PLAYER,
+            R.id.categoryChat to SettingsNewBadgePolicy.CATEGORY_CHAT,
+            R.id.categoryThirdParty to SettingsNewBadgePolicy.CATEGORY_THIRD_PARTY,
+            R.id.categoryAppearance to SettingsNewBadgePolicy.CATEGORY_APPEARANCE,
+            R.id.categoryNotifications to SettingsNewBadgePolicy.CATEGORY_NOTIFICATIONS,
+            R.id.categoryApp to SettingsNewBadgePolicy.CATEGORY_APP,
+            R.id.categoryAdvanced to SettingsNewBadgePolicy.CATEGORY_ADVANCED
+        )
+        for ((viewId, categoryKey) in categoryEntries) {
+            val row = root.findViewById<LinearLayout>(viewId) ?: continue
+            val trailingChevron = (row.childCount - 1 downTo 0)
+                .map { row.getChildAt(it) }
+                .firstOrNull { it is ImageView }
+            SettingsNewBadgeViewHelper.attachBeforeTrailingView(
+                row = row,
+                trailingView = trailingChevron,
+                palette = palette,
+                visible = isCategoryNew(categoryKey),
+                label = badgeLabel
+            )
+        }
+    }
+
+    private fun markCategorySeenAndRefreshBadge(
+        categoryKey: String,
+        includeSubcategories: Boolean = false
+    ) {
+        val updated = SettingsNewBadgePolicy.markCategorySeen(
+            categoryKey = categoryKey,
+            dismissedKeys = prefs.dismissedNewSettingKeys,
+            currentVersionCode = BuildConfig.VERSION_CODE,
+            includeSubcategories = includeSubcategories
+        )
+        if (updated != prefs.dismissedNewSettingKeys) {
+            prefs.dismissedNewSettingKeys = updated
+        }
+        categoriesSheetView?.let { root ->
+            updateCategoryNewBadges(root, ThemeEngine.resolve(activity, prefs))
+        }
+        refreshTopDetailSheet()
+    }
+
+    private fun markFeatureSeen(featureKey: String) {
+        val updated = SettingsNewBadgePolicy.markFeatureSeen(featureKey, prefs.dismissedNewSettingKeys)
+        if (updated != prefs.dismissedNewSettingKeys) {
+            prefs.dismissedNewSettingKeys = updated
+        }
+    }
+
+    private fun setupSettingsSearch(root: View) {
+        val searchInput = root.findViewById<EditText>(R.id.settingsSearchInput) ?: return
+        val searchClear = root.findViewById<ImageView>(R.id.settingsSearchClear) ?: return
+        val categoriesView = root.findViewById<View>(R.id.settingsCategoriesScroll)
+            ?: root.findViewById<View>(R.id.settingsCategoriesContainer)
+            ?: return
+        val resultsScroll = root.findViewById<View>(R.id.settingsSearchResultsScroll) ?: return
+        val resultsContainer = root.findViewById<LinearLayout>(R.id.settingsSearchResultsContainer) ?: return
+        val emptyView = root.findViewById<TextView>(R.id.settingsSearchEmpty) ?: return
+
+        val searchItems = buildSettingsSearchIndex()
+
+        fun categoryDisplayLabel(categoryKey: String): String = when (categoryKey) {
+            SettingsNewBadgePolicy.CATEGORY_PLAYER -> activity.getString(R.string.settings_category_player)
+            SettingsNewBadgePolicy.SUBCATEGORY_PLAYER_BUTTONS ->
+                "${activity.getString(R.string.settings_category_player)} • ${activity.getString(R.string.settings_sub_player_buttons)}"
+            SettingsNewBadgePolicy.SUBCATEGORY_PLAYER_GESTURES ->
+                "${activity.getString(R.string.settings_category_player)} • ${activity.getString(R.string.settings_sub_player_gestures)}"
+            SettingsNewBadgePolicy.SUBCATEGORY_PLAYER_FULLSCREEN ->
+                "${activity.getString(R.string.settings_category_player)} • ${activity.getString(R.string.settings_sub_player_fullscreen)}"
+            SettingsNewBadgePolicy.CATEGORY_CHAT -> activity.getString(R.string.settings_category_chat)
+            SettingsNewBadgePolicy.CATEGORY_APPEARANCE -> activity.getString(R.string.settings_category_appearance)
+            SettingsNewBadgePolicy.CATEGORY_NOTIFICATIONS -> activity.getString(R.string.settings_category_notifications)
+            SettingsNewBadgePolicy.CATEGORY_THIRD_PARTY -> activity.getString(R.string.settings_category_third_party)
+            SettingsNewBadgePolicy.CATEGORY_APP -> activity.getString(R.string.settings_category_app)
+            SettingsNewBadgePolicy.CATEGORY_ADVANCED -> activity.getString(R.string.settings_category_advanced)
+            "proxy" -> activity.getString(R.string.settings_proxy)
+            "diagnostics" -> activity.getString(R.string.settings_diagnostics)
+            "developer" -> "Developer"
+            else -> activity.getString(R.string.settings)
+        }
+
+        fun openSearchCategory(categoryKey: String) {
+            val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.hideSoftInputFromWindow(searchInput.windowToken, 0)
+            searchInput.clearFocus()
+            searchInput.setText("")
+            when (categoryKey) {
+                SettingsNewBadgePolicy.CATEGORY_PLAYER -> showPlayerSettings()
+                SettingsNewBadgePolicy.SUBCATEGORY_PLAYER_BUTTONS -> showPlayerButtonsSettings()
+                SettingsNewBadgePolicy.SUBCATEGORY_PLAYER_GESTURES -> showPlayerGesturesSettings()
+                SettingsNewBadgePolicy.SUBCATEGORY_PLAYER_FULLSCREEN -> showPlayerFullscreenSettings()
+                SettingsNewBadgePolicy.CATEGORY_CHAT -> showChatSettings()
+                SettingsNewBadgePolicy.CATEGORY_APPEARANCE -> showAppearanceSettings()
+                SettingsNewBadgePolicy.CATEGORY_NOTIFICATIONS -> showNotificationsSettings()
+                SettingsNewBadgePolicy.CATEGORY_THIRD_PARTY -> showThirdPartySettings()
+                SettingsNewBadgePolicy.CATEGORY_APP -> showAppSettings()
+                SettingsNewBadgePolicy.CATEGORY_ADVANCED -> showAdvancedSettings()
+                "proxy" -> showProxySettingsSheet()
+                "diagnostics" -> showDiagnosticsSettings()
+                "developer" -> if (BuildConfig.DEBUG) showDeveloperSettings()
+            }
+        }
+
+        fun renderResults(query: String) {
+            if (query.isBlank()) {
+                categoriesView.visibility = View.VISIBLE
+                resultsScroll.visibility = View.GONE
+                emptyView.visibility = View.GONE
+                searchClear.visibility = View.GONE
+                resultsContainer.removeAllViews()
+                return
+            }
+
+            categoriesView.visibility = View.GONE
+            searchClear.visibility = View.VISIBLE
+            val matches = SettingsSearchPolicy.search(query, searchItems)
+            resultsContainer.removeAllViews()
+
+            if (matches.isEmpty()) {
+                resultsScroll.visibility = View.GONE
+                emptyView.visibility = View.VISIBLE
+                return
+            }
+
+            emptyView.visibility = View.GONE
+            resultsScroll.visibility = View.VISIBLE
+            resultsScroll.layoutParams?.let { lp ->
+                if (lp.height != ViewGroup.LayoutParams.WRAP_CONTENT) {
+                    lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                    resultsScroll.layoutParams = lp
+                }
+            }
+            val palette = ThemeEngine.resolve(activity, prefs)
+            val inflater = LayoutInflater.from(activity)
+
+            for (item in matches) {
+                val row = inflater.inflate(R.layout.item_settings_row, resultsContainer, false)
+                val iconView = row.findViewById<ImageView>(R.id.settingIcon)
+                val emojiView = row.findViewById<TextView>(R.id.settingEmojiIcon)
+                val titleView = row.findViewById<TextView>(R.id.settingTitle)
+                val subtitleView = row.findViewById<TextView>(R.id.settingSubtitle)
+                val chevron = row.findViewById<ImageView>(R.id.settingChevron)
+
+                iconView?.visibility = View.GONE
+                emojiView?.visibility = View.GONE
+                titleView?.text = item.title
+                val catLabel = categoryDisplayLabel(item.categoryKey)
+                subtitleView?.text = if (item.subtitle.isNotBlank()) {
+                    "$catLabel • ${item.subtitle}"
+                } else {
+                    catLabel
+                }
+                subtitleView?.visibility = View.VISIBLE
+                chevron?.visibility = View.VISIBLE
+
+                titleView?.setTextColor(palette.textPrimary)
+                subtitleView?.setTextColor(palette.textSecondary)
+                chevron?.imageTintList = ColorStateList.valueOf(palette.textMuted)
+
+                row.setOnClickListener { openSearchCategory(item.categoryKey) }
+                resultsContainer.addView(row)
+            }
+            activity.currentAppTypeface?.let { FontManager.applyToView(resultsContainer, it) }
+            resultsScroll.post {
+                val lp = resultsScroll.layoutParams ?: return@post
+                val visibleRect = android.graphics.Rect()
+                root.getWindowVisibleDisplayFrame(visibleRect)
+                val visibleHeight = visibleRect.height().takeIf { it > 0 }
+                    ?: activity.resources.displayMetrics.heightPixels
+                val maxHeight = (visibleHeight * 0.45f).toInt()
+                    .coerceAtLeast((160 * activity.resources.displayMetrics.density).toInt())
+                val desiredHeight = if (resultsContainer.height > maxHeight) {
+                    maxHeight
+                } else {
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                }
+                if (lp.height != desiredHeight) {
+                    lp.height = desiredHeight
+                    resultsScroll.layoutParams = lp
+                }
+            }
+        }
+
+        searchClear.setOnClickListener { searchInput.setText("") }
+        searchInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                renderResults(s?.toString().orEmpty())
+            }
+        })
+    }
+
+    private fun buildSettingsSearchIndex(): List<SettingsSearchItem> {
+        val items = mutableListOf<SettingsSearchItem>()
+        fun add(
+            id: String,
+            categoryKey: String,
+            titleRes: Int,
+            subtitleRes: Int? = null,
+            keywords: String = ""
+        ) {
+            items.add(
+                SettingsSearchItem(
+                    id = id,
+                    categoryKey = categoryKey,
+                    title = activity.getString(titleRes),
+                    subtitle = subtitleRes?.let { activity.getString(it) }.orEmpty(),
+                    keywords = keywords
+                )
+            )
+        }
+
+        val p = SettingsNewBadgePolicy.CATEGORY_PLAYER
+        val pButtons = SettingsNewBadgePolicy.SUBCATEGORY_PLAYER_BUTTONS
+        val pGestures = SettingsNewBadgePolicy.SUBCATEGORY_PLAYER_GESTURES
+        val pFullscreen = SettingsNewBadgePolicy.SUBCATEGORY_PLAYER_FULLSCREEN
+        val chat = SettingsNewBadgePolicy.CATEGORY_CHAT
+        val a = SettingsNewBadgePolicy.CATEGORY_APPEARANCE
+        val notif = SettingsNewBadgePolicy.CATEGORY_NOTIFICATIONS
+        val tp = SettingsNewBadgePolicy.CATEGORY_THIRD_PARTY
+        val app = SettingsNewBadgePolicy.CATEGORY_APP
+        val adv = SettingsNewBadgePolicy.CATEGORY_ADVANCED
+
+        val hasPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            activity.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+
+        // Player (Quality on start & Playback)
+        add("mobile_quality", p, R.string.setting_mobile_quality, keywords = "quality resolution 1080p 720p cellular мобильная качество")
+        add("default_quality_wifi", p, R.string.setting_default_quality_wifi, keywords = "wifi default quality startup разрешение вайфай")
+        add("default_quality_cellular", p, R.string.setting_default_quality_cellular, keywords = "cellular lte 4g 5g mobile quality мобильная сеть")
+        add("dynamic_quality", p, R.string.setting_dynamic_quality, R.string.dynamic_quality_desc, "abr auto quality динамическое")
+        add("normal_latency", p, R.string.setting_normal_latency, R.string.setting_normal_latency_desc, "low latency buffer стабильность задержка")
+        add("auto_reload_stall", p, R.string.setting_auto_reload_stall, R.string.setting_auto_reload_stall_desc, "stall buffering reload зависание автоперезапуск")
+        add("stall_timeout", p, R.string.setting_stall_timeout, R.string.setting_stall_timeout_desc, "timeout seconds stall таймаут")
+        add("screen_off_stalled", p, R.string.setting_screen_off_stalled, R.string.setting_screen_off_stalled_desc, "screen off keep wake гасить экран")
+        add("background_audio", p, R.string.setting_background_audio, keywords = "background sound audio фоновый звук")
+        add("sleep_timer", p, R.string.sleep_timer, keywords = "timer sleep shutdown pause таймер сна")
+
+        // Player -> Buttons & readouts
+        add("player_refresh_button", pButtons, R.string.setting_player_refresh_button, R.string.setting_player_refresh_button_desc, "refresh reload button обновить перезагрузить")
+        add("latency_label", pButtons, R.string.setting_latency_label, R.string.setting_latency_label_desc, "latency overlay indicator задержка индикатор")
+        add("fullscreen_battery_badge", pButtons, R.string.setting_fullscreen_battery_badge, R.string.setting_fullscreen_battery_badge_desc, "battery power percent батарея заряд")
+        add("show_chatters_count", pButtons, R.string.setting_show_chatters_count, R.string.setting_show_chatters_count_desc, "chatters viewers active активные чат")
+
+        // Player -> Gestures & mini-player
+        add("player_gestures", pGestures, R.string.setting_player_gestures, R.string.setting_player_gestures_desc, "brightness volume swipe gesture яркость громкость жесты")
+        add("player_vertical_gestures", pGestures, R.string.setting_player_vertical_gestures, R.string.setting_player_vertical_gestures_desc, "vertical portrait theatre brightness volume вертикальные жесты")
+        add("fullscreen_swipe_down", pGestures, R.string.setting_fullscreen_swipe_down_mode, keywords = "swipe down exit fullscreen свайп")
+        add("video_pinch_zoom", pGestures, R.string.setting_video_pinch_zoom, R.string.setting_video_pinch_zoom_desc, "pinch zoom pan зум щипок")
+        if (hasPip) {
+            add("auto_pip", pGestures, R.string.setting_auto_pip, R.string.setting_auto_pip_desc, "pip picture in picture картинка в картинке")
+        }
+        add("no_mini_player", pGestures, R.string.setting_no_mini_player, R.string.setting_no_mini_player_desc, "mini player minimize close мини-плеер")
+        add("mini_player_swipe_close", pGestures, R.string.setting_mini_player_swipe_close, R.string.setting_mini_player_swipe_close_desc, "swipe close mini player смахивание")
+
+        // Player -> Fullscreen & viewing
+        add("player_rotation_mode", pFullscreen, R.string.setting_player_rotation_mode, keywords = "rotation sensor orientation поворот ориентация")
+        add("draw_under_cutout", pFullscreen, R.string.setting_draw_under_cutout, R.string.setting_draw_under_cutout_desc, "cutout notch camera вырез чёлка")
+        add("fullscreen_scale_mode", pFullscreen, R.string.setting_fullscreen_scale_mode, keywords = "fit zoom fill scale масштаб")
+        add("theatre_mode", pFullscreen, R.string.setting_theatre_mode, R.string.setting_theatre_mode_desc, "theatre portrait театральный режим")
+        add("stream_feed", pFullscreen, R.string.setting_stream_feed, R.string.setting_stream_feed_desc, "feed vertical tiktok лента стримов")
+        add("hide_mature_warning", pFullscreen, R.string.setting_hide_mature_warning, R.string.setting_hide_mature_warning_desc, "mature 18+ nsfw возраст")
+
+        // Chat
+        add("landscape_chat_mode", chat, R.string.setting_landscape_chat_mode, keywords = "side chat overlay landscape hide chat скрыть чат")
+        add("chat_overlay_opacity", chat, R.string.setting_chat_overlay_opacity, keywords = "opacity alpha transparent overlay прозрачность чата")
+        add("chat_overlay_edge_margin", chat, R.string.setting_chat_overlay_edge_margin, keywords = "margin offset edge отступ чата")
+        add("chat_hide_bots", chat, R.string.chat_hide_bots, R.string.chat_hide_bots_subtitle, "bots botrix nightbot kickbot фильтр боты")
+        add("chat_hide_sub_notices", chat, R.string.chat_hide_sub_notices, R.string.chat_hide_sub_notices_subtitle, "subs gifts celebration подписки подарки скрыть")
+        add("chat_hide_redemptions", chat, R.string.chat_hide_redemptions, R.string.chat_hide_redemptions_subtitle, "rewards points redemptions награды баллы")
+        add("chat_hide_service_messages", chat, R.string.chat_hide_service_messages, R.string.chat_hide_service_messages_subtitle, "system info service служебные сообщения")
+        add("chat_highlight_words", chat, R.string.chat_highlight_words, R.string.chat_highlight_words_subtitle, "highlight keywords words подсветка слова триггеры")
+        if (hasPip) {
+            add("chat_link_pip", chat, R.string.setting_chat_link_pip, R.string.setting_chat_link_pip_desc, "pip link browser chat ссылка пип")
+        }
+        add("chat_no_link_disclaimer", chat, R.string.setting_chat_no_link_disclaimer, R.string.setting_chat_no_link_disclaimer_desc, "links disclaimer direct open ссылки без предупреждения")
+        add("chat_no_copy_toast", chat, R.string.setting_chat_no_copy_toast, R.string.setting_chat_no_copy_toast_desc, "copy toast clipboard копирование тост")
+        add("chat_reset_defaults", chat, R.string.chat_reset_defaults, R.string.chat_reset_defaults_desc, "reset chat defaults сброс чата")
+
+        // Appearance
+        add("app_language", a, R.string.setting_app_language, keywords = "language locale english russian язык")
+        add("app_font", a, R.string.setting_app_font, keywords = "font typeface шрифт")
+        add("material_you_theme", a, R.string.setting_material_you_theme, keywords = "theme color material you тема палитра")
+        if (prefs.systemPaletteEnabled) {
+            add("color_palette", a, R.string.setting_color_palette, keywords = "palette accent seed цвет акцент")
+        }
+        add("app_icon", a, R.string.setting_app_icon, keywords = "icon launcher значок иконка")
+        add("startup_screen", a, R.string.setting_startup_screen, R.string.setting_startup_screen_desc, "startup launch tab home following начальный экран")
+
+        // Notifications
+        add("live_notifications", notif, R.string.setting_live_notifications, R.string.setting_live_notifications_desc, "live alerts push уведомления эфиров")
+        add("live_notifications_interval", notif, R.string.setting_live_notifications_interval, keywords = "poll interval minutes 5m интервал эфиров")
+        add("live_notifications_muted", notif, R.string.setting_live_notifications_muted, keywords = "muted channels silence заглушенные каналы")
+        add("live_notifications_check_now", notif, R.string.setting_live_notifications_check_now, R.string.setting_live_notifications_check_now_desc, "check now live проверить сейчас")
+
+        // Third Party
+        add("blerp", tp, R.string.blerp_title, R.string.blerp_desc, "blerp sounds extension звуки")
+
+        // App
+        add("switch_to_tv_ui", app, R.string.switch_to_tv_ui, keywords = "android tv leanback тв интерфейс")
+        add("open_supported_links", app, R.string.setting_open_supported_links, R.string.setting_open_supported_links_desc, "app links deep links default ссылки по умолчанию")
+        add("auto_update", app, R.string.setting_auto_update, R.string.setting_auto_update_desc, "update ota автообновление")
+        add("update_notify", app, R.string.setting_update_notify, R.string.setting_update_notify_desc, "update notifications уведомления обновлений")
+        add("update_check_interval", app, R.string.setting_update_check_interval, keywords = "update interval hours интервал")
+        add("update_channel", app, R.string.setting_update_channel, keywords = "stable beta channel канал обновлений")
+        add("check_update", app, R.string.check_update, keywords = "check updates проверить обновления")
+        add("whats_new", app, R.string.setting_whats_new, keywords = "changelog release notes что нового")
+        add("privacy_policy", app, R.string.privacy_policy, keywords = "privacy конфиденциальность")
+        add("support_developer", app, R.string.support_developer, keywords = "boosty donate support поддержать")
+        add("about", app, R.string.setting_about, keywords = "version info about о приложении")
+
+        // Advanced
+        add("kick_webview", adv, R.string.settings_kick_webview, R.string.settings_kick_webview_desc, "webview browser cookies kick")
+        add("trusted_domains", adv, R.string.settings_trusted_domains, keywords = "domains preview links домены")
+        add("clear_cache", adv, R.string.settings_clear_cache, R.string.settings_clear_cache_desc, "cache storage очистить кэш")
+        add("clear_blerp_auth", adv, R.string.settings_clear_blerp_auth, R.string.settings_clear_blerp_auth_desc, "blerp auth logout")
+        add("proxy", "proxy", R.string.settings_proxy, keywords = "proxy socks5 http host port прокси")
+        add("diagnostics", "diagnostics", R.string.settings_diagnostics, R.string.settings_diagnostics_desc, "logs crash backup export import config диагностика логи резервная копия")
+        add("diag_export_config", "diagnostics", R.string.diag_export_config, keywords = "backup export json экспорт настроек")
+        add("diag_import_config", "diagnostics", R.string.diag_import_config, keywords = "restore import json импорт настроек")
+
+        if (BuildConfig.DEBUG) {
+            items.add(
+                SettingsSearchItem(
+                    id = "developer",
+                    categoryKey = "developer",
+                    title = "Developer",
+                    subtitle = "Mock data mode & debug tools",
+                    keywords = "debug mock developer разработчик"
+                )
+            )
+        }
+        return items
     }
     
     /**
      * Hides the settings panel.
      */
     fun hideSettingsPanel() {
+        detailSheetStack.toList().asReversed().forEach { it.dialog.dismiss() }
+        detailSheetStack.clear()
         currentDialog?.dismiss()
-        detailDialog?.dismiss()
         isSettingsVisible = false
     }
     
     // === Category Detail Screens ===
     
     private fun showPlayerSettings() {
-        showDetailSheet(activity.getString(R.string.settings_category_player)) { container ->
+        showDetailSheet(
+            activity.getString(R.string.settings_category_player),
+            categoryKey = SettingsNewBadgePolicy.CATEGORY_PLAYER,
+            markSubcategoriesOnDismiss = false
+        ) { container ->
             populatePlayerSettings(container)
         }
     }
 
     private fun populatePlayerSettings(container: LinearLayout) {
-            // Quality Setting
-            addSettingItem(container, R.drawable.ic_hd, 
-                activity.getString(R.string.setting_mobile_quality),
-                getQualityLimitValue()) {
-                showQualityLimitDialog()
+        // Section: Quality on start
+        addDetailSectionHeader(container, activity.getString(R.string.settings_section_quality_on_start))
+
+        addSettingItem(container, R.drawable.ic_hd,
+            activity.getString(R.string.setting_mobile_quality),
+            getQualityLimitValue()) {
+            showQualityLimitDialog()
+        }
+
+        addSettingItem(container, R.drawable.ic_hd,
+            activity.getString(R.string.setting_default_quality_wifi),
+            getNetworkQualityLabel(prefs.defaultQualityWifi),
+            newBadgeKey = SettingsNewBadgePolicy.FEATURE_DEFAULT_QUALITY_NETWORK) {
+            showNetworkDefaultQualityDialog(isCellular = false)
+        }
+
+        addSettingItem(container, R.drawable.ic_hd,
+            activity.getString(R.string.setting_default_quality_cellular),
+            getNetworkQualityLabel(prefs.defaultQualityCellular),
+            newBadgeKey = SettingsNewBadgePolicy.FEATURE_DEFAULT_QUALITY_NETWORK) {
+            showNetworkDefaultQualityDialog(isCellular = true)
+        }
+
+        addToggleSetting(container, R.drawable.ic_settings,
+            activity.getString(R.string.setting_dynamic_quality),
+            activity.getString(R.string.dynamic_quality_desc),
+            prefs.dynamicQualityEnabled) { isEnabled ->
+            prefs.dynamicQualityEnabled = isEnabled
+        }
+
+        // Section: Playback
+        addDetailSectionHeader(container, activity.getString(R.string.settings_section_playback))
+
+        addToggleSetting(container, R.drawable.ic_timer,
+            activity.getString(R.string.setting_normal_latency),
+            activity.getString(R.string.setting_normal_latency_desc),
+            prefs.normalLatencyEnabled,
+            newBadgeKey = SettingsNewBadgePolicy.FEATURE_NORMAL_LATENCY) { isEnabled ->
+            prefs.normalLatencyEnabled = isEnabled
+            activity.playerManager.applyNormalLatencySetting()
+        }
+
+        addToggleSetting(container, R.drawable.ic_refresh,
+            activity.getString(R.string.setting_auto_reload_stall),
+            activity.getString(R.string.setting_auto_reload_stall_desc),
+            prefs.autoReloadOnStallEnabled,
+            newBadgeKey = SettingsNewBadgePolicy.FEATURE_AUTO_RELOAD_STALL) { isEnabled ->
+            prefs.autoReloadOnStallEnabled = isEnabled
+            activity.playerManager.autoReloadOnStallEnabled = isEnabled
+            activity.playerManager.onStallSettingsChanged()
+        }
+
+        addSettingItem(container, R.drawable.ic_timer,
+            activity.getString(R.string.setting_stall_timeout),
+            activity.getString(R.string.stall_timeout_seconds_value, prefs.stallTimeoutSeconds)) {
+            showStallTimeoutDialog()
+        }
+
+        addToggleSetting(container, R.drawable.ic_battery_saver,
+            activity.getString(R.string.setting_screen_off_stalled),
+            activity.getString(R.string.setting_screen_off_stalled_desc),
+            prefs.screenOffWhenStalledEnabled,
+            newBadgeKey = SettingsNewBadgePolicy.FEATURE_SCREEN_OFF_STALLED) { isEnabled ->
+            prefs.screenOffWhenStalledEnabled = isEnabled
+            activity.playerManager.screenOffWhenStalledEnabled = isEnabled
+            activity.playerManager.onStallSettingsChanged()
+        }
+
+        addToggleSetting(container, R.drawable.ic_headphones,
+            activity.getString(R.string.setting_background_audio),
+            if (prefs.backgroundAudioEnabled) activity.getString(R.string.on) else activity.getString(R.string.off),
+            prefs.backgroundAudioEnabled) { isEnabled ->
+            prefs.backgroundAudioEnabled = isEnabled
+        }
+
+        addSettingItem(container, R.drawable.ic_timer,
+            activity.getString(R.string.sleep_timer),
+            getSleepTimerSummaryValue()) {
+            activity.sleepTimerManager.showTimerDialog {
+                refreshTopDetailSheet()
             }
-            
-            // Dynamic Quality Toggle
-            addToggleSetting(container, R.drawable.ic_settings,
-                activity.getString(R.string.setting_dynamic_quality),
-                activity.getString(R.string.dynamic_quality_desc),
-                prefs.dynamicQualityEnabled) { isEnabled ->
-                prefs.dynamicQualityEnabled = isEnabled
-            }
-            
-            // Background Audio Toggle
-            addToggleSetting(container, R.drawable.ic_headphones,
-                activity.getString(R.string.setting_background_audio),
-                if (prefs.backgroundAudioEnabled) activity.getString(R.string.on) else activity.getString(R.string.off),
-                prefs.backgroundAudioEnabled) { isEnabled ->
-                prefs.backgroundAudioEnabled = isEnabled
+        }
+
+        // Section: Sub-pages (ReTwitch-style drill-down sections)
+        addDetailSectionHeader(container, activity.getString(R.string.settings_section_more))
+
+        addSettingItem(
+            container,
+            R.drawable.ic_refresh,
+            activity.getString(R.string.settings_sub_player_buttons),
+            activity.getString(R.string.settings_sub_player_buttons_desc),
+            showNewBadge = isCategoryNew(SettingsNewBadgePolicy.SUBCATEGORY_PLAYER_BUTTONS)
+        ) {
+            showPlayerButtonsSettings()
+        }
+
+        addSettingItem(
+            container,
+            R.drawable.ic_brightness,
+            activity.getString(R.string.settings_sub_player_gestures),
+            activity.getString(R.string.settings_sub_player_gestures_desc),
+            showNewBadge = isCategoryNew(SettingsNewBadgePolicy.SUBCATEGORY_PLAYER_GESTURES)
+        ) {
+            showPlayerGesturesSettings()
+        }
+
+        addSettingItem(
+            container,
+            R.drawable.ic_fullscreen,
+            activity.getString(R.string.settings_sub_player_fullscreen),
+            activity.getString(R.string.settings_sub_player_fullscreen_desc),
+            showNewBadge = isCategoryNew(SettingsNewBadgePolicy.SUBCATEGORY_PLAYER_FULLSCREEN)
+        ) {
+            showPlayerFullscreenSettings()
+        }
+    }
+
+    private fun showPlayerButtonsSettings() {
+        showDetailSheet(
+            activity.getString(R.string.settings_sub_player_buttons),
+            categoryKey = SettingsNewBadgePolicy.SUBCATEGORY_PLAYER_BUTTONS
+        ) { container ->
+            addDetailSectionHeader(container, activity.getString(R.string.settings_section_player_buttons))
+
+            addToggleSetting(container, R.drawable.ic_refresh,
+                activity.getString(R.string.setting_player_refresh_button),
+                activity.getString(R.string.setting_player_refresh_button_desc),
+                prefs.playerRefreshButtonEnabled,
+                newBadgeKey = SettingsNewBadgePolicy.FEATURE_PLAYER_REFRESH_BUTTON) { isEnabled ->
+                prefs.playerRefreshButtonEnabled = isEnabled
+                activity.overlayControlManager.updateRefreshButtonUi()
             }
 
-            // Sleep Timer
-            addSettingItem(container, R.drawable.ic_timer,
-                activity.getString(R.string.sleep_timer),
-                getSleepTimerSummaryValue()) {
-                activity.sleepTimerManager.showTimerDialog {
-                    refreshPlayerSettingsSheet()
+            addDetailSectionHeader(container, activity.getString(R.string.settings_section_player_readouts))
+
+            addToggleSetting(container, R.drawable.ic_timer,
+                activity.getString(R.string.setting_latency_label),
+                activity.getString(R.string.setting_latency_label_desc),
+                prefs.latencyLabelEnabled,
+                newBadgeKey = SettingsNewBadgePolicy.FEATURE_LATENCY_LABEL) { isEnabled ->
+                prefs.latencyLabelEnabled = isEnabled
+                activity.playbackStatusManager.onLatencyLabelSettingChanged(isEnabled)
+            }
+
+            addToggleSetting(container, R.drawable.ic_battery_saver,
+                activity.getString(R.string.setting_fullscreen_battery_badge),
+                activity.getString(R.string.setting_fullscreen_battery_badge_desc),
+                prefs.fullscreenBatteryBadgeEnabled,
+                newBadgeKey = SettingsNewBadgePolicy.FEATURE_FULLSCREEN_BATTERY_BADGE) { isEnabled ->
+                prefs.fullscreenBatteryBadgeEnabled = isEnabled
+                activity.broadcastManager.updateBatteryLabelUi()
+            }
+
+            addToggleSetting(container, R.drawable.ic_people,
+                activity.getString(R.string.setting_show_chatters_count),
+                activity.getString(R.string.setting_show_chatters_count_desc),
+                prefs.showChattersCountEnabled,
+                newBadgeKey = SettingsNewBadgePolicy.FEATURE_SHOW_CHATTERS_COUNT) { isEnabled ->
+                prefs.showChattersCountEnabled = isEnabled
+                activity.viewerCountManager.refreshLiveViewerCountDisplay()
+            }
+        }
+    }
+
+    private fun showPlayerGesturesSettings() {
+        showDetailSheet(
+            activity.getString(R.string.settings_sub_player_gestures),
+            categoryKey = SettingsNewBadgePolicy.SUBCATEGORY_PLAYER_GESTURES
+        ) { container ->
+            addDetailSectionHeader(container, activity.getString(R.string.settings_section_gestures))
+
+            addToggleSetting(container, R.drawable.ic_brightness,
+                activity.getString(R.string.setting_player_gestures),
+                activity.getString(R.string.setting_player_gestures_desc),
+                prefs.playerGesturesEnabled,
+                newBadgeKey = SettingsNewBadgePolicy.FEATURE_PLAYER_GESTURES) { isEnabled ->
+                prefs.playerGesturesEnabled = isEnabled
+                if (!isEnabled) {
+                    activity.playerGestureManager.cancelGestureFeedback()
+                    activity.playerGestureManager.restoreWindowBrightness()
                 }
             }
 
-            // Picture-in-Picture (Auto PiP on Home) Toggle
+            addToggleSetting(container, R.drawable.ic_brightness,
+                activity.getString(R.string.setting_player_vertical_gestures),
+                activity.getString(R.string.setting_player_vertical_gestures_desc),
+                prefs.playerVerticalGesturesEnabled,
+                newBadgeKey = SettingsNewBadgePolicy.FEATURE_PLAYER_GESTURES) { isEnabled ->
+                prefs.playerVerticalGesturesEnabled = isEnabled
+                if (!isEnabled) {
+                    activity.playerGestureManager.cancelGestureFeedback()
+                    activity.playerGestureManager.restoreWindowBrightness()
+                }
+            }
+
+            addSettingItem(container, R.drawable.ic_fullscreen,
+                activity.getString(R.string.setting_fullscreen_swipe_down_mode),
+                getFullscreenSwipeDownModeValue()) {
+                showFullscreenSwipeDownModeDialog()
+            }
+
+            addToggleSetting(container, R.drawable.ic_video_scale,
+                activity.getString(R.string.setting_video_pinch_zoom),
+                activity.getString(R.string.setting_video_pinch_zoom_desc),
+                prefs.videoPinchToZoomEnabled) { isEnabled ->
+                prefs.videoPinchToZoomEnabled = isEnabled
+                if (!isEnabled) {
+                    activity.videoZoomController.resetZoom(animate = false)
+                }
+            }
+
+            addDetailSectionHeader(container, activity.getString(R.string.settings_section_mini_player_pip))
+
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
                 activity.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
             ) {
@@ -262,46 +872,42 @@ class SettingsPanelManager(
                 }
             }
 
-            // Vertical Stream Feed Toggle (Default OFF)
-            addToggleSetting(container, R.drawable.ic_browse,
-                activity.getString(R.string.setting_stream_feed),
-                activity.getString(R.string.setting_stream_feed_desc),
-                prefs.streamFeedEnabled) { isEnabled ->
-                prefs.streamFeedEnabled = isEnabled
+            addToggleSetting(container, R.drawable.ic_close,
+                activity.getString(R.string.setting_no_mini_player),
+                activity.getString(R.string.setting_no_mini_player_desc),
+                prefs.noMiniPlayerEnabled,
+                newBadgeKey = SettingsNewBadgePolicy.FEATURE_NO_MINI_PLAYER) { isEnabled ->
+                prefs.noMiniPlayerEnabled = isEnabled
+                if (isEnabled && activity.miniPlayerManager.isMiniPlayerMode) {
+                    activity.miniPlayerManager.closeMiniPlayer()
+                    activity.handleMiniPlayerClosedCleanup()
+                }
             }
 
-            // Theatre Mode Toggle
-            addToggleSetting(container, R.drawable.ic_theatre_mode,
-                activity.getString(R.string.setting_theatre_mode),
-                activity.getString(R.string.setting_theatre_mode_desc),
-                prefs.theatreModeEnabled) { isEnabled ->
-                prefs.theatreModeEnabled = isEnabled
-                activity.fullscreenToggleManager.onTheatreModeSettingChanged(isEnabled)
+            addToggleSetting(container, R.drawable.ic_pip,
+                activity.getString(R.string.setting_mini_player_swipe_close),
+                activity.getString(R.string.setting_mini_player_swipe_close_desc),
+                prefs.miniPlayerSwipeToCloseEnabled,
+                newBadgeKey = SettingsNewBadgePolicy.FEATURE_MINI_PLAYER_SWIPE_CLOSE) { isEnabled ->
+                prefs.miniPlayerSwipeToCloseEnabled = isEnabled
+                activity.miniPlayerManager.swipeToCloseEnabled = isEnabled
             }
+        }
+    }
 
-            // Hide 18+ Mature Content Warning Toggle
-            addToggleSetting(container, R.drawable.ic_visibility,
-                activity.getString(R.string.setting_hide_mature_warning),
-                activity.getString(R.string.setting_hide_mature_warning_desc),
-                prefs.hideMatureWarning) { isEnabled ->
-                prefs.hideMatureWarning = isEnabled
-            }
+    private fun showPlayerFullscreenSettings() {
+        showDetailSheet(
+            activity.getString(R.string.settings_sub_player_fullscreen),
+            categoryKey = SettingsNewBadgePolicy.SUBCATEGORY_PLAYER_FULLSCREEN
+        ) { container ->
+            addDetailSectionHeader(container, activity.getString(R.string.settings_section_fullscreen_display))
 
-            // Player Screen Rotation Mode
             addSettingItem(container, R.drawable.ic_fullscreen,
                 activity.getString(R.string.setting_player_rotation_mode),
                 getPlayerRotationModeValue()) {
                 showPlayerRotationModeDialog()
             }
 
-            // Fullscreen Swipe-Down Exit Mode
-            addSettingItem(container, R.drawable.ic_fullscreen,
-                activity.getString(R.string.setting_fullscreen_swipe_down_mode),
-                getFullscreenSwipeDownModeValue()) {
-                showFullscreenSwipeDownModeDialog()
-            }
-
-            // Draw Under Camera Cutout Toggle
             addToggleSetting(container, R.drawable.ic_fullscreen,
                 activity.getString(R.string.setting_draw_under_cutout),
                 activity.getString(R.string.setting_draw_under_cutout_desc),
@@ -310,69 +916,180 @@ class SettingsPanelManager(
                 activity.fullscreenToggleManager.applyDisplayCutoutMode()
             }
 
-            // Fullscreen Video Scaling Mode
             addSettingItem(container, R.drawable.ic_video_scale,
                 activity.getString(R.string.setting_fullscreen_scale_mode),
                 getFullscreenScaleModeValue()) {
                 showFullscreenScaleModeDialog()
             }
 
-            // Free Video Pinch-to-Zoom & Pan Toggle
-            addToggleSetting(container, R.drawable.ic_video_scale,
-                activity.getString(R.string.setting_video_pinch_zoom),
-                activity.getString(R.string.setting_video_pinch_zoom_desc),
-                prefs.videoPinchToZoomEnabled) { isEnabled ->
-                prefs.videoPinchToZoomEnabled = isEnabled
-                if (!isEnabled) {
-                    activity.videoZoomController.resetZoom(animate = false)
-                }
+            addToggleSetting(container, R.drawable.ic_theatre_mode,
+                activity.getString(R.string.setting_theatre_mode),
+                activity.getString(R.string.setting_theatre_mode_desc),
+                prefs.theatreModeEnabled) { isEnabled ->
+                prefs.theatreModeEnabled = isEnabled
+                activity.fullscreenToggleManager.onTheatreModeSettingChanged(isEnabled)
             }
 
-            // Landscape Chat Layout (Side-by-side vs Transparent Overlay)
-            addSettingItem(container, R.drawable.ic_chat,
-                activity.getString(R.string.setting_landscape_chat_mode),
-                getLandscapeChatModeValue()) {
-                showLandscapeChatModeDialog()
+            addDetailSectionHeader(container, activity.getString(R.string.settings_section_feed_content))
+
+            addToggleSetting(container, R.drawable.ic_browse,
+                activity.getString(R.string.setting_stream_feed),
+                activity.getString(R.string.setting_stream_feed_desc),
+                prefs.streamFeedEnabled) { isEnabled ->
+                prefs.streamFeedEnabled = isEnabled
             }
 
-            // Overlay Background Opacity
-            val overlayOpacity = prefs.chatOverlayOpacityPercent.coerceIn(
-                AppPreferences.CHAT_OVERLAY_OPACITY_MIN,
-                AppPreferences.CHAT_OVERLAY_OPACITY_MAX
-            )
-            addSettingItem(container, R.drawable.ic_visibility,
-                activity.getString(R.string.setting_chat_overlay_opacity),
-                "${overlayOpacity}%") {
-                showChatOverlayOpacityDialog()
+            addToggleSetting(container, R.drawable.ic_visibility,
+                activity.getString(R.string.setting_hide_mature_warning),
+                activity.getString(R.string.setting_hide_mature_warning_desc),
+                prefs.hideMatureWarning) { isEnabled ->
+                prefs.hideMatureWarning = isEnabled
             }
-
-            // Chat Edge Offset
-            val edgeMargin = prefs.chatOverlayEdgeMarginPercent.coerceIn(
-                AppPreferences.CHAT_OVERLAY_EDGE_MARGIN_MIN,
-                AppPreferences.CHAT_OVERLAY_EDGE_MARGIN_MAX
-            )
-            addSettingItem(container, R.drawable.ic_fullscreen,
-                activity.getString(R.string.setting_chat_overlay_edge_margin),
-                "${edgeMargin}%") {
-                showChatOverlayEdgeMarginDialog()
-            }
-
-            // Reset Chat to Defaults
-            addSettingItem(container, R.drawable.ic_restore,
-                activity.getString(R.string.chat_reset_defaults),
-                activity.getString(R.string.chat_reset_defaults_desc)) {
-                showResetChatDefaultsDialog()
-            }
+        }
     }
 
-    private fun refreshPlayerSettingsSheet() {
-        val dialog = detailDialog ?: return
-        val root = detailSheetView ?: return
-        val container = detailContainerView ?: return
-        applyDetailSheetTheme(dialog, root)
-        container.removeAllViews()
-        populatePlayerSettings(container)
-        activity.currentAppTypeface?.let { FontManager.applyToView(root, it) }
+    private fun showChatSettings() {
+        showDetailSheet(
+            activity.getString(R.string.settings_category_chat),
+            categoryKey = SettingsNewBadgePolicy.CATEGORY_CHAT
+        ) { container ->
+            populateChatSettings(container)
+        }
+    }
+
+    private fun populateChatSettings(container: LinearLayout) {
+        addDetailSectionHeader(container, activity.getString(R.string.settings_section_chat_overlay))
+
+        addSettingItem(container, R.drawable.ic_chat,
+            activity.getString(R.string.setting_landscape_chat_mode),
+            getLandscapeChatModeValue()) {
+            showLandscapeChatModeDialog()
+        }
+
+        val overlayOpacity = prefs.chatOverlayOpacityPercent.coerceIn(
+            AppPreferences.CHAT_OVERLAY_OPACITY_MIN,
+            AppPreferences.CHAT_OVERLAY_OPACITY_MAX
+        )
+        addSettingItem(container, R.drawable.ic_visibility,
+            activity.getString(R.string.setting_chat_overlay_opacity),
+            "${overlayOpacity}%") {
+            showChatOverlayOpacityDialog()
+        }
+
+        val edgeMargin = prefs.chatOverlayEdgeMarginPercent.coerceIn(
+            AppPreferences.CHAT_OVERLAY_EDGE_MARGIN_MIN,
+            AppPreferences.CHAT_OVERLAY_EDGE_MARGIN_MAX
+        )
+        addSettingItem(container, R.drawable.ic_fullscreen,
+            activity.getString(R.string.setting_chat_overlay_edge_margin),
+            "${edgeMargin}%") {
+            showChatOverlayEdgeMarginDialog()
+        }
+
+        addDetailSectionHeader(container, activity.getString(R.string.settings_section_chat_filters))
+
+        addToggleSetting(container, R.drawable.ic_block,
+            activity.getString(R.string.chat_hide_bots),
+            activity.getString(R.string.chat_hide_bots_subtitle),
+            prefs.chatHideBotsEnabled,
+            newBadgeKey = SettingsNewBadgePolicy.FEATURE_CHAT_NOISE_FILTERS) { isEnabled ->
+            prefs.chatHideBotsEnabled = isEnabled
+            markFeatureSeen(SettingsNewBadgePolicy.FEATURE_CHAT_NOISE_FILTERS)
+            activity.chatUiManager.refreshBlacklistCache()
+        }
+
+        addToggleSetting(container, R.drawable.ic_gift,
+            activity.getString(R.string.chat_hide_sub_notices),
+            activity.getString(R.string.chat_hide_sub_notices_subtitle),
+            prefs.chatHideSubNoticesEnabled,
+            newBadgeKey = SettingsNewBadgePolicy.FEATURE_CHAT_NOISE_FILTERS) { isEnabled ->
+            prefs.chatHideSubNoticesEnabled = isEnabled
+            markFeatureSeen(SettingsNewBadgePolicy.FEATURE_CHAT_NOISE_FILTERS)
+            activity.chatUiManager.refreshBlacklistCache()
+        }
+
+        addToggleSetting(container, R.drawable.ic_star,
+            activity.getString(R.string.chat_hide_redemptions),
+            activity.getString(R.string.chat_hide_redemptions_subtitle),
+            prefs.chatHideRedemptionsEnabled,
+            newBadgeKey = SettingsNewBadgePolicy.FEATURE_CHAT_NOISE_FILTERS) { isEnabled ->
+            prefs.chatHideRedemptionsEnabled = isEnabled
+            markFeatureSeen(SettingsNewBadgePolicy.FEATURE_CHAT_NOISE_FILTERS)
+            activity.chatUiManager.refreshBlacklistCache()
+        }
+
+        addToggleSetting(container, R.drawable.ic_info,
+            activity.getString(R.string.chat_hide_service_messages),
+            activity.getString(R.string.chat_hide_service_messages_subtitle),
+            prefs.chatHideServiceMessagesEnabled,
+            newBadgeKey = SettingsNewBadgePolicy.FEATURE_CHAT_NOISE_FILTERS) { isEnabled ->
+            prefs.chatHideServiceMessagesEnabled = isEnabled
+            markFeatureSeen(SettingsNewBadgePolicy.FEATURE_CHAT_NOISE_FILTERS)
+            activity.chatUiManager.refreshBlacklistCache()
+        }
+
+        addDetailSectionHeader(container, activity.getString(R.string.settings_section_chat_highlights_links))
+
+        val highlightWordsCount = ChatNoiseFilterPolicy.parseHighlightWords(prefs.chatHighlightWords).size
+        addSettingItem(container, R.drawable.ic_sparkle,
+            activity.getString(R.string.chat_highlight_words),
+            if (highlightWordsCount > 0) highlightWordsCount.toString() else activity.getString(R.string.off),
+            newBadgeKey = SettingsNewBadgePolicy.FEATURE_CHAT_HIGHLIGHT_WORDS) {
+            markFeatureSeen(SettingsNewBadgePolicy.FEATURE_CHAT_HIGHLIGHT_WORDS)
+            showHighlightWordsDialog()
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            activity.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+        ) {
+            addToggleSetting(container, R.drawable.ic_pip,
+                activity.getString(R.string.setting_chat_link_pip),
+                activity.getString(R.string.setting_chat_link_pip_desc),
+                prefs.chatLinkPipEnabled,
+                newBadgeKey = SettingsNewBadgePolicy.FEATURE_CHAT_LINK_QOL) { isEnabled ->
+                prefs.chatLinkPipEnabled = isEnabled
+                markFeatureSeen(SettingsNewBadgePolicy.FEATURE_CHAT_LINK_QOL)
+            }
+        }
+
+        addToggleSetting(container, R.drawable.ic_link,
+            activity.getString(R.string.setting_chat_no_link_disclaimer),
+            activity.getString(R.string.setting_chat_no_link_disclaimer_desc),
+            prefs.chatNoLinkDisclaimerEnabled,
+            newBadgeKey = SettingsNewBadgePolicy.FEATURE_CHAT_LINK_QOL) { isEnabled ->
+            prefs.chatNoLinkDisclaimerEnabled = isEnabled
+            markFeatureSeen(SettingsNewBadgePolicy.FEATURE_CHAT_LINK_QOL)
+        }
+
+        addToggleSetting(container, R.drawable.ic_copy,
+            activity.getString(R.string.setting_chat_no_copy_toast),
+            activity.getString(R.string.setting_chat_no_copy_toast_desc),
+            prefs.chatNoCopyToastEnabled,
+            newBadgeKey = SettingsNewBadgePolicy.FEATURE_CHAT_LINK_QOL) { isEnabled ->
+            prefs.chatNoCopyToastEnabled = isEnabled
+            markFeatureSeen(SettingsNewBadgePolicy.FEATURE_CHAT_LINK_QOL)
+        }
+
+        addDetailSectionHeader(container, activity.getString(R.string.settings_section_reset))
+
+        addSettingItem(container, R.drawable.ic_restore,
+            activity.getString(R.string.chat_reset_defaults),
+            activity.getString(R.string.chat_reset_defaults_desc)) {
+            showResetChatDefaultsDialog()
+        }
+    }
+
+    private fun refreshTopDetailSheet() {
+        val entry = detailSheetStack.lastOrNull() ?: return
+        applyDetailSheetTheme(entry.dialog, entry.root)
+        entry.container.removeAllViews()
+        entry.populate(entry.container)
+        applyDetailSheetTheme(entry.dialog, entry.root)
+        activity.currentAppTypeface?.let { FontManager.applyToView(entry.root, it) }
+    }
+
+    private fun dismissTopDetailSheet() {
+        detailSheetStack.lastOrNull()?.dialog?.dismiss()
     }
 
     private fun getSleepTimerSummaryValue(): String {
@@ -423,17 +1140,21 @@ class SettingsPanelManager(
         ) { mode ->
             prefs.transparentChatOverlayEnabled = (mode == "overlay")
             activity.fullscreenToggleManager.onTransparentChatOverlaySettingChanged()
-            refreshPlayerSettingsSheet()
         }
     }
     
     private fun showAppearanceSettings() {
-        showDetailSheet(activity.getString(R.string.settings_category_appearance)) { container ->
+        showDetailSheet(
+            activity.getString(R.string.settings_category_appearance),
+            categoryKey = SettingsNewBadgePolicy.CATEGORY_APPEARANCE
+        ) { container ->
             populateAppearanceSettings(container)
         }
     }
 
     private fun populateAppearanceSettings(container: LinearLayout) {
+        addDetailSectionHeader(container, activity.getString(R.string.settings_section_theme_visuals))
+
         // App Language
         addSettingItem(container, R.drawable.ic_language,
             activity.getString(R.string.setting_app_language),
@@ -465,7 +1186,7 @@ class SettingsPanelManager(
             ThemeEngine.invalidateCache()
             activity.applyThemeLive()
             dev.xacnio.kciktv.shared.ui.theme.AppIconManager.syncWithPreferences(activity, prefs)
-            refreshAppearanceSheet()
+            refreshTopDetailSheet()
             applyCategoriesSheetTheme()
         }
 
@@ -481,7 +1202,7 @@ class SettingsPanelManager(
                     ThemeEngine.invalidateCache()
                     activity.applyThemeLive()
                     dev.xacnio.kciktv.shared.ui.theme.AppIconManager.syncWithPreferences(activity, prefs)
-                    refreshAppearanceSheet()
+                    refreshTopDetailSheet()
                     applyCategoriesSheetTheme()
                 }
             }
@@ -495,6 +1216,77 @@ class SettingsPanelManager(
             getAppIconLabel(prefs.appIconMode)
         ) {
             showAppIconDialog()
+        }
+
+        addDetailSectionHeader(container, activity.getString(R.string.settings_section_navigation))
+
+        // Startup Screen
+        addSettingItem(
+            container,
+            R.drawable.ic_home,
+            activity.getString(R.string.setting_startup_screen),
+            getStartupScreenLabel(
+                StartupScreenPolicy.effectiveScreen(prefs.startupScreen, prefs.streamFeedEnabled)
+            ),
+            newBadgeKey = SettingsNewBadgePolicy.FEATURE_STARTUP_SCREEN
+        ) {
+            showStartupScreenDialog()
+        }
+    }
+
+    private fun getStartupScreenLabel(screenKey: String): String = when (StartupScreenPolicy.normalize(screenKey)) {
+        StartupScreenPolicy.SCREEN_FOLLOWING -> activity.getString(R.string.startup_screen_following)
+        StartupScreenPolicy.SCREEN_BROWSE -> activity.getString(R.string.startup_screen_browse)
+        StartupScreenPolicy.SCREEN_BROWSE_CATEGORIES -> activity.getString(R.string.startup_screen_browse_categories)
+        StartupScreenPolicy.SCREEN_BROWSE_CLIPS -> activity.getString(R.string.startup_screen_browse_clips)
+        StartupScreenPolicy.SCREEN_FEED -> activity.getString(R.string.startup_screen_feed)
+        else -> activity.getString(R.string.startup_screen_home)
+    }
+
+    private fun showStartupScreenDialog() {
+        val options = StartupScreenPolicy.availableScreens(prefs.streamFeedEnabled).map { key ->
+            when (key) {
+                StartupScreenPolicy.SCREEN_FOLLOWING -> Triple(
+                    key,
+                    R.string.startup_screen_following,
+                    R.string.startup_screen_following_desc
+                )
+                StartupScreenPolicy.SCREEN_BROWSE -> Triple(
+                    key,
+                    R.string.startup_screen_browse,
+                    R.string.startup_screen_browse_desc
+                )
+                StartupScreenPolicy.SCREEN_BROWSE_CATEGORIES -> Triple(
+                    key,
+                    R.string.startup_screen_browse_categories,
+                    R.string.startup_screen_browse_categories_desc
+                )
+                StartupScreenPolicy.SCREEN_BROWSE_CLIPS -> Triple(
+                    key,
+                    R.string.startup_screen_browse_clips,
+                    R.string.startup_screen_browse_clips_desc
+                )
+                StartupScreenPolicy.SCREEN_FEED -> Triple(
+                    key,
+                    R.string.startup_screen_feed,
+                    R.string.startup_screen_feed_desc
+                )
+                else -> Triple(
+                    StartupScreenPolicy.SCREEN_HOME,
+                    R.string.startup_screen_home,
+                    R.string.startup_screen_home_desc
+                )
+            }
+        }
+        val currentScreen = StartupScreenPolicy.effectiveScreen(prefs.startupScreen, prefs.streamFeedEnabled)
+        showModeSelectionDialog(
+            titleRes = R.string.setting_startup_screen,
+            introRes = R.string.setting_startup_screen_desc,
+            options = options,
+            currentMode = currentScreen,
+            onAfterSelect = { refreshTopDetailSheet() }
+        ) { selectedScreen ->
+            prefs.startupScreen = selectedScreen
         }
     }
 
@@ -540,7 +1332,7 @@ class SettingsPanelManager(
                 prefs.appIconMode = selectedMode
                 dev.xacnio.kciktv.shared.ui.theme.AppIconManager.syncWithPreferences(activity, prefs)
                 d.dismiss()
-                refreshAppearanceSheet()
+                refreshTopDetailSheet()
                 Toast.makeText(activity, R.string.app_icon_updated_toast, Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton(R.string.cancel, null)
@@ -549,18 +1341,82 @@ class SettingsPanelManager(
         dialog.show()
     }
 
-    private fun refreshAppearanceSheet() {
-        val dialog = detailDialog ?: return
-        val root = detailSheetView ?: return
-        val container = detailContainerView ?: return
-        applyDetailSheetTheme(dialog, root)
-        container.removeAllViews()
-        populateAppearanceSettings(container)
-        activity.currentAppTypeface?.let { FontManager.applyToView(root, it) }
+    private fun showNotificationsSettings() {
+        showDetailSheet(
+            activity.getString(R.string.settings_category_notifications),
+            categoryKey = SettingsNewBadgePolicy.CATEGORY_NOTIFICATIONS
+        ) { container ->
+            populateNotificationsSettings(container)
+        }
+    }
+
+    private fun populateNotificationsSettings(container: LinearLayout) {
+        addDetailSectionHeader(container, activity.getString(R.string.settings_section_live_notifications))
+
+        addToggleSetting(container, R.drawable.ic_notifications,
+            activity.getString(R.string.setting_live_notifications),
+            activity.getString(R.string.setting_live_notifications_desc),
+            prefs.liveNotificationsEnabled) { isEnabled ->
+            prefs.liveNotificationsEnabled = isEnabled
+            if (isEnabled) {
+                if (Build.VERSION.SDK_INT >= 33 &&
+                    activity.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    activity.requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 101)
+                }
+                enableAndSeedLiveNotifications()
+            } else {
+                NotificationWorkScheduler.syncLiveStreamCheck(activity, prefs)
+            }
+        }
+
+        val liveIntervalMinutes = prefs.liveNotificationsIntervalMinutes
+        val liveIntervalSubtitle = if (liveIntervalMinutes < 15 && NotificationWorkScheduler.isPowerSaveMode(activity)) {
+            activity.getString(R.string.interval_minutes_power_save_hint, liveIntervalMinutes)
+        } else {
+            activity.getString(R.string.interval_minutes_format, liveIntervalMinutes)
+        }
+        addSettingItem(
+            container,
+            R.drawable.ic_timer,
+            activity.getString(R.string.setting_live_notifications_interval),
+            liveIntervalSubtitle,
+            newBadgeKey = SettingsNewBadgePolicy.FEATURE_LIVE_NOTIFICATIONS_5M
+        ) {
+            showLiveNotificationsIntervalDialog()
+        }
+
+        val mutedCount = prefs.liveNotificationsMutedSlugs.size
+        val mutedSubtitle = if (mutedCount == 0) {
+            activity.getString(R.string.live_notifications_muted_none)
+        } else {
+            activity.getString(R.string.live_notifications_muted_count, mutedCount)
+        }
+        addSettingItem(container, R.drawable.ic_volume_off,
+            activity.getString(R.string.setting_live_notifications_muted),
+            mutedSubtitle) {
+            showLiveNotificationsMutedDialog()
+        }
+
+        addSettingItem(container, R.drawable.ic_refresh,
+            activity.getString(R.string.setting_live_notifications_check_now),
+            activity.getString(R.string.setting_live_notifications_check_now_desc)) {
+            if (!prefs.isLoggedIn || prefs.authToken.isNullOrBlank()) {
+                Toast.makeText(activity, R.string.login_required, Toast.LENGTH_SHORT).show()
+            } else if (!prefs.liveNotificationsEnabled) {
+                Toast.makeText(activity, R.string.live_notifications_enable_first, Toast.LENGTH_SHORT).show()
+            } else {
+                NotificationWorkScheduler.triggerLiveCheckNow(activity)
+                Toast.makeText(activity, R.string.live_notifications_checking_now, Toast.LENGTH_SHORT).show()
+            }
+        }
     }
     
     private fun showThirdPartySettings() {
-        showDetailSheet(activity.getString(R.string.settings_category_third_party)) { container ->
+        showDetailSheet(
+            activity.getString(R.string.settings_category_third_party),
+            categoryKey = SettingsNewBadgePolicy.CATEGORY_THIRD_PARTY
+        ) { container ->
             // Blerp Toggle
             addToggleSetting(container, R.drawable.ic_blerp,
                 activity.getString(R.string.blerp_title),
@@ -580,18 +1436,22 @@ class SettingsPanelManager(
     }
     
     private fun showAppSettings() {
-        showDetailSheet(activity.getString(R.string.settings_category_app)) { container ->
+        showDetailSheet(
+            activity.getString(R.string.settings_category_app),
+            categoryKey = SettingsNewBadgePolicy.CATEGORY_APP
+        ) { container ->
             populateAppSettings(container)
         }
     }
 
     private fun populateAppSettings(container: LinearLayout) {
+        addDetailSectionHeader(container, activity.getString(R.string.settings_section_system_links))
+
         // Switch to TV UI
         addSettingItem(container, R.drawable.ic_tv,
             activity.getString(R.string.switch_to_tv_ui), null) {
             prefs.uiMode = AppPreferences.UI_MODE_TV
-            detailDialog?.dismiss()
-            currentDialog?.dismiss()
+            hideSettingsPanel()
             activity.stopPlaybackForUiSwitch()
             val intent = Intent(activity, dev.xacnio.kciktv.tv.PlayerActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
@@ -609,6 +1469,8 @@ class SettingsPanelManager(
         ) {
             openSupportedLinksSettings()
         }
+
+        addDetailSectionHeader(container, activity.getString(R.string.settings_section_updates))
 
         // Auto-update Toggle
         addToggleSetting(container, R.drawable.ic_update,
@@ -658,56 +1520,7 @@ class SettingsPanelManager(
             checkForUpdates()
         }
 
-        // Live Stream Notifications section
-        addDetailSectionHeader(container, activity.getString(R.string.settings_section_live_notifications))
-
-        addToggleSetting(container, R.drawable.ic_notifications,
-            activity.getString(R.string.setting_live_notifications),
-            activity.getString(R.string.setting_live_notifications_desc),
-            prefs.liveNotificationsEnabled) { isEnabled ->
-            prefs.liveNotificationsEnabled = isEnabled
-            if (isEnabled) {
-                if (Build.VERSION.SDK_INT >= 33 &&
-                    activity.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                ) {
-                    activity.requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 101)
-                }
-                enableAndSeedLiveNotifications()
-            } else {
-                NotificationWorkScheduler.syncLiveStreamCheck(activity, prefs)
-            }
-        }
-
-        addSettingItem(container, R.drawable.ic_timer,
-            activity.getString(R.string.setting_live_notifications_interval),
-            activity.getString(R.string.interval_minutes_format, prefs.liveNotificationsIntervalMinutes)) {
-            showLiveNotificationsIntervalDialog()
-        }
-
-        val mutedCount = prefs.liveNotificationsMutedSlugs.size
-        val mutedSubtitle = if (mutedCount == 0) {
-            activity.getString(R.string.live_notifications_muted_none)
-        } else {
-            activity.getString(R.string.live_notifications_muted_count, mutedCount)
-        }
-        addSettingItem(container, R.drawable.ic_volume_off,
-            activity.getString(R.string.setting_live_notifications_muted),
-            mutedSubtitle) {
-            showLiveNotificationsMutedDialog()
-        }
-
-        addSettingItem(container, R.drawable.ic_refresh,
-            activity.getString(R.string.setting_live_notifications_check_now),
-            activity.getString(R.string.setting_live_notifications_check_now_desc)) {
-            if (!prefs.isLoggedIn || prefs.authToken.isNullOrBlank()) {
-                Toast.makeText(activity, R.string.login_required, Toast.LENGTH_SHORT).show()
-            } else if (!prefs.liveNotificationsEnabled) {
-                Toast.makeText(activity, R.string.live_notifications_enable_first, Toast.LENGTH_SHORT).show()
-            } else {
-                NotificationWorkScheduler.triggerLiveCheckNow(activity)
-                Toast.makeText(activity, R.string.live_notifications_checking_now, Toast.LENGTH_SHORT).show()
-            }
-        }
+        addDetailSectionHeader(container, activity.getString(R.string.settings_section_about))
 
         // What's New
         addSettingItem(container, null,
@@ -759,29 +1572,36 @@ class SettingsPanelManager(
         }
     }
 
-    private fun refreshAppSettingsSheet() {
-        val dialog = detailDialog ?: return
-        val root = detailSheetView ?: return
-        val container = detailContainerView ?: return
-        applyDetailSheetTheme(dialog, root)
-        container.removeAllViews()
-        populateAppSettings(container)
-        activity.currentAppTypeface?.let { FontManager.applyToView(root, it) }
-    }
-
     private fun addDetailSectionHeader(container: LinearLayout, title: String) {
         val density = activity.resources.displayMetrics.density
         val palette = ThemeEngine.resolve(activity, prefs)
+        val isFirst = container.childCount == 0
+        if (!isFirst) {
+            val divider = View(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    (1 * density).toInt().coerceAtLeast(1)
+                ).apply {
+                    topMargin = (8 * density).toInt()
+                    marginStart = (20 * density).toInt()
+                    marginEnd = (20 * density).toInt()
+                }
+                setBackgroundColor(palette.divider)
+            }
+            container.addView(divider)
+        }
         val header = TextView(activity).apply {
             textSize = 11f
+            setTypeface(null, Typeface.BOLD)
             setTextColor(if (palette.isMaterialYou) palette.accent else 0xFF888888.toInt())
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                topMargin = (14 * density).toInt()
+                topMargin = ((if (isFirst) 6 else 12) * density).toInt()
                 bottomMargin = (4 * density).toInt()
                 marginStart = (20 * density).toInt()
+                marginEnd = (20 * density).toInt()
             }
             text = title.uppercase(Locale.getDefault())
         }
@@ -808,14 +1628,25 @@ class SettingsPanelManager(
                     prefs.updateCheckIntervalHours = values[which]
                     NotificationWorkScheduler.syncUpdateCheck(activity, prefs)
                     dialog.dismiss()
-                    refreshAppSettingsSheet()
+                    refreshTopDetailSheet()
                 }
                 .setNegativeButton(R.string.cancel, null)
         )
     }
 
+    private fun currentOwnerKey(): String? =
+        if (prefs.isLoggedIn && !prefs.authToken.isNullOrBlank()) {
+            PreloadCache.accountOwnerKey(prefs.userId, prefs.username, prefs.authToken)
+        } else {
+            null
+        }
+
     private fun enableAndSeedLiveNotifications() {
-        val cached = PreloadCache.followingStreams ?: PreloadCache.followingStreamsForTab
+        val ownerKey = currentOwnerKey()
+        val cached = ownerKey?.let { owner ->
+            PreloadCache.getFollowingStreamsForOwner(owner)
+                ?: PreloadCache.getFollowingStreamsForTabForOwner(owner)
+        }
         if (cached != null) {
             NotificationWorkScheduler.seedCurrentLiveSessions(prefs, cached)
             NotificationWorkScheduler.syncLiveStreamCheck(activity, prefs)
@@ -823,7 +1654,7 @@ class SettingsPanelManager(
         }
 
         val token = prefs.authToken
-        if (!prefs.isLoggedIn || token.isNullOrBlank()) {
+        if (!prefs.isLoggedIn || token.isNullOrBlank() || ownerKey == null) {
             NotificationWorkScheduler.syncLiveStreamCheck(activity, prefs)
             return
         }
@@ -831,6 +1662,9 @@ class SettingsPanelManager(
         activity.lifecycleScope.launch {
             val channels = withContext(Dispatchers.IO) {
                 activity.repository.getFollowingLiveStreams(token).getOrNull()?.channels
+            }
+            if (currentOwnerKey() != ownerKey || prefs.authToken != token) {
+                return@launch
             }
             if (!channels.isNullOrEmpty()) {
                 NotificationWorkScheduler.seedCurrentLiveSessions(prefs, channels)
@@ -842,9 +1676,11 @@ class SettingsPanelManager(
     }
 
     private fun showLiveNotificationsIntervalDialog() {
-        val values = intArrayOf(15, 30, 60)
+        val values = LiveStreamNotificationPolicy.VALID_INTERVAL_MINUTES.toIntArray()
         val options = values.map { activity.getString(R.string.interval_minutes_format, it) }.toTypedArray()
-        val currentIndex = values.indexOf(prefs.liveNotificationsIntervalMinutes).takeIf { it >= 0 } ?: 0
+        val currentIndex = values.indexOf(prefs.liveNotificationsIntervalMinutes)
+            .takeIf { it >= 0 }
+            ?: values.indexOf(LiveStreamNotificationPolicy.DEFAULT_INTERVAL_MINUTES).coerceAtLeast(0)
 
         showThemedAlertDialog(
             AlertDialog.Builder(activity)
@@ -853,21 +1689,25 @@ class SettingsPanelManager(
                     prefs.liveNotificationsIntervalMinutes = values[which]
                     NotificationWorkScheduler.syncLiveStreamCheck(activity, prefs)
                     dialog.dismiss()
-                    refreshAppSettingsSheet()
+                    refreshTopDetailSheet()
                 }
                 .setNegativeButton(R.string.cancel, null)
         )
     }
 
     private fun showLiveNotificationsMutedDialog() {
-        val cached = PreloadCache.followingStreamsForTab ?: PreloadCache.followingStreams
+        val ownerKey = currentOwnerKey()
+        val cached = ownerKey?.let { owner ->
+            PreloadCache.getFollowingStreamsForTabForOwner(owner)
+                ?: PreloadCache.getFollowingStreamsForOwner(owner)
+        }
         if (cached != null) {
             presentMutedChannelsDialog(cached)
             return
         }
 
         val token = prefs.authToken
-        if (!prefs.isLoggedIn || token.isNullOrBlank()) {
+        if (!prefs.isLoggedIn || token.isNullOrBlank() || ownerKey == null) {
             presentMutedChannelsDialog(emptyList())
             return
         }
@@ -876,7 +1716,9 @@ class SettingsPanelManager(
             val channels = withContext(Dispatchers.IO) {
                 activity.repository.getFollowingLiveStreams(token).getOrNull()?.channels.orEmpty()
             }
-            if (!activity.isFinishing && !activity.isDestroyed) {
+            if (!activity.isFinishing && !activity.isDestroyed &&
+                currentOwnerKey() == ownerKey && prefs.authToken == token
+            ) {
                 presentMutedChannelsDialog(channels)
             }
         }
@@ -921,14 +1763,27 @@ class SettingsPanelManager(
                         if (checked[i]) nextMuted.add(slugs[i])
                     }
                     prefs.liveNotificationsMutedSlugs = nextMuted
-                    refreshAppSettingsSheet()
+                    refreshTopDetailSheet()
                 }
                 .setNegativeButton(R.string.cancel, null)
         )
     }
 
     private fun showAdvancedSettings() {
-        showDetailSheet(activity.getString(R.string.settings_category_advanced)) { container ->
+        showDetailSheet(
+            activity.getString(R.string.settings_category_advanced),
+            categoryKey = SettingsNewBadgePolicy.CATEGORY_ADVANCED
+        ) { container ->
+            addDetailSectionHeader(container, activity.getString(R.string.settings_section_network_web))
+
+            // Proxy
+            addSettingItem(container, null,
+                activity.getString(R.string.settings_proxy),
+                getProxyStatusValue(),
+                emojiIcon = "🛡️") {
+                showProxySettingsSheet()
+            }
+
             // Kick WebView
             addSettingItem(container, null,
                 activity.getString(R.string.settings_kick_webview),
@@ -947,6 +1802,16 @@ class SettingsPanelManager(
                 emojiIcon = "🔗") {
                 showTrustedDomainsSheet()
             }
+
+            addDetailSectionHeader(container, activity.getString(R.string.settings_section_storage_diagnostics))
+
+            // Diagnostics & Logs (available in all builds including Release)
+            addSettingItem(container, null,
+                activity.getString(R.string.settings_diagnostics),
+                activity.getString(R.string.settings_diagnostics_desc),
+                emojiIcon = "🩺") {
+                showDiagnosticsSettings()
+            }
             
             // Clear Cache
             addSettingItem(container, null,
@@ -963,27 +1828,13 @@ class SettingsPanelManager(
                 emojiIcon = "🔐") {
                 clearBlerpAuth()
             }
-
-            // Proxy
-            addSettingItem(container, null,
-                activity.getString(R.string.settings_proxy),
-                getProxyStatusValue(),
-                emojiIcon = "🛡️") {
-                showProxySettingsSheet()
-            }
-
-            // Diagnostics & Logs (available in all builds including Release)
-            addSettingItem(container, null,
-                activity.getString(R.string.settings_diagnostics),
-                activity.getString(R.string.settings_diagnostics_desc),
-                emojiIcon = "🩺") {
-                showDiagnosticsSettings()
-            }
         }
     }
 
     private fun showDiagnosticsSettings() {
         showDetailSheet(activity.getString(R.string.settings_diagnostics)) { container ->
+            addDetailSectionHeader(container, activity.getString(R.string.settings_section_diag_logs))
+
             // View Last Crash Report (only if present)
             if (DiagnosticLogger.hasLastCrashReport()) {
                 addSettingItem(
@@ -1051,6 +1902,8 @@ class SettingsPanelManager(
                 shareDiagnosticBundle()
             }
 
+            addDetailSectionHeader(container, activity.getString(R.string.settings_section_diag_backup))
+
             // Export Settings Config (JSON)
             addSettingItem(
                 container,
@@ -1071,6 +1924,8 @@ class SettingsPanelManager(
                 activity.launchConfigImportPicker()
             }
 
+            addDetailSectionHeader(container, activity.getString(R.string.settings_section_diag_cleanup))
+
             // Clear Logs and Crash Data
             addSettingItem(
                 container,
@@ -1081,8 +1936,7 @@ class SettingsPanelManager(
             ) {
                 DiagnosticLogger.clearAllLogs()
                 Toast.makeText(activity, activity.getString(R.string.diag_logs_cleared), Toast.LENGTH_SHORT).show()
-                detailDialog?.dismiss()
-                showDiagnosticsSettings()
+                refreshTopDetailSheet()
             }
         }
     }
@@ -1282,12 +2136,13 @@ class SettingsPanelManager(
     }
 
     private fun refreshProxySheet() {
-        detailDialog?.dismiss()
-        showProxySettingsSheet()
+        refreshTopDetailSheet()
     }
 
     private fun showProxySettingsSheet() {
         showDetailSheet(activity.getString(R.string.settings_proxy)) { container ->
+            addDetailSectionHeader(container, activity.getString(R.string.settings_section_proxy_connection))
+
             // Enable Toggle
             addToggleSetting(container, R.drawable.ic_security,
                 activity.getString(R.string.proxy_enable),
@@ -1380,6 +2235,8 @@ class SettingsPanelManager(
                     refreshProxySheet()
                 }
             }
+
+            addDetailSectionHeader(container, activity.getString(R.string.settings_section_proxy_auth))
 
             // Username (optional)
             addSettingItem(container, null,
@@ -1591,9 +2448,7 @@ class SettingsPanelManager(
                             prefs.resetTrustedDomains()
                             Toast.makeText(activity, R.string.trusted_domains_reset_done, Toast.LENGTH_SHORT).show()
                             dialog.dismiss()
-                            // Refresh the sheet
-                            detailDialog?.dismiss()
-                            showTrustedDomainsSheet()
+                            refreshTopDetailSheet()
                         }
                         .setNegativeButton(R.string.cancel, null)
                 )
@@ -1632,9 +2487,7 @@ class SettingsPanelManager(
                                     Toast.LENGTH_SHORT
                                 ).show()
                                 dialog.dismiss()
-                                // Refresh the sheet
-                                detailDialog?.dismiss()
-                                showTrustedDomainsSheet()
+                                refreshTopDetailSheet()
                             }
                             .setNegativeButton(R.string.cancel, null)
                     )
@@ -1709,9 +2562,7 @@ class SettingsPanelManager(
                         Toast.LENGTH_SHORT
                     ).show()
                     dialog.dismiss()
-                    // Refresh the sheet
-                    detailDialog?.dismiss()
-                    showTrustedDomainsSheet()
+                    refreshTopDetailSheet()
                 }
                 .setNegativeButton(R.string.cancel, null)
         )
@@ -1766,12 +2617,14 @@ class SettingsPanelManager(
         }
     }
     
-    private fun showDetailSheet(title: String, setupContent: (LinearLayout) -> Unit) {
+    private fun showDetailSheet(
+        title: String,
+        categoryKey: String? = null,
+        markSubcategoriesOnDismiss: Boolean = false,
+        setupContent: (LinearLayout) -> Unit
+    ) {
         val dialog = BottomSheetDialog(activity, R.style.BottomSheetDialogTheme)
-        detailDialog = dialog
-        
         val view = LayoutInflater.from(activity).inflate(R.layout.bottom_sheet_settings_detail, null)
-        detailSheetView = view
         dialog.setContentView(view)
         
         // Configure bottom sheet behavior
@@ -1793,9 +2646,18 @@ class SettingsPanelManager(
         
         // Setup content
         val container = view.findViewById<LinearLayout>(R.id.settingsDetailContainer)
-        detailContainerView = container
+        val entry = DetailSheetEntry(
+            dialog = dialog,
+            root = view,
+            container = container,
+            categoryKey = categoryKey,
+            markSubcategoriesOnDismiss = markSubcategoriesOnDismiss,
+            populate = setupContent
+        )
+        detailSheetStack.add(entry)
         setupContent(container)
         applyDetailSheetTheme(dialog, view)
+        activity.currentAppTypeface?.let { FontManager.applyToView(view, it) }
 
         if (!activity.activeBottomSheets.contains(dialog)) {
             activity.activeBottomSheets.add(dialog)
@@ -1803,9 +2665,15 @@ class SettingsPanelManager(
         activity.bottomSheetManager.configureForFullscreen(dialog)
         dialog.setOnDismissListener {
             activity.activeBottomSheets.remove(dialog)
-            detailDialog = null
-            detailSheetView = null
-            detailContainerView = null
+            detailSheetStack.remove(entry)
+            if (categoryKey != null) {
+                markCategorySeenAndRefreshBadge(
+                    categoryKey = categoryKey,
+                    includeSubcategories = markSubcategoriesOnDismiss
+                )
+            } else {
+                refreshTopDetailSheet()
+            }
         }
         
         dialog.show()
@@ -1822,6 +2690,7 @@ class SettingsPanelManager(
         root.findViewById<TextView>(R.id.settingsDetailTitle)?.setTextColor(palette.textPrimary)
         root.findViewById<ImageView>(R.id.settingsDetailBackButton)?.imageTintList =
             ColorStateList.valueOf(palette.textPrimary)
+        SettingsNewBadgeViewHelper.refreshBadgesInTree(root, palette)
     }
     
     // === Helper Methods for Building Settings Items ===
@@ -1833,6 +2702,8 @@ class SettingsPanelManager(
         subtitle: String?,
         emojiIcon: String? = null,
         preserveIconColors: Boolean = false,
+        newBadgeKey: String? = null,
+        showNewBadge: Boolean = isFeatureNew(newBadgeKey),
         onClick: () -> Unit
     ) {
         val itemView = LayoutInflater.from(activity).inflate(R.layout.item_settings_row, container, false)
@@ -1879,6 +2750,18 @@ class SettingsPanelManager(
             }
             chevron?.imageTintList = ColorStateList.valueOf(palette.textMuted)
         }
+
+        if (showNewBadge) {
+            (itemView as? LinearLayout)?.let { row ->
+                SettingsNewBadgeViewHelper.attachBeforeTrailingView(
+                    row = row,
+                    trailingView = chevron,
+                    palette = palette,
+                    visible = true,
+                    label = getNewBadgeLabel()
+                )
+            }
+        }
         
         itemView.setOnClickListener { onClick() }
         container.addView(itemView)
@@ -1890,6 +2773,8 @@ class SettingsPanelManager(
         title: String,
         subtitle: String,
         initialState: Boolean,
+        newBadgeKey: String? = null,
+        showNewBadge: Boolean = isFeatureNew(newBadgeKey),
         onToggle: (Boolean) -> Unit
     ) {
         val itemView = LayoutInflater.from(activity).inflate(R.layout.item_settings_toggle, container, false)
@@ -1909,6 +2794,18 @@ class SettingsPanelManager(
             titleView?.setTextColor(initialPalette.textPrimary)
             subtitleView?.setTextColor(initialPalette.textSecondary)
             iconView?.imageTintList = ColorStateList.valueOf(initialPalette.textSecondary)
+        }
+
+        if (showNewBadge) {
+            (itemView as? LinearLayout)?.let { row ->
+                SettingsNewBadgeViewHelper.attachBeforeTrailingView(
+                    row = row,
+                    trailingView = toggleBg,
+                    palette = initialPalette,
+                    visible = true,
+                    label = getNewBadgeLabel()
+                )
+            }
         }
         
         var isEnabled = initialState
@@ -1995,6 +2892,103 @@ class SettingsPanelManager(
     
     // === Dialogs ===
     
+    private fun getNetworkQualityLabel(rawValue: String): String {
+        return when (NetworkQualityPolicy.normalize(rawValue)) {
+            NetworkQualityPolicy.AUTO -> activity.getString(R.string.quality_auto)
+            NetworkQualityPolicy.MAX -> activity.getString(R.string.quality_max)
+            NetworkQualityPolicy.Q_1080 -> "1080p"
+            NetworkQualityPolicy.Q_720 -> "720p"
+            NetworkQualityPolicy.Q_480 -> "480p"
+            NetworkQualityPolicy.Q_360 -> "360p"
+            NetworkQualityPolicy.Q_160 -> "160p"
+            else -> activity.getString(R.string.quality_auto)
+        }
+    }
+
+    private fun showNetworkDefaultQualityDialog(isCellular: Boolean) {
+        val values = NetworkQualityPolicy.ALLOWED_VALUES
+        val labels = values.map { getNetworkQualityLabel(it) }.toTypedArray()
+        val current = NetworkQualityPolicy.normalize(
+            if (isCellular) prefs.defaultQualityCellular else prefs.defaultQualityWifi
+        )
+        val currentIndex = values.indexOf(current).takeIf { it >= 0 } ?: 0
+        val titleRes = if (isCellular) {
+            R.string.setting_default_quality_cellular
+        } else {
+            R.string.setting_default_quality_wifi
+        }
+
+        showThemedAlertDialog(
+            AlertDialog.Builder(activity)
+                .setTitle(titleRes)
+                .setSingleChoiceItems(labels, currentIndex) { dialog, which ->
+                    val chosen = values[which]
+                    if (isCellular) {
+                        prefs.defaultQualityCellular = chosen
+                    } else {
+                        prefs.defaultQualityWifi = chosen
+                    }
+                    activity.playerManager.applyStartupQualityIfNeeded(forceReapply = true)
+                    dialog.dismiss()
+                    refreshTopDetailSheet()
+                }
+                .setNegativeButton(R.string.cancel, null)
+        )
+    }
+
+    private fun showHighlightWordsDialog() {
+        val palette = ThemeEngine.resolve(activity, prefs)
+        val density = activity.resources.displayMetrics.density
+        val padH = (20 * density).toInt()
+        val padV = (12 * density).toInt()
+
+        val container = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padH, padV, padH, (4 * density).toInt())
+        }
+
+        val editText = EditText(activity).apply {
+            setText(prefs.chatHighlightWords)
+            setSelection(prefs.chatHighlightWords.length)
+            hint = activity.getString(R.string.chat_highlight_words_hint)
+            setTextColor(palette.textPrimary)
+            setHintTextColor(palette.textMuted)
+            minLines = 5
+            maxLines = 10
+            gravity = android.view.Gravity.TOP or android.view.Gravity.START
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            background = GradientDrawable().apply {
+                setColor(palette.surfaceInput)
+                cornerRadius = 10f * density
+                setStroke((1 * density).toInt().coerceAtLeast(1), palette.divider)
+            }
+            val innerPad = (12 * density).toInt()
+            setPadding(innerPad, innerPad, innerPad, innerPad)
+        }
+        container.addView(editText)
+
+        showThemedAlertDialog(
+            AlertDialog.Builder(activity)
+                .setTitle(R.string.chat_highlight_words)
+                .setView(container)
+                .setPositiveButton(R.string.save) { _, _ ->
+                    prefs.chatHighlightWords = editText.text?.toString()?.trim().orEmpty()
+                    activity.chatUiManager.refreshHighlightWords()
+                    Toast.makeText(activity, R.string.chat_highlight_words_saved, Toast.LENGTH_SHORT).show()
+                    refreshTopDetailSheet()
+                }
+                .setNeutralButton(R.string.chat_blacklist_clear) { _, _ ->
+                    prefs.chatHighlightWords = ""
+                    activity.chatUiManager.refreshHighlightWords()
+                    Toast.makeText(activity, R.string.chat_highlight_words_cleared, Toast.LENGTH_SHORT).show()
+                    refreshTopDetailSheet()
+                }
+                .setNegativeButton(R.string.cancel, null)
+        )
+    }
+
     private fun showQualityLimitDialog() {
         val qualities = arrayOf(activity.getString(R.string.quality_unlimited), "1080p", "720p", "480p", "360p")
         val qualityValues = arrayOf("none", "1080p", "720p", "480p", "360p")
@@ -2008,9 +3002,7 @@ class SettingsPanelManager(
                     prefs.mobileQualityLimit = qualityValues[which]
                     activity.checkAndApplyQualityLimit()
                     dialog.dismiss()
-                    // Refresh detail sheet
-                    detailDialog?.dismiss()
-                    showPlayerSettings()
+                    refreshTopDetailSheet()
                 }
                 .setNegativeButton(R.string.cancel, null)
         )
@@ -2094,6 +3086,9 @@ class SettingsPanelManager(
         introRes: Int,
         options: List<Triple<String, Int, Int>>,
         currentMode: String,
+        onAfterSelect: () -> Unit = {
+            refreshTopDetailSheet()
+        },
         onSelect: (String) -> Unit
     ) {
         val palette = ThemeEngine.resolve(activity, prefs)
@@ -2184,8 +3179,7 @@ class SettingsPanelManager(
             row.setOnClickListener {
                 onSelect(mode)
                 dialog?.dismiss()
-                detailDialog?.dismiss()
-                showPlayerSettings()
+                onAfterSelect()
             }
             container.addView(row)
         }
@@ -2225,8 +3219,7 @@ class SettingsPanelManager(
                     prefs.fullscreenResizeMode = modes[which].prefValue
                     activity.fullscreenToggleManager.applyEffectiveVideoResizeMode()
                     dialog.dismiss()
-                    detailDialog?.dismiss()
-                    showPlayerSettings()
+                    refreshTopDetailSheet()
                 }
                 .setNegativeButton(R.string.cancel, null)
         )
@@ -2248,8 +3241,7 @@ class SettingsPanelManager(
                     prefs.chatOverlayOpacityPercent = presets[which]
                     activity.fullscreenToggleManager.applyChatOverlayAppearance()
                     dialog.dismiss()
-                    detailDialog?.dismiss()
-                    showPlayerSettings()
+                    refreshTopDetailSheet()
                 }
                 .setNegativeButton(R.string.cancel, null)
         )
@@ -2271,9 +3263,83 @@ class SettingsPanelManager(
                     prefs.chatOverlayEdgeMarginPercent = presets[which]
                     activity.fullscreenToggleManager.onTransparentChatOverlaySettingChanged()
                     dialog.dismiss()
-                    detailDialog?.dismiss()
-                    showPlayerSettings()
+                    refreshTopDetailSheet()
                 }
+                .setNegativeButton(R.string.cancel, null)
+        )
+    }
+
+    private fun showStallTimeoutDialog() {
+        val presets = intArrayOf(10, 20, 30, 60)
+        val palette = ThemeEngine.resolve(activity, prefs)
+        val density = activity.resources.displayMetrics.density
+        val currentSec = PlayerStallPolicy.clampStallTimeoutSec(prefs.stallTimeoutSeconds)
+
+        val root = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            val padH = (20 * density).toInt()
+            val padV = (12 * density).toInt()
+            setPadding(padH, padV, padH, (8 * density).toInt())
+        }
+
+        val descView = TextView(activity).apply {
+            text = activity.getString(R.string.setting_stall_timeout_desc)
+            textSize = 13f
+            setTextColor(palette.textSecondary)
+            setPadding(0, 0, 0, (14 * density).toInt())
+        }
+        root.addView(descView)
+
+        val chipRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        root.addView(chipRow)
+
+        var dialog: AlertDialog? = null
+        presets.forEachIndexed { idx, seconds ->
+            val isSelected = seconds == currentSec
+            val chip = TextView(activity).apply {
+                text = activity.getString(R.string.stall_timeout_seconds_value, seconds)
+                textSize = 14f
+                setTypeface(typeface, Typeface.BOLD)
+                gravity = android.view.Gravity.CENTER
+                setTextColor(if (isSelected) palette.onAccent else palette.textPrimary)
+                background = ThemeEngine.makeRoundedBg(
+                    if (isSelected) palette.accent else palette.surfaceElevated,
+                    12f,
+                    density
+                )
+                val vPad = (12 * density).toInt()
+                setPadding((8 * density).toInt(), vPad, (8 * density).toInt(), vPad)
+                layoutParams = LinearLayout.LayoutParams(
+                    0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    1f
+                ).apply {
+                    if (idx < presets.lastIndex) marginEnd = (8 * density).toInt()
+                }
+                setOnClickListener {
+                    val clamped = PlayerStallPolicy.clampStallTimeoutSec(seconds)
+                    prefs.stallTimeoutSeconds = clamped
+                    activity.playerManager.stallTimeoutSeconds = clamped
+                    activity.playerManager.onStallSettingsChanged()
+                    dialog?.dismiss()
+                    refreshTopDetailSheet()
+                }
+            }
+            chipRow.addView(chip)
+        }
+
+        activity.currentAppTypeface?.let { FontManager.applyToView(root, it) }
+
+        dialog = showThemedAlertDialog(
+            AlertDialog.Builder(activity)
+                .setTitle(R.string.setting_stall_timeout)
+                .setView(root)
                 .setNegativeButton(R.string.cancel, null)
         )
     }
@@ -2286,8 +3352,7 @@ class SettingsPanelManager(
                 .setPositiveButton(R.string.chat_reset_defaults_confirm) { dialog, _ ->
                     activity.chatSettingsSheetManager.resetChatSettingsAndApplyLive()
                     dialog.dismiss()
-                    detailDialog?.dismiss()
-                    showPlayerSettings()
+                    refreshTopDetailSheet()
                 }
                 .setNegativeButton(R.string.cancel, null)
         )
@@ -2408,14 +3473,12 @@ class SettingsPanelManager(
                 itemView.setOnClickListener {
                     when {
                         opt.id == prefs.appFont -> {
-                            detailDialog?.dismiss()
-                            showAppearanceSettings()
+                            dismissTopDetailSheet()
                         }
                         fullTypeface != null -> {
                             prefs.appFont = opt.id
                             applyFontToActivity(fullTypeface)
-                            detailDialog?.dismiss()
-                            showAppearanceSettings()
+                            dismissTopDetailSheet()
                         }
                         else -> {
                             statusIcon.visibility = View.GONE
@@ -2429,8 +3492,7 @@ class SettingsPanelManager(
                                     applyPreview(typeface)
                                     prefs.appFont = opt.id
                                     applyFontToActivity(typeface)
-                                    detailDialog?.dismiss()
-                                    showAppearanceSettings()
+                                    dismissTopDetailSheet()
                                 } else {
                                     refreshStatus()
                                     Toast.makeText(activity, R.string.font_download_failed, Toast.LENGTH_SHORT).show()
@@ -2525,9 +3587,7 @@ class SettingsPanelManager(
                 .setSingleChoiceItems(options, currentIndex) { dialog, which ->
                     prefs.updateChannel = values[which]
                     dialog.dismiss()
-                    // Refresh detail sheet
-                    detailDialog?.dismiss()
-                    showAppSettings()
+                    refreshTopDetailSheet()
                 }
                 .setNegativeButton(R.string.cancel, null)
         )
@@ -2558,9 +3618,7 @@ class SettingsPanelManager(
                         activity.chatUiManager.updateChatMessageAnimation()
                     } catch (_: Exception) { }
                     dialog.dismiss()
-                    // Refresh detail sheet
-                    detailDialog?.dismiss()
-                    showAppearanceSettings()
+                    refreshTopDetailSheet()
                 }
                 .setNegativeButton(R.string.cancel, null)
         )

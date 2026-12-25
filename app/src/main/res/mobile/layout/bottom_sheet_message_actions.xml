@@ -333,6 +333,32 @@
 
         </LinearLayout>
 
+        <!-- Copy & Send Action -->
+        <LinearLayout
+            android:id="@+id/actionCopySend"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:background="?attr/selectableItemBackground"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="16dp">
+
+            <ImageView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:src="@drawable/ic_send"
+                app:tint="#FFFFFF" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="16dp"
+                android:text="@string/action_copy_and_send"
+                android:textColor="#FFFFFF"
+                android:textSize="15sp" />
+
+        </LinearLayout>
+
         <!-- Pin Action (Moderator/Owner only) -->
         <LinearLayout
             android:id="@+id/actionPin"

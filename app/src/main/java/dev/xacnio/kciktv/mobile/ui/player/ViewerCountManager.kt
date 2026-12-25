@@ -38,10 +38,17 @@ class ViewerCountManager(private val activity: MobilePlayerActivity) {
             return
         }
 
+        val requestedLivestreamId = livestreamId
+
         activity.lifecycleScope.launch {
-            repository.getCurrentViewers(livestreamId)
+            repository.getCurrentViewers(requestedLivestreamId)
                 .onSuccess { viewers ->
                     activity.runOnUiThread {
+                        if (activity.currentLivestreamId != requestedLivestreamId ||
+                            activity.vodManager.currentPlaybackMode != VodManager.PlaybackMode.LIVE
+                        ) {
+                            return@runOnUiThread
+                        }
                         // Only update if we are NOT in "Return to Live" mode
                         val player = ivsPlayer
                         val duration = player?.duration ?: 0L
@@ -51,23 +58,50 @@ class ViewerCountManager(private val activity: MobilePlayerActivity) {
 
                         // Skip UI update if in mini player mode
                         if (!isBehindLive && !activity.miniPlayerManager.isMiniPlayerMode) {
-                            binding.viewerCount.text = dev.xacnio.kciktv.shared.util.FormatUtils.formatViewerCount(
-                                viewers.toLong(),
-                                activity.showFullViewerCount
-                            )
+                            binding.viewerCount.text = formatLiveViewerCountText(viewers.toLong())
                         }
                     }
                 }
                 .onFailure { error ->
                     Log.e(TAG, "Failed to fetch viewer count: ${error.message}")
-                    activity.currentChannel?.viewerCount?.let { count ->
-                        binding.viewerCount.text = dev.xacnio.kciktv.shared.util.FormatUtils.formatViewerCount(
-                            count.toLong(),
-                            activity.showFullViewerCount
-                        )
+                    if (activity.currentLivestreamId == requestedLivestreamId &&
+                        activity.vodManager.currentPlaybackMode == VodManager.PlaybackMode.LIVE &&
+                        !activity.miniPlayerManager.isMiniPlayerMode
+                    ) {
+                        activity.currentChannel?.viewerCount?.let { count ->
+                            binding.viewerCount.text = formatLiveViewerCountText(count.toLong())
+                        }
                     }
                 }
         }
+    }
+
+    /**
+     * Formats the live viewer count, appending active chatters count in parentheses
+     * when enabled in player settings.
+     */
+    fun formatLiveViewerCountText(viewers: Long): String {
+        val base = FormatUtils.formatViewerCount(viewers, activity.showFullViewerCount)
+        if (!activity.prefs.showChattersCountEnabled) return base
+        val chatters = activity.chatUiManager.activeChattersCount()
+        return "$base ($chatters)"
+    }
+
+    /**
+     * Refreshes the live viewer count TextView immediately (e.g. after active chatters change
+     * or toggling `showChattersCountEnabled`). No-op for VOD/Clip or mini-player.
+     */
+    fun refreshLiveViewerCountDisplay() {
+        if (!activity.isPlayerBindingReady()) return
+        if (activity.vodManager.currentPlaybackMode != VodManager.PlaybackMode.LIVE) return
+        if (activity.miniPlayerManager.isMiniPlayerMode) return
+        val player = ivsPlayer
+        val duration = player?.duration ?: 0L
+        val position = player?.position ?: 0L
+        val isBehindLive = duration > 0 && (duration - position) > 15000
+        if (isBehindLive) return
+        val viewers = activity.currentChannel?.viewerCount ?: return
+        binding.viewerCount.text = formatLiveViewerCountText(viewers.toLong())
     }
 
     /**

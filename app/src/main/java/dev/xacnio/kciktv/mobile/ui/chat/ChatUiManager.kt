@@ -21,6 +21,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.Choreographer
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -38,12 +39,18 @@ import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
 import dev.xacnio.kciktv.shared.data.repository.ChannelRepository
 import dev.xacnio.kciktv.databinding.ActivityMobilePlayerBinding
 import dev.xacnio.kciktv.shared.ui.adapter.ChatAdapter
+import dev.xacnio.kciktv.shared.ui.adapter.ChatQuoteFilter
 import dev.xacnio.kciktv.shared.ui.adapter.ChatSizingMath
 import dev.xacnio.kciktv.shared.ui.adapter.CommandSuggestionsAdapter
 import dev.xacnio.kciktv.shared.ui.adapter.UserSuggestionAdapter
+import dev.xacnio.kciktv.shared.ui.chat.ChatBlacklistPolicy
+import dev.xacnio.kciktv.shared.ui.chat.ChatNoiseFilterPolicy
 import kotlin.math.roundToInt
+import com.google.android.material.snackbar.Snackbar
 import dev.xacnio.kciktv.mobile.ui.dialog.LoyaltyPointsBottomSheet
 import dev.xacnio.kciktv.shared.util.getLocalizedChatError
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -87,7 +94,9 @@ class ChatUiManager(
     var isChatUiPaused = false
     private var isFlushingActive = false
     private var isFlushScheduled = false
+    private var isFlushFrameCallbackScheduled = false
     private var lastFlushUptimeMs = 0L
+    private var lastJumpToBottomText: CharSequence? = null
 
     private val baseChatListPadding by lazy {
         intArrayOf(
@@ -121,6 +130,8 @@ class ChatUiManager(
             setChatHorizontalPadding(prefs.chatHorizontalPaddingDp)
             setShowTimestamps(prefs.chatShowTimestamps)
             setShowSeconds(prefs.chatShowSeconds)
+            alternatingRowBackgroundEnabled = prefs.chatAlternatingRowsEnabled
+            coloredMeEnabled = prefs.chatColoredMeEnabled
             setCurrentUser(prefs.username)
             setHighlightSettings(
                 prefs.highlightOwnMessages,
@@ -129,7 +140,13 @@ class ChatUiManager(
                 prefs.highlightVips,
                 prefs.highlightOg,
                 prefs.chatUseNameColorForHighlight,
-                prefs.highlightFillBackground
+                prefs.highlightFillBackground,
+                ChatNoiseFilterPolicy.parseHighlightWords(prefs.chatHighlightWords)
+            )
+            setQuoteFilters(
+                ChatBlacklistPolicy.parseBlockedWords(prefs.chatBlacklistWords),
+                ChatBlacklistPolicy.parseBlockedUsers(prefs.chatBlacklistUsers),
+                prefs.chatHideBotsEnabled
             )
             val initPalette = ThemeEngine.resolve(activity, prefs)
             updatePalette(initPalette)
@@ -211,18 +228,28 @@ class ChatUiManager(
         binding.chatStatusContainer.setBackgroundColor(MaterialYouPalette.withAlpha(palette.accent, 0.20f))
         binding.chatStatusIcon.imageTintList = accentTint
         binding.chatStatusText.setTextColor(palette.accent)
+        if (binding.emptyChatText.isVisible && binding.emptyChatText.isClickable) {
+            binding.emptyChatText.setTextColor(palette.accent)
+        }
     }
 
     private fun setupRecyclerView() {
         // Snapshot XML baseline paddings (12dp horizontal, 8dp top/bottom) before any setVodMode call
         baseChatListPadding
         applyChatHorizontalPadding(prefs.chatHorizontalPaddingDp)
+        val lowRamOrTv = activity.isTvOrLowRamDevice()
         binding.chatRecyclerView.apply {
-            layoutManager = LinearLayoutManager(activity)
+            layoutManager = LinearLayoutManager(activity).apply {
+                isItemPrefetchEnabled = true
+                initialPrefetchItemCount = if (lowRamOrTv) 2 else 6
+            }
             adapter = chatAdapter
             applyChatMessageAnimator()
-            setHasFixedSize(false)
-            setItemViewCacheSize(4)
+            // chatRecyclerView is match_parent x match_parent inside chatListContainer;
+            // adapter updates never alter its own bounds, so avoiding parent relayouts keeps 120Hz smooth.
+            setHasFixedSize(true)
+            setItemViewCacheSize(if (lowRamOrTv) 4 else 20)
+            recycledViewPool.setMaxRecycledViews(0, if (lowRamOrTv) 10 else 30)
             // Allow animations to draw outside bounds (fixes slide_left visibility)
             clipChildren = false
             clipToPadding = false
@@ -257,8 +284,10 @@ class ChatUiManager(
                 super.onScrolled(recyclerView, dx, dy)
 
                 if (dy < 0) {
-                    isChatAutoScrollEnabled = false
-                    chatAdapter.isAutoScrollEnabled = false
+                    if (isChatAutoScrollEnabled) {
+                        isChatAutoScrollEnabled = false
+                        chatAdapter.isAutoScrollEnabled = false
+                    }
                     val layoutManager = recyclerView.layoutManager as? LinearLayoutManager
                     val firstVisible = layoutManager?.findFirstVisibleItemPosition() ?: -1
                     if (firstVisible >= 0 && firstVisible <= 5) {
@@ -267,11 +296,15 @@ class ChatUiManager(
                 }
 
                 if (!recyclerView.canScrollVertically(1)) {
-                    isChatAutoScrollEnabled = true
-                    chatAdapter.isAutoScrollEnabled = true
+                    if (!isChatAutoScrollEnabled) {
+                        isChatAutoScrollEnabled = true
+                        chatAdapter.isAutoScrollEnabled = true
+                    }
                     newMessageCount = 0
-                    binding.chatJumpToBottom.visibility = View.GONE
-                } else if (!isChatAutoScrollEnabled) {
+                    if (binding.chatJumpToBottom.visibility != View.GONE) {
+                        binding.chatJumpToBottom.visibility = View.GONE
+                    }
+                } else if (!isChatAutoScrollEnabled && binding.chatJumpToBottom.visibility != View.VISIBLE) {
                     updateJumpToBottomButton()
                 }
             }
@@ -412,8 +445,8 @@ class ChatUiManager(
         binding.chatRecyclerView.setOnTouchListener { view, event ->
             if (event.action == android.view.MotionEvent.ACTION_DOWN) {
                 if (binding.emotePanelContainer.isVisible) binding.emotePanelContainer.visibility = View.GONE
-                val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-                if (imm.isActive) {
+                if (binding.chatInput.hasFocus()) {
+                    val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
                     imm.hideSoftInputFromWindow(activity.currentFocus?.windowToken ?: binding.chatInput.windowToken, 0)
                     binding.chatInput.clearFocus()
                 }
@@ -451,6 +484,18 @@ class ChatUiManager(
         
         binding.chatModeIndicator.setOnClickListener { view ->
             showChatModeTooltip(view)
+        }
+
+        binding.emptyChatText.setOnClickListener {
+            if (ChatHistoryPaginator.canLoadMoreFromEmptyState(
+                    itemCount = chatAdapter.itemCount,
+                    hasMoreHistory = hasMoreHistory,
+                    lastRequestedCursor = lastRequestedCursor,
+                    isHistoryLoading = isHistoryLoading
+                )
+            ) {
+                loadOlderChatHistory()
+            }
         }
     }
     
@@ -568,21 +613,58 @@ class ChatUiManager(
         }
     }
 
-    fun sendChatMessage(overrideMessage: String? = null) {
+    private fun currentDestination(): ChatSendDestination? {
+        val slug = activity.currentChannel?.slug ?: return null
+        val session = activity.sessionManager
+        val generation = session.currentSessionGeneration
+        return chatStateManager.sendDestination(generation, session.isSessionActive(generation, slug))
+    }
+
+    fun sendChatMessage(
+        overrideMessage: String? = null,
+        allowCommands: Boolean = true,
+        preserveReplyAndCelebration: Boolean = false
+    ) {
         val isOverride = overrideMessage != null
-        var message = overrideMessage ?: binding.chatInput.text?.toString() ?: ""
+        val useReplyAndCelebration = !preserveReplyAndCelebration
+        val existingInput = binding.chatInput.text?.toString() ?: ""
+        val hasExistingDraft = isOverride && existingInput.isNotBlank()
+        var message = overrideMessage ?: existingInput
         
         // Celebration: If empty, send default emote
-        if (isCelebrationMode && message.trim().isEmpty()) {
+        if (useReplyAndCelebration && isCelebrationMode && message.trim().isEmpty()) {
             message = "🎉"
         }
-        
-        if (message.trim().isEmpty()) return
 
-        if (isInputACommand(message)) {
-            executeCommand(message)
-            return
+        val destination = when (
+            ChatSendPolicy.resolveSendAction(
+                message = message,
+                allowCommands = allowCommands,
+                isKnownCommand = ::isInputACommand,
+                hasExistingDraft = hasExistingDraft
+            )
+        ) {
+            ChatSendAction.IGNORE_EMPTY -> return
+            ChatSendAction.EXECUTE_COMMAND -> {
+                if (currentDestination() == null) return
+                executeCommand(message)
+                return
+            }
+            ChatSendAction.INSERT_INTO_EDITOR -> {
+                insertCopiedCommandIntoEditor(message)
+                if (!prefs.chatNoCopyToastEnabled) {
+                    Toast.makeText(activity, activity.getString(R.string.message_copied), Toast.LENGTH_SHORT).show()
+                }
+                return
+            }
+            ChatSendAction.KEEP_DRAFT_COPIED_ONLY -> {
+                showDraftPreservedForCopiedCommand(message)
+                return
+            }
+            // Leave the draft, reply and celebration intact until the room is known.
+            ChatSendAction.SEND_MESSAGE -> currentDestination() ?: return
         }
+        val chatroomId = destination.chatroomId
 
         // Client-side slow mode check
         if (chatStateManager.isSlowModeActive()) return
@@ -673,16 +755,16 @@ class ChatUiManager(
         message = joinPreservingEmoteRuns(processedWords)
         message = message.trim()
         
-        val chatroomId = chatStateManager.currentChatroomId ?: return
         val token = prefs.authToken ?: return
         val messageRef = System.currentTimeMillis().toString()
         
         // Celebration Interception
-        if (isCelebrationMode && currentCelebration != null && currentCelebrationSlug != null) {
+        if (useReplyAndCelebration && isCelebrationMode && currentCelebration != null && currentCelebrationSlug != null) {
              val celebrationId = currentCelebration!!.id
 
              // Consume immediately with message
              lifecycleScope.launch {
+                 if (destination != currentDestination()) return@launch
                  val originalText = message
                  
                  // Optimistic or waiting? Let's clear input first
@@ -693,6 +775,7 @@ class ChatUiManager(
                  
                  // Perform generic action with message
                  val result = repository.performCelebrationAction(chatroomId, celebrationId, "consume", message, token)
+                 if (destination != currentDestination()) return@launch
                  
                  result.onFailure { _ ->
                      // If failed, restore the message to input so user doesn't lose it
@@ -723,7 +806,7 @@ class ChatUiManager(
         // === Synchronous: Show local message IMMEDIATELY on main thread ===
         val sender = chatStateManager.currentUserSender ?: ChatSender(0, prefs.username ?: "Me", "#53fc18", emptyList())
         
-        val replyId = chatStateManager.currentReplyMessageId
+        val replyId = if (useReplyAndCelebration) chatStateManager.currentReplyMessageId else null
         val replyMessage = if (replyId != null) chatAdapter.currentList.find { it.id == replyId } else null
 
         val localMessage = ChatMessage(
@@ -763,7 +846,9 @@ class ChatUiManager(
 
         // === Async: Send API request in background without blocking ===
         lifecycleScope.launch {
+            if (destination != currentDestination()) return@launch
             val result = repository.sendChatMessage(token, chatroomId, message, messageRef, replyMessage)
+            if (destination != currentDestination()) return@launch
             
             if (result.isSuccess) {
                 // Log analytics event (anonymous - just counts, no content)
@@ -794,6 +879,33 @@ class ChatUiManager(
                     binding.chatErrorContainer.visibility = View.VISIBLE
                 }
             }
+        }
+    }
+
+    private fun insertCopiedCommandIntoEditor(message: String) {
+        binding.chatInput.setText(message)
+        binding.chatInput.setSelection(binding.chatInput.text?.length ?: 0)
+        binding.chatInput.requestFocus()
+        val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.showSoftInput(binding.chatInput, InputMethodManager.SHOW_IMPLICIT)
+        updateSendButtonState()
+        activity.chatInputResponsiveController.reapply()
+    }
+
+    private fun showDraftPreservedForCopiedCommand(copiedCommand: String) {
+        val copiedLabel = activity.getString(R.string.diag_copied)
+        try {
+            val snackbar = Snackbar.make(binding.chatContainer, copiedLabel, Snackbar.LENGTH_LONG)
+                .setAction(android.R.string.paste) {
+                    insertCopiedCommandIntoEditor(copiedCommand)
+                }
+                .setActionTextColor(ThemeEngine.resolve(activity, prefs).accent)
+            if (binding.chatInputContainer.isVisible && binding.chatInputContainer.isAttachedToWindow) {
+                snackbar.anchorView = binding.chatInputContainer
+            }
+            snackbar.show()
+        } catch (_: Exception) {
+            Toast.makeText(activity, copiedLabel, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -900,7 +1012,9 @@ class ChatUiManager(
             val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             val clip = ClipData.newPlainText("Kick Message", message.content)
             clipboard.setPrimaryClip(clip)
-            Toast.makeText(activity, activity.getString(R.string.message_copied), Toast.LENGTH_SHORT).show()
+            if (!prefs.chatNoCopyToastEnabled) {
+                Toast.makeText(activity, activity.getString(R.string.message_copied), Toast.LENGTH_SHORT).show()
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to copy message", e)
         }
@@ -928,13 +1042,16 @@ class ChatUiManager(
     
     private fun restoreClearedMessages() {
         if (clearedMessages.isNotEmpty()) {
-            chatAdapter.clearMessages()
-            chatAdapter.addMessages(clearedMessages)
+            val messagesToRestore = filterBlacklistedMessages(clearedMessages)
             clearedMessages = emptyList()
-            if (isChatAutoScrollEnabled) {
-                binding.chatRecyclerView.postDelayed({
-                    scrollToBottom()
-                }, 50)
+            chatAdapter.clearMessages()
+            if (messagesToRestore.isNotEmpty()) {
+                chatAdapter.addMessages(messagesToRestore)
+                if (isChatAutoScrollEnabled) {
+                    binding.chatRecyclerView.postDelayed({
+                        scrollToBottom()
+                    }, 50)
+                }
             }
         }
     }
@@ -951,13 +1068,13 @@ class ChatUiManager(
     }
     
     private fun handleMessageAdded() {
-        val layoutManager = binding.chatRecyclerView.layoutManager as? LinearLayoutManager
-        layoutManager?.findLastVisibleItemPosition() ?: -1
         val totalItems = chatAdapter.itemCount
         
         // Ensure empty state is hidden when any message (including system msg) is added
         if (totalItems > 0) {
-            binding.emptyChatText.visibility = View.GONE
+            if (binding.emptyChatText.visibility != View.GONE) {
+                binding.emptyChatText.visibility = View.GONE
+            }
             if (binding.chatRecyclerView.visibility != View.VISIBLE) {
                 binding.chatRecyclerView.visibility = View.VISIBLE
             }
@@ -986,6 +1103,7 @@ class ChatUiManager(
     }
 
     fun updateBufferCount(count: Int) {
+        if (bufferCount == count) return
         bufferCount = count
         if (!isChatAutoScrollEnabled) {
             updateJumpToBottomButton()
@@ -994,13 +1112,19 @@ class ChatUiManager(
     
     private fun updateJumpToBottomButton() {
         val totalCount = newMessageCount + bufferCount
-        if (totalCount > 0) {
+        val desiredText: String = if (totalCount > 0) {
             val countText = if (totalCount > 99) "99+" else totalCount.toString()
-            binding.chatJumpToBottom.text = activity.getString(R.string.chat_new_messages_count, countText)
+            activity.getString(R.string.chat_new_messages_count, countText)
         } else {
-            binding.chatJumpToBottom.text = activity.getString(R.string.chat_jump_to_bottom)
+            activity.getString(R.string.chat_jump_to_bottom)
         }
-        binding.chatJumpToBottom.visibility = View.VISIBLE
+        if (lastJumpToBottomText != desiredText || binding.chatJumpToBottom.text != desiredText) {
+            lastJumpToBottomText = desiredText
+            binding.chatJumpToBottom.text = desiredText
+        }
+        if (binding.chatJumpToBottom.visibility != View.VISIBLE) {
+            binding.chatJumpToBottom.visibility = View.VISIBLE
+        }
     }
 
     private fun updateCommandSuggestions(input: String) {
@@ -1106,8 +1230,9 @@ class ChatUiManager(
     }
 
     private fun isInputACommand(input: String): Boolean {
-        if (!input.startsWith("/")) return false
-        val commandName = input.trim().split(" ", limit = 2)[0].drop(1).lowercase()
+        val trimmed = input.trim()
+        if (!trimmed.startsWith("/")) return false
+        val commandName = trimmed.split(" ", limit = 2)[0].drop(1).lowercase()
         val allCommands = dev.xacnio.kciktv.shared.data.model.ChatCommands.getCommandsForUser(chatStateManager.isModeratorOrOwner)
         return allCommands.any { it.name == commandName }
     }
@@ -1284,6 +1409,8 @@ class ChatUiManager(
     }
     
     fun reset() {
+        cancelHistoryJobs()
+        chatHistorySessionGuard.invalidate()
         isHistoryLoading = false
         hasMoreHistory = true
         lastRequestedCursor = null
@@ -1291,13 +1418,18 @@ class ChatUiManager(
         newMessageCount = 0
         bufferCount = 0
         lastFlushUptimeMs = 0L
-        isFlushScheduled = false
-        mainHandler.removeCallbacks(flushMessagesRunnable)
+        lastJumpToBottomText = null
+        cancelPendingFlushCallbacks()
         // Reset Chat List
         chatAdapter.clearMessages()
         clearedMessages = emptyList()
         incomingMessageBuffer.clear()
         activeChattersStore.clear()
+        lastSyncedChattersCount = 0
+        activity.viewerCountManager.refreshLiveViewerCountDisplay()
+        binding.emptyChatText.isClickable = false
+        binding.emptyChatText.isFocusable = false
+        binding.emptyChatText.visibility = View.GONE
 
         // Reset Input
         binding.chatInput.text?.clear()
@@ -1355,10 +1487,251 @@ class ChatUiManager(
     fun setModeratorStatus(isMod: Boolean) {
         chatStateManager.setModeratorStatus(isMod)
     }
+    @Volatile
+    private var cachedBlockedWords: List<String> = ChatBlacklistPolicy.parseBlockedWords(prefs.chatBlacklistWords)
+    @Volatile
+    private var cachedBlockedUsers: Set<String> = ChatBlacklistPolicy.parseBlockedUsers(prefs.chatBlacklistUsers)
+    @Volatile
+    private var cachedHideBots: Boolean = prefs.chatHideBotsEnabled
+    @Volatile
+    private var cachedHideSubNotices: Boolean = prefs.chatHideSubNoticesEnabled
+    @Volatile
+    private var cachedHideRedemptions: Boolean = prefs.chatHideRedemptionsEnabled
+    @Volatile
+    private var cachedHideServiceMessages: Boolean = prefs.chatHideServiceMessagesEnabled
+    private var lastSyncedChattersCount = -1
+
+    private fun hasAnyChatFilterEnabled(): Boolean =
+        cachedBlockedWords.isNotEmpty() ||
+            cachedBlockedUsers.isNotEmpty() ||
+            cachedHideBots ||
+            cachedHideSubNotices ||
+            cachedHideRedemptions ||
+            cachedHideServiceMessages
+
+    fun refreshHighlightWords() {
+        val parsed = ChatNoiseFilterPolicy.parseHighlightWords(prefs.chatHighlightWords)
+        activity.runOnUiThread {
+            chatAdapter.setHighlightWords(parsed)
+        }
+    }
+
+    fun refreshBlacklistCache() {
+        cachedBlockedWords = ChatBlacklistPolicy.parseBlockedWords(prefs.chatBlacklistWords)
+        cachedBlockedUsers = ChatBlacklistPolicy.parseBlockedUsers(prefs.chatBlacklistUsers)
+        cachedHideBots = prefs.chatHideBotsEnabled
+        cachedHideSubNotices = prefs.chatHideSubNoticesEnabled
+        cachedHideRedemptions = prefs.chatHideRedemptionsEnabled
+        cachedHideServiceMessages = prefs.chatHideServiceMessagesEnabled
+        val blockedWords = cachedBlockedWords
+        val blockedUsers = cachedBlockedUsers
+        val hideBots = cachedHideBots
+        val hasFilters = hasAnyChatFilterEnabled()
+
+        val remainingBuffered = if (hasFilters) {
+            synchronized(incomingMessageBuffer) {
+                val iterator = incomingMessageBuffer.listIterator()
+                while (iterator.hasNext()) {
+                    val msg = iterator.next()
+                    if (isMessageBlacklisted(msg)) {
+                        iterator.remove()
+                    } else {
+                        val sanitized = sanitizeMessage(msg)
+                        if (sanitized !== msg) {
+                            iterator.set(sanitized)
+                        }
+                    }
+                }
+                incomingMessageBuffer.size
+            }
+        } else {
+            synchronized(incomingMessageBuffer) { incomingMessageBuffer.size }
+        }
+
+        activity.runOnUiThread {
+            chatAdapter.setQuoteFilters(blockedWords, blockedUsers, hideBots)
+            if (hasFilters) {
+                updateBufferCount(remainingBuffered)
+                val removedCount = chatAdapter.removeMatching { isMessageBlacklisted(it) }
+                if (chatStateManager.currentReplyMessage?.let { isMessageBlacklisted(it) } == true) {
+                    cancelReply()
+                }
+                if (removedCount > 0) {
+                    binding.chatRecyclerView.post {
+                        if (chatAdapter.itemCount == 0) {
+                            updateEmptyChatState()
+                        }
+                    }
+                }
+            }
+            activity.overlayManager.refreshPinnedMessageFilter()
+        }
+    }
+
+    fun isPinnedMessageBlocked(pinnedMessage: PinnedMessage, pinnedByUsername: String? = null): Boolean {
+        return PinnedMessageFilterPolicy.shouldHidePinnedMessage(
+            senderUsername = pinnedMessage.sender.username,
+            content = pinnedMessage.content,
+            pinnedByUsername = pinnedByUsername,
+            blockedWords = cachedBlockedWords,
+            blockedUsers = cachedBlockedUsers,
+            hideBots = cachedHideBots
+        )
+    }
+
+    private fun applyPinnedMessageFromHistory(pinnedMsg: ChatMessage?) {
+        if (pinnedMsg == null) {
+            activity.overlayManager.handlePinnedMessageFromHistory(null)
+            return
+        }
+        val sanitized = sanitizeMessage(pinnedMsg)
+        val pinnedMessage = PinnedMessage(
+            id = sanitized.id,
+            content = sanitized.content,
+            sender = sanitized.sender,
+            createdAt = sanitized.createdAt
+        )
+        activity.overlayManager.handlePinnedMessageFromHistory(pinnedMessage)
+    }
+
+    fun sanitizeMessage(message: ChatMessage): ChatMessage {
+        if (cachedBlockedWords.isEmpty() && cachedBlockedUsers.isEmpty() && !cachedHideBots) {
+            return message
+        }
+        return ChatQuoteFilter.sanitizeMessage(
+            message = message,
+            blockedWords = cachedBlockedWords,
+            blockedUsers = cachedBlockedUsers,
+            hideBots = cachedHideBots
+        )
+    }
+
+    fun isMessageBlacklisted(message: ChatMessage): Boolean {
+        if (ChatNoiseFilterPolicy.shouldHideMessage(
+                senderUsername = message.sender.username,
+                messageTypeName = message.type.name,
+                hideBots = cachedHideBots,
+                hideSubNotices = cachedHideSubNotices,
+                hideRedemptions = cachedHideRedemptions,
+                hideServiceMessages = cachedHideServiceMessages,
+                messageId = message.id
+            )
+        ) {
+            return true
+        }
+        if (cachedBlockedWords.isEmpty() && cachedBlockedUsers.isEmpty()) return false
+        if (message.type != MessageType.CHAT &&
+            message.type != MessageType.REWARD &&
+            message.type != MessageType.CELEBRATION &&
+            message.type != MessageType.GIFT
+        ) return false
+        return ChatBlacklistPolicy.shouldFilterParsed(
+            senderUsername = message.sender.username,
+            content = message.content,
+            blockedWords = cachedBlockedWords,
+            blockedUsers = cachedBlockedUsers
+        )
+    }
+
+    fun filterBlacklistedMessages(messages: List<ChatMessage>): List<ChatMessage> {
+        if (!hasAnyChatFilterEnabled()) return messages
+        return messages.mapNotNull { msg ->
+            if (isMessageBlacklisted(msg)) null else sanitizeMessage(msg)
+        }
+    }
+
+    fun activeChattersCount(): Int = activeChattersStore.count()
+
+    private fun syncChattersCountBadgeIfChanged(force: Boolean = false) {
+        if (!prefs.showChattersCountEnabled) return
+        val count = activeChattersStore.count()
+        if (force || count != lastSyncedChattersCount) {
+            lastSyncedChattersCount = count
+            activity.viewerCountManager.refreshLiveViewerCountDisplay()
+        }
+    }
+
     private var missedMessagesCount = 0
     private var isHistoryLoading = false
     private var hasMoreHistory = true
     private var lastRequestedCursor: String? = null
+    private var chatHistoryJob: Job? = null
+    private var olderChatHistoryJob: Job? = null
+    private var reconnectHistoryJob: Job? = null
+    private var loadMissedJob: Job? = null
+    private val chatHistorySessionGuard = ChatHistorySessionGuard()
+
+    private fun cancelHistoryJobs() {
+        chatHistoryJob?.cancel()
+        chatHistoryJob = null
+        olderChatHistoryJob?.cancel()
+        olderChatHistoryJob = null
+        reconnectHistoryJob?.cancel()
+        reconnectHistoryJob = null
+        loadMissedJob?.cancel()
+        loadMissedJob = null
+    }
+
+    private fun isHistorySessionActive(sessionGeneration: Long, channelId: Long): Boolean {
+        return chatHistorySessionGuard.isValid(
+            expectedGeneration = sessionGeneration,
+            expectedChannelId = channelId,
+            currentActivityChannelId = activity.currentChannelId
+        )
+    }
+
+    private fun updateEmptyChatState(isError: Boolean = false) {
+        val state = ChatHistoryPaginator.resolveEmptyStateAction(
+            itemCount = chatAdapter.itemCount,
+            hasMoreHistory = hasMoreHistory,
+            lastRequestedCursor = lastRequestedCursor,
+            isHistoryLoading = isHistoryLoading
+        )
+        val density = activity.resources.displayMetrics.density
+        val padH = (16 * density).roundToInt()
+        val padV = (12 * density).roundToInt()
+        when (state) {
+            ChatEmptyStateAction.HIDDEN -> {
+                binding.emptyChatText.isClickable = false
+                binding.emptyChatText.isFocusable = false
+                binding.emptyChatText.visibility = View.GONE
+            }
+            ChatEmptyStateAction.LOADING_MORE -> {
+                binding.emptyChatText.text = activity.getString(R.string.history_loading)
+                binding.emptyChatText.gravity = android.view.Gravity.CENTER
+                binding.emptyChatText.setTextColor(ThemeEngine.resolve(activity, prefs).textSecondary)
+                binding.emptyChatText.isClickable = false
+                binding.emptyChatText.isFocusable = false
+                binding.emptyChatText.setPadding(padH, padV, padH, padV)
+                binding.emptyChatText.visibility = View.VISIBLE
+            }
+            ChatEmptyStateAction.LOAD_MORE -> {
+                binding.emptyChatText.text = if (isError) {
+                    "${activity.getString(R.string.history_load_failed)}\n${activity.getString(R.string.load_more)}"
+                } else {
+                    activity.getString(R.string.load_more)
+                }
+                binding.emptyChatText.gravity = android.view.Gravity.CENTER
+                binding.emptyChatText.setTextColor(ThemeEngine.resolve(activity, prefs).accent)
+                binding.emptyChatText.isClickable = true
+                binding.emptyChatText.isFocusable = true
+                binding.emptyChatText.setPadding(padH, padV, padH, padV)
+                binding.emptyChatText.visibility = View.VISIBLE
+            }
+            ChatEmptyStateAction.NO_MESSAGES -> {
+                binding.emptyChatText.text = if (isError) {
+                    activity.getString(R.string.history_load_failed)
+                } else {
+                    activity.getString(R.string.no_messages)
+                }
+                binding.emptyChatText.gravity = android.view.Gravity.CENTER
+                binding.emptyChatText.setTextColor(android.graphics.Color.parseColor("#666666"))
+                binding.emptyChatText.isClickable = false
+                binding.emptyChatText.isFocusable = false
+                binding.emptyChatText.visibility = View.VISIBLE
+            }
+        }
+    }
     fun pauseChatUi() {
         if (isChatUiPaused) return
         isChatUiPaused = true
@@ -1424,19 +1797,26 @@ class ChatUiManager(
                 }
                 binding.emptyChatText.visibility = View.GONE
             })
+            syncChattersCountBadgeIfChanged()
         }
     }
     fun handleLoadMissedClick(buttonMessage: ChatMessage) {
         val cursor = buttonMessage.messageRef ?: return
         val channelId = activity.currentChannelId ?: chatStateManager.currentChatroomId ?: activity.currentChannel?.id?.toLongOrNull() ?: return
-        
-        lifecycleScope.launch {
+        val sessionGeneration = chatHistorySessionGuard.generation
+
+        loadMissedJob?.cancel()
+        loadMissedJob = lifecycleScope.launch {
             try {
                 val result = repository.getChatHistory(channelId, cursor)
+                if (!isHistorySessionActive(sessionGeneration, channelId)) return@launch
                 result.onSuccess { history ->
+                    if (!isHistorySessionActive(sessionGeneration, channelId)) return@onSuccess
                     val nextCursor = history.cursor
+                    val filteredMessages = filterBlacklistedMessages(history.messages)
                     if (nextCursor != null && nextCursor != cursor) {
                         activity.runOnUiThread {
+                            if (!isHistorySessionActive(sessionGeneration, channelId)) return@runOnUiThread
                             val oldestLoadedMsg = history.messages.minByOrNull { it.createdAt }
                             
                             val updatedButton = buttonMessage.copy(
@@ -1447,25 +1827,30 @@ class ChatUiManager(
                             
                             chatAdapter.removeMessage(buttonMessage.id)
                             
-                            val toAdd = history.messages.toMutableList()
+                            val toAdd = filteredMessages.toMutableList()
                             toAdd.add(updatedButton)
                             
                             chatAdapter.addMessages(toAdd, deduplicate = true, animate = false)
                         }
                     } else {
                         activity.runOnUiThread {
-                            if (history.messages.isNotEmpty()) {
-                                chatAdapter.addMessages(history.messages, deduplicate = true, animate = false)
+                            if (!isHistorySessionActive(sessionGeneration, channelId)) return@runOnUiThread
+                            if (filteredMessages.isNotEmpty()) {
+                                chatAdapter.addMessages(filteredMessages, deduplicate = true, animate = false)
                             }
                             chatAdapter.removeMessage(buttonMessage.id)
                         }
                     }
                 }.onFailure { e ->
+                    if (!isHistorySessionActive(sessionGeneration, channelId)) return@onFailure
                     Log.e(TAG, "Failed to load missed messages", e)
                     activity.runOnUiThread {
+                        if (!isHistorySessionActive(sessionGeneration, channelId)) return@runOnUiThread
                         Toast.makeText(activity, activity.getString(R.string.history_load_failed), Toast.LENGTH_SHORT).show()
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Error in handleLoadMissedClick", e)
             }
@@ -1481,53 +1866,125 @@ class ChatUiManager(
     fun loadOlderChatHistory() {
         if (isHistoryLoading || !hasMoreHistory) return
         val channelId = activity.currentChannelId ?: chatStateManager.currentChatroomId ?: activity.currentChannel?.id?.toLongOrNull() ?: return
-        
-        val oldestMsg = chatAdapter.currentList.firstOrNull { 
-            it.type == MessageType.CHAT || 
-            it.type == MessageType.REWARD || 
-            it.type == MessageType.CELEBRATION || 
+
+        val oldestChatCreatedAt = chatAdapter.currentList.firstOrNull {
+            it.type == MessageType.CHAT ||
+            it.type == MessageType.REWARD ||
+            it.type == MessageType.CELEBRATION ||
             it.type == MessageType.GIFT
-        } ?: return
+        }?.createdAt
+        val currentCursor = ChatHistoryPaginator.resolveOlderCursor(
+            lastRequestedCursor = lastRequestedCursor,
+            oldestMessageCreatedAt = oldestChatCreatedAt
+        ) ?: return
 
-        val fallbackCursor = (oldestMsg.createdAt * 1000).toString()
-        val currentCursor = lastRequestedCursor ?: fallbackCursor
-
+        val sessionGeneration = chatHistorySessionGuard.generation
         isHistoryLoading = true
-        
-        lifecycleScope.launch {
+        if (chatAdapter.itemCount == 0) {
+            activity.runOnUiThread {
+                if (isHistorySessionActive(sessionGeneration, channelId)) {
+                    updateEmptyChatState()
+                }
+            }
+        }
+
+        olderChatHistoryJob?.cancel()
+        olderChatHistoryJob = lifecycleScope.launch {
+            var latestCursor: String? = null
             try {
-                val result = repository.getChatHistory(channelId, currentCursor)
-                result.onSuccess { history ->
-                    lastRequestedCursor = history.cursor
-                    val messages = history.messages
+                val fetchResult = ChatHistoryPaginator.fetchUntilVisible(
+                    initialCursor = currentCursor,
+                    maxPages = ChatHistoryPaginator.DEFAULT_MAX_PAGES,
+                    fetchPage = { cursor ->
+                        if (!isHistorySessionActive(sessionGeneration, channelId)) {
+                            throw CancellationException("Stale chat session")
+                        }
+                        repository.getChatHistory(channelId, cursor).map { history ->
+                            latestCursor = history.cursor
+                            ChatHistoryPageResult(
+                                messages = history.messages,
+                                nextCursor = history.cursor,
+                                rawCount = history.messages.size
+                            )
+                        }
+                    },
+                    filterMessages = ::filterBlacklistedMessages
+                )
+                if (!isHistorySessionActive(sessionGeneration, channelId)) return@launch
+                fetchResult.onSuccess { pageResult ->
+                    if (!isHistorySessionActive(sessionGeneration, channelId)) return@onSuccess
+                    lastRequestedCursor = pageResult.lastCursor
+                    hasMoreHistory = pageResult.hasMore
+                    val messages = pageResult.messages
                     if (messages.isNotEmpty()) {
                         activity.runOnUiThread {
+                            if (!isHistorySessionActive(sessionGeneration, channelId)) return@runOnUiThread
                             val layoutManager = binding.chatRecyclerView.layoutManager as? LinearLayoutManager
                             val firstVisiblePos = layoutManager?.findFirstVisibleItemPosition() ?: 0
                             val offset = layoutManager?.findViewByPosition(firstVisiblePos)?.top ?: 0
-                            
+
                             val originalItemCount = chatAdapter.itemCount
+                            activeChattersStore.recordAll(messages)
+                            syncChattersCountBadgeIfChanged(force = true)
                             chatAdapter.addMessages(messages, deduplicate = true, animate = false, onCommit = {
                                 activity.runOnUiThread {
+                                    if (!isHistorySessionActive(sessionGeneration, channelId)) return@runOnUiThread
                                     val newItemCount = chatAdapter.itemCount
                                     val addedCount = newItemCount - originalItemCount
                                     if (addedCount > 0) {
-                                        val newFirstVisiblePos = firstVisiblePos + addedCount
-                                        layoutManager?.scrollToPositionWithOffset(newFirstVisiblePos, offset)
+                                        binding.emptyChatText.isClickable = false
+                                        binding.emptyChatText.isFocusable = false
+                                        binding.emptyChatText.visibility = View.GONE
+                                        binding.chatRecyclerView.visibility = View.VISIBLE
+                                        if (originalItemCount == 0) {
+                                            scrollToBottom()
+                                        } else {
+                                            val newFirstVisiblePos = firstVisiblePos + addedCount
+                                            layoutManager?.scrollToPositionWithOffset(newFirstVisiblePos, offset)
+                                        }
                                     }
                                 }
                             })
                         }
                     } else {
-                        hasMoreHistory = false
+                        isHistoryLoading = false
+                        activity.runOnUiThread {
+                            if (!isHistorySessionActive(sessionGeneration, channelId)) return@runOnUiThread
+                            if (chatAdapter.itemCount == 0) {
+                                updateEmptyChatState()
+                            }
+                        }
                     }
                 }.onFailure { e ->
+                    if (!isHistorySessionActive(sessionGeneration, channelId)) return@onFailure
+                    if (latestCursor != null) {
+                        lastRequestedCursor = latestCursor
+                    }
+                    isHistoryLoading = false
                     Log.e(TAG, "Failed to load older chat history", e)
+                    activity.runOnUiThread {
+                        if (!isHistorySessionActive(sessionGeneration, channelId)) return@runOnUiThread
+                        if (chatAdapter.itemCount == 0) {
+                            updateEmptyChatState(isError = true)
+                        }
+                    }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Error in loadOlderChatHistory", e)
-            } finally {
+                if (!isHistorySessionActive(sessionGeneration, channelId)) return@launch
                 isHistoryLoading = false
+                Log.e(TAG, "Error in loadOlderChatHistory", e)
+                activity.runOnUiThread {
+                    if (!isHistorySessionActive(sessionGeneration, channelId)) return@runOnUiThread
+                    if (chatAdapter.itemCount == 0) {
+                        updateEmptyChatState(isError = true)
+                    }
+                }
+            } finally {
+                if (chatHistorySessionGuard.generation == sessionGeneration) {
+                    isHistoryLoading = false
+                }
             }
         }
     }
@@ -1537,8 +1994,12 @@ class ChatUiManager(
             mainHandler.post { handleIncomingMessage(message) }
             return
         }
+        if (isMessageBlacklisted(message)) {
+            return
+        }
+        val sanitizedMessage = sanitizeMessage(message)
         // Before the paused/dropped paths below, so counts stay right while chat is hidden
-        activeChattersStore.record(message)
+        activeChattersStore.record(sanitizedMessage)
 
         val isPip = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N)
             activity.isInPictureInPictureMode else false
@@ -1551,7 +2012,7 @@ class ChatUiManager(
             }
             
             synchronized(incomingMessageBuffer) {
-                incomingMessageBuffer.add(message)
+                incomingMessageBuffer.add(sanitizedMessage)
                 if (incomingMessageBuffer.size > 200) {
                     incomingMessageBuffer.removeAt(0)
                     missedMessagesCount++
@@ -1562,14 +2023,14 @@ class ChatUiManager(
             // The UI is paused (mini/PIP/background) but we still surface mentions in real
             // time: add to the Mentions tab and fire the badge + vibrate + sound. The later
             // flush re-checks with dedup, so this never double-notifies.
-            if (detectAndRegisterMentions(listOf(message))) {
+            if (detectAndRegisterMentions(listOf(sanitizedMessage))) {
                 activity.updateMentionsBadge()
             }
             return
         }
 
         val bufSize = synchronized(incomingMessageBuffer) {
-            incomingMessageBuffer.add(message)
+            incomingMessageBuffer.add(sanitizedMessage)
             while (incomingMessageBuffer.size > 500) {
                 incomingMessageBuffer.removeAt(0)
             }
@@ -1579,20 +2040,49 @@ class ChatUiManager(
         scheduleFlushIfNeeded()
     }
 
-    fun startFlushing() {
-        isFlushingActive = true
-        mainHandler.removeCallbacks(flushMessagesRunnable)
+    private fun cancelPendingFlushCallbacks() {
         isFlushScheduled = false
+        mainHandler.removeCallbacks(flushMessagesRunnable)
+        if (isFlushFrameCallbackScheduled) {
+            isFlushFrameCallbackScheduled = false
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                try {
+                    Choreographer.getInstance().removeFrameCallback(flushFrameCallback)
+                } catch (_: Exception) {}
+            } else {
+                mainHandler.post {
+                    try {
+                        Choreographer.getInstance().removeFrameCallback(flushFrameCallback)
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+    }
+
+    private val flushFrameCallback = Choreographer.FrameCallback {
+        isFlushFrameCallbackScheduled = false
+        if (isFlushScheduled) {
+            flushMessagesRunnable.run()
+        }
+    }
+
+    fun startFlushing() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { startFlushing() }
+            return
+        }
+        isFlushingActive = true
+        cancelPendingFlushCallbacks()
         if (incomingMessageBuffer.isNotEmpty()) {
             isFlushScheduled = true
-            mainHandler.post(flushMessagesRunnable)
+            isFlushFrameCallbackScheduled = true
+            Choreographer.getInstance().postFrameCallback(flushFrameCallback)
         }
     }
 
     fun stopFlushing() {
         isFlushingActive = false
-        isFlushScheduled = false
-        mainHandler.removeCallbacks(flushMessagesRunnable)
+        cancelPendingFlushCallbacks()
     }
 
     private fun scheduleFlushIfNeeded() {
@@ -1617,7 +2107,13 @@ class ChatUiManager(
             lastFlushUptimeMs
         )
         isFlushScheduled = true
-        mainHandler.postDelayed(flushMessagesRunnable, delay)
+        if (delay <= ChatFlushPolicy.REALTIME_FRAME_COALESCE_MS) {
+            // Align immediate/realtime flushes to the display's native vsync (8.3ms @ 120Hz)
+            isFlushFrameCallbackScheduled = true
+            Choreographer.getInstance().postFrameCallback(flushFrameCallback)
+        } else {
+            mainHandler.postDelayed(flushMessagesRunnable, delay)
+        }
     }
 
     private val flushMessagesRunnable = Runnable {
@@ -1737,27 +2233,63 @@ class ChatUiManager(
             // If we updated messages but didn't add new ones, still update scroll state if needed
             handleMessageAdded()
         }
+        syncChattersCountBadgeIfChanged()
     }
 
     fun loadChatHistory(channelId: Long) {
+        cancelHistoryJobs()
+        val sessionGeneration = chatHistorySessionGuard.nextSession(channelId)
         isHistoryLoading = false
         hasMoreHistory = true
-        lifecycleScope.launch {
+        lastRequestedCursor = null
+        chatHistoryJob = lifecycleScope.launch {
+            var capturedFirstPage = false
+            var capturedPinnedMessage: ChatMessage? = null
+            var latestCursor: String? = null
             try {
                 activity.runOnUiThread {
+                    if (!isHistorySessionActive(sessionGeneration, channelId)) return@runOnUiThread
                     // Stay INVISIBLE so we can layout in background without glitching
                     chatAdapter.clearMessages()
                     binding.chatShimmer.root.visibility = View.VISIBLE
                     binding.chatRecyclerView.visibility = View.INVISIBLE
+                    binding.emptyChatText.isClickable = false
+                    binding.emptyChatText.isFocusable = false
                     binding.emptyChatText.visibility = View.GONE
                 }
 
-                val result = repository.getChatHistory(channelId, null)
-                result.onSuccess { history ->
-                    val messages = history.messages
+                val result = ChatHistoryPaginator.fetchUntilVisible(
+                    initialCursor = null,
+                    maxPages = ChatHistoryPaginator.DEFAULT_MAX_PAGES,
+                    fetchPage = { cursor ->
+                        if (!isHistorySessionActive(sessionGeneration, channelId)) {
+                            throw CancellationException("Stale chat session")
+                        }
+                        repository.getChatHistory(channelId, cursor).map { history ->
+                            if (!capturedFirstPage) {
+                                capturedFirstPage = true
+                                capturedPinnedMessage = history.pinnedMessage
+                            }
+                            latestCursor = history.cursor
+                            ChatHistoryPageResult(
+                                messages = history.messages,
+                                nextCursor = history.cursor,
+                                rawCount = history.messages.size
+                            )
+                        }
+                    },
+                    filterMessages = ::filterBlacklistedMessages
+                )
+                if (!isHistorySessionActive(sessionGeneration, channelId)) return@launch
+                result.onSuccess { pageResult ->
+                    if (!isHistorySessionActive(sessionGeneration, channelId)) return@onSuccess
+                    lastRequestedCursor = pageResult.lastCursor
+                    hasMoreHistory = pageResult.hasMore
+                    val messages = pageResult.messages
 
                     if (messages.isNotEmpty()) {
                         activity.runOnUiThread {
+                            if (!isHistorySessionActive(sessionGeneration, channelId)) return@runOnUiThread
                             if (chatStateManager.currentUserSender == null) {
                                 messages.findLast { it.sender.username == prefs.username }?.let {
                                     chatStateManager.currentUserSender = it.sender
@@ -1767,10 +2299,13 @@ class ChatUiManager(
                             // Submit messages while RV is still INVISIBLE to avoid flickering
                             chatAdapter.addMessages(messages, deduplicate = true, animate = false, onCommit = {
                                 activity.runOnUiThread {
+                                    if (!isHistorySessionActive(sessionGeneration, channelId)) return@runOnUiThread
                                     // Give it a tiny bit of time to settle layout
                                     binding.chatRecyclerView.post {
+                                        if (!isHistorySessionActive(sessionGeneration, channelId)) return@post
                                         scrollToBottom()
                                         binding.chatRecyclerView.postDelayed({
+                                            if (!isHistorySessionActive(sessionGeneration, channelId)) return@postDelayed
                                             binding.chatShimmer.root.visibility = View.GONE
                                             binding.chatRecyclerView.visibility = View.VISIBLE
                                             scrollToBottom()
@@ -1781,45 +2316,44 @@ class ChatUiManager(
 
                             // History seeds the chatter list too, not just live messages
                             activeChattersStore.recordAll(messages)
+                            syncChattersCountBadgeIfChanged(force = true)
 
                             binding.chatJumpToBottom.visibility = View.GONE
+                            binding.emptyChatText.isClickable = false
+                            binding.emptyChatText.isFocusable = false
                             binding.emptyChatText.visibility = View.GONE
+                            applyPinnedMessageFromHistory(capturedPinnedMessage)
                         }
                     } else {
                         activity.runOnUiThread {
+                            if (!isHistorySessionActive(sessionGeneration, channelId)) return@runOnUiThread
                             binding.chatShimmer.root.visibility = View.GONE
-                            binding.emptyChatText.text = activity.getString(R.string.no_messages)
-                            binding.emptyChatText.visibility = View.VISIBLE
                             binding.chatRecyclerView.visibility = View.VISIBLE
+                            updateEmptyChatState()
+                            applyPinnedMessageFromHistory(capturedPinnedMessage)
                         }
                     }
-
-                    val pinnedMsg = history.pinnedMessage
-                    if (pinnedMsg != null) {
-                         val pinnedMessage = PinnedMessage(
-                             id = pinnedMsg.id,
-                             content = pinnedMsg.content,
-                             sender = pinnedMsg.sender,
-                             createdAt = pinnedMsg.createdAt
-                         )
-                         activity.overlayManager.handlePinnedMessageFromHistory(pinnedMessage)
-                    } else {
-                         activity.overlayManager.handlePinnedMessageFromHistory(null)
-                    }
                 }.onFailure { e ->
+                    if (!isHistorySessionActive(sessionGeneration, channelId)) return@onFailure
+                    if (latestCursor != null) {
+                        lastRequestedCursor = latestCursor
+                    }
                     Log.e(TAG, "Failed loading history", e)
                     activity.runOnUiThread {
+                        if (!isHistorySessionActive(sessionGeneration, channelId)) return@runOnUiThread
                         binding.chatShimmer.root.visibility = View.GONE
-                        binding.emptyChatText.text = activity.getString(R.string.history_load_failed)
-                        binding.emptyChatText.visibility = View.VISIBLE
+                        updateEmptyChatState(isError = true)
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
+                if (!isHistorySessionActive(sessionGeneration, channelId)) return@launch
                 Log.e(TAG, "Error in loadChatHistory", e)
                 activity.runOnUiThread {
-                     binding.chatShimmer.root.visibility = View.GONE
-                     binding.emptyChatText.text = activity.getString(R.string.history_load_failed)
-                     binding.emptyChatText.visibility = View.VISIBLE
+                    if (!isHistorySessionActive(sessionGeneration, channelId)) return@runOnUiThread
+                    binding.chatShimmer.root.visibility = View.GONE
+                    updateEmptyChatState(isError = true)
                 }
             }
         }
@@ -1833,23 +2367,29 @@ class ChatUiManager(
      * pulled in on demand, then live messages continue underneath.
      */
     fun loadHistoryAfterReconnect(channelId: Long) {
+        reconnectHistoryJob?.cancel()
+        val sessionGeneration = chatHistorySessionGuard.generation
         isHistoryLoading = false
         hasMoreHistory = true
         lastRequestedCursor = null
-        lifecycleScope.launch {
+        reconnectHistoryJob = lifecycleScope.launch {
             try {
                 val result = repository.getChatHistory(channelId, null)
+                if (!isHistorySessionActive(sessionGeneration, channelId)) return@launch
                 result.onSuccess { history ->
-                    val messages = history.messages
+                    if (!isHistorySessionActive(sessionGeneration, channelId)) return@onSuccess
+                    val rawMessages = history.messages
+                    val messages = filterBlacklistedMessages(rawMessages)
                     activity.runOnUiThread {
-                        if (messages.isNotEmpty()) {
+                        if (!isHistorySessionActive(sessionGeneration, channelId)) return@runOnUiThread
+                        if (rawMessages.isNotEmpty()) {
                             if (chatStateManager.currentUserSender == null) {
-                                messages.findLast { it.sender.username == prefs.username }?.let {
+                                rawMessages.findLast { it.sender.username == prefs.username }?.let {
                                     chatStateManager.currentUserSender = it.sender
                                 }
                             }
 
-                            val oldestNew = messages.minByOrNull { it.createdAt }
+                            val oldestNew = rawMessages.minByOrNull { it.createdAt }
                             val cursor = oldestNew?.let { (it.createdAt * 1000).toString() }
 
                             // Sits just above the freshly loaded batch so the user can pull
@@ -1885,12 +2425,16 @@ class ChatUiManager(
                                 }
                             }
                             activeChattersStore.recordAll(messages)
+                            syncChattersCountBadgeIfChanged(force = true)
 
                             chatAdapter.addMessages(toAdd, deduplicate = true, animate = false, onCommit = {
+                                if (!isHistorySessionActive(sessionGeneration, channelId)) return@addMessages
                                 handleMessageAdded()
                                 if (binding.chatRecyclerView.visibility != View.VISIBLE) {
                                     binding.chatRecyclerView.visibility = View.VISIBLE
                                 }
+                                binding.emptyChatText.isClickable = false
+                                binding.emptyChatText.isFocusable = false
                                 binding.emptyChatText.visibility = View.GONE
                                 binding.chatShimmer.root.visibility = View.GONE
                             })
@@ -1902,22 +2446,14 @@ class ChatUiManager(
                             }
                         }
 
-                        val pinnedMsg = history.pinnedMessage
-                        if (pinnedMsg != null) {
-                            val pinnedMessage = PinnedMessage(
-                                id = pinnedMsg.id,
-                                content = pinnedMsg.content,
-                                sender = pinnedMsg.sender,
-                                createdAt = pinnedMsg.createdAt
-                            )
-                            activity.overlayManager.handlePinnedMessageFromHistory(pinnedMessage)
-                        } else {
-                            activity.overlayManager.handlePinnedMessageFromHistory(null)
-                        }
+                        applyPinnedMessageFromHistory(history.pinnedMessage)
                     }
                 }.onFailure { e ->
+                    if (!isHistorySessionActive(sessionGeneration, channelId)) return@onFailure
                     Log.e(TAG, "Failed loading history after reconnect", e)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Error in loadHistoryAfterReconnect", e)
             }
@@ -2019,11 +2555,13 @@ class ChatUiManager(
     }
 
     private fun performCelebrationAction(id: String, action: String) {
-        val chatroomId = chatStateManager.currentChatroomId ?: return
+        val destination = currentDestination() ?: return
         val token = prefs.authToken ?: return
         
         lifecycleScope.launch {
-            repository.performCelebrationAction(chatroomId, id, action, null, token)
+            if (destination != currentDestination()) return@launch
+            repository.performCelebrationAction(destination.chatroomId, id, action, null, token)
+            if (destination != currentDestination()) return@launch
             
             if (action == "consume" || action == "dismiss") {
                 hideCelebration(defer = false)
@@ -2086,6 +2624,8 @@ class ChatUiManager(
     }
 
     fun cleanup() {
+        cancelHistoryJobs()
+        chatHistorySessionGuard.invalidate()
         stopFlushing()
         celebrationAnimatorSet?.cancel()
         celebrationAnimatorSet = null
@@ -2093,5 +2633,247 @@ class ChatUiManager(
             binding.celebrationContainer.celebrationBannerIcon.clearAnimation()
         } catch (_: Exception) {}
         mainHandler.removeCallbacksAndMessages(null)
+    }
+}
+
+internal enum class ChatSendAction {
+    IGNORE_EMPTY,
+    EXECUTE_COMMAND,
+    INSERT_INTO_EDITOR,
+    KEEP_DRAFT_COPIED_ONLY,
+    SEND_MESSAGE
+}
+
+internal object ChatSendPolicy {
+    fun resolveSendAction(
+        message: String,
+        allowCommands: Boolean,
+        isKnownCommand: (String) -> Boolean,
+        hasExistingDraft: Boolean = false
+    ): ChatSendAction {
+        val trimmed = message.trim()
+        if (trimmed.isEmpty()) return ChatSendAction.IGNORE_EMPTY
+        if (trimmed.startsWith("/")) {
+            if (!allowCommands) {
+                return if (hasExistingDraft) {
+                    ChatSendAction.KEEP_DRAFT_COPIED_ONLY
+                } else {
+                    ChatSendAction.INSERT_INTO_EDITOR
+                }
+            }
+            if (isKnownCommand(trimmed)) return ChatSendAction.EXECUTE_COMMAND
+        }
+        return ChatSendAction.SEND_MESSAGE
+    }
+}
+
+internal object PinnedMessageFilterPolicy {
+    fun shouldHidePinnedMessage(
+        senderUsername: String?,
+        content: String?,
+        pinnedByUsername: String? = null,
+        blockedWords: List<String>,
+        blockedUsers: Set<String>,
+        hideBots: Boolean
+    ): Boolean {
+        if (hideBots && ChatNoiseFilterPolicy.isKnownBot(senderUsername)) return true
+        if (ChatBlacklistPolicy.shouldFilterParsed(
+                senderUsername = senderUsername,
+                content = content,
+                blockedWords = blockedWords,
+                blockedUsers = blockedUsers
+            )
+        ) {
+            return true
+        }
+        if (!pinnedByUsername.isNullOrBlank() &&
+            ChatBlacklistPolicy.isUserBlocked(pinnedByUsername, blockedUsers)
+        ) {
+            return true
+        }
+        return false
+    }
+
+    fun filterPinnedMessage(
+        message: ChatMessage?,
+        pinnedByUsername: String? = null,
+        blockedWords: List<String>,
+        blockedUsers: Set<String>,
+        hideBots: Boolean
+    ): ChatMessage? {
+        if (message == null) return null
+        if (shouldHidePinnedMessage(
+                senderUsername = message.sender.username,
+                content = message.content,
+                pinnedByUsername = pinnedByUsername,
+                blockedWords = blockedWords,
+                blockedUsers = blockedUsers,
+                hideBots = hideBots
+            )
+        ) {
+            return null
+        }
+        return ChatQuoteFilter.sanitizeMessage(
+            message = message,
+            blockedWords = blockedWords,
+            blockedUsers = blockedUsers,
+            hideBots = hideBots
+        )
+    }
+}
+
+internal enum class ChatEmptyStateAction {
+    HIDDEN,
+    NO_MESSAGES,
+    LOAD_MORE,
+    LOADING_MORE
+}
+
+internal class ChatHistorySessionGuard {
+    @Volatile
+    var generation: Long = 0L
+        private set
+
+    @Volatile
+    var activeChannelId: Long? = null
+        private set
+
+    fun nextSession(channelId: Long? = null): Long {
+        val next = generation + 1L
+        generation = next
+        activeChannelId = channelId
+        return next
+    }
+
+    fun invalidate(): Long {
+        val next = generation + 1L
+        generation = next
+        activeChannelId = null
+        return next
+    }
+
+    fun isValid(
+        expectedGeneration: Long,
+        expectedChannelId: Long,
+        currentActivityChannelId: Long?
+    ): Boolean {
+        if (expectedGeneration != generation) return false
+        if (activeChannelId != null && activeChannelId != expectedChannelId) return false
+        if (currentActivityChannelId != null && currentActivityChannelId != expectedChannelId) return false
+        return true
+    }
+}
+
+internal data class ChatHistoryPageResult<T>(
+    val messages: List<T>,
+    val nextCursor: String?,
+    val rawCount: Int
+)
+
+internal data class ChatHistoryFetchResult<T>(
+    val messages: List<T>,
+    val lastCursor: String?,
+    val hasMore: Boolean,
+    val pagesFetched: Int
+)
+
+internal object ChatHistoryPaginator {
+    const val DEFAULT_MAX_PAGES = 5
+
+    fun canLoadMoreFromEmptyState(
+        itemCount: Int,
+        hasMoreHistory: Boolean,
+        lastRequestedCursor: String?,
+        isHistoryLoading: Boolean = false
+    ): Boolean {
+        return itemCount == 0 &&
+            !isHistoryLoading &&
+            hasMoreHistory &&
+            !lastRequestedCursor.isNullOrBlank()
+    }
+
+    fun resolveEmptyStateAction(
+        itemCount: Int,
+        hasMoreHistory: Boolean,
+        lastRequestedCursor: String?,
+        isHistoryLoading: Boolean
+    ): ChatEmptyStateAction {
+        if (itemCount > 0) return ChatEmptyStateAction.HIDDEN
+        if (isHistoryLoading) return ChatEmptyStateAction.LOADING_MORE
+        if (hasMoreHistory && !lastRequestedCursor.isNullOrBlank()) {
+            return ChatEmptyStateAction.LOAD_MORE
+        }
+        return ChatEmptyStateAction.NO_MESSAGES
+    }
+
+    fun resolveOlderCursor(
+        lastRequestedCursor: String?,
+        oldestMessageCreatedAt: Long?
+    ): String? {
+        return lastRequestedCursor?.takeIf { it.isNotBlank() }
+            ?: oldestMessageCreatedAt?.let { (it * 1000).toString() }
+    }
+
+    suspend fun <T> fetchUntilVisible(
+        initialCursor: String?,
+        maxPages: Int = DEFAULT_MAX_PAGES,
+        fetchPage: suspend (cursor: String?) -> Result<ChatHistoryPageResult<T>>,
+        filterMessages: (List<T>) -> List<T>
+    ): Result<ChatHistoryFetchResult<T>> {
+        val safeMaxPages = maxPages.coerceAtLeast(1)
+        val visitedCursors = HashSet<String>()
+        if (initialCursor != null) {
+            visitedCursors.add(initialCursor)
+        }
+
+        var cursor = initialCursor
+        var lastCursor: String? = initialCursor
+        var hasMore = true
+        var pagesFetched = 0
+
+        while (pagesFetched < safeMaxPages) {
+            val page = fetchPage(cursor).getOrElse { error ->
+                return Result.failure(error)
+            }
+            pagesFetched++
+            lastCursor = page.nextCursor
+
+            val visible = filterMessages(page.messages)
+            val nextCursor = page.nextCursor
+
+            if (page.rawCount == 0 || nextCursor.isNullOrBlank() || !visitedCursors.add(nextCursor)) {
+                hasMore = false
+                return Result.success(
+                    ChatHistoryFetchResult(
+                        messages = visible,
+                        lastCursor = nextCursor,
+                        hasMore = false,
+                        pagesFetched = pagesFetched
+                    )
+                )
+            }
+
+            if (visible.isNotEmpty()) {
+                return Result.success(
+                    ChatHistoryFetchResult(
+                        messages = visible,
+                        lastCursor = nextCursor,
+                        hasMore = true,
+                        pagesFetched = pagesFetched
+                    )
+                )
+            }
+
+            cursor = nextCursor
+        }
+
+        return Result.success(
+            ChatHistoryFetchResult(
+                messages = emptyList(),
+                lastCursor = lastCursor,
+                hasMore = hasMore,
+                pagesFetched = pagesFetched
+            )
+        )
     }
 }

@@ -36,12 +36,13 @@ class ChatStateManager(
     val prefs: AppPreferences
 ) {
     private val TAG = "ChatStateManager"
+    private val chatroomBinding = ChatroomSessionBinding()
     
     // Chat State
-    var currentChatroomId: Long? = null
-        private set
-    var currentChatroom: ChatroomInfo? = null
-        private set
+    val currentChatroomId: Long? get() = chatroomBinding.chatroomId
+    val currentChatroom: ChatroomInfo? get() = chatroomBinding.chatroom
+    internal fun sendDestination(generation: Long, sessionActive: Boolean) =
+        chatroomBinding.sendDestination(generation, sessionActive)
     var chatSettings: dev.xacnio.kciktv.shared.data.model.ChatSettingsData? = null
     var currentUserSender: ChatSender? = null
     var currentChatErrorMessage: String? = null
@@ -109,17 +110,22 @@ class ChatStateManager(
     /**
      * Update chatroom info
      */
-    fun updateChatroom(chatroom: ChatroomInfo) {
-        currentChatroom = chatroom
-        currentChatroomId = chatroom.id
+    fun updateChatroom(chatroom: ChatroomInfo?) {
+        // Settings and chat events may refine the verified room, but cannot bind a
+        // different room or restore a room after the current session was reset.
+        chatroomBinding.refineOrClear(chatroom)
+    }
+
+    /** Bind the base room as soon as chatInfo is accepted for the current channel session. */
+    fun bindChatroomForCurrentSession(chatroom: ChatroomInfo?, chatroomId: Long) {
+        chatroomBinding.bind(chatroom, chatroomId)
     }
     
     /**
      * Reset chat state for a new channel
      */
     fun resetForNewChannel() {
-        currentChatroomId = null
-        currentChatroom = null
+        chatroomBinding.clear()
         chatSettings = null
         currentUserSender = null
         isModeratorOrOwner = false
@@ -327,5 +333,37 @@ class ChatStateManager(
         stopSlowModeCountdown()
         stopTimeoutCountdown()
         mainHandler.removeCallbacksAndMessages(null)
+    }
+}
+
+internal data class ChatSendDestination(val generation: Long, val chatroomId: Long)
+
+internal class ChatroomSessionBinding {
+    var chatroomId: Long? = null
+        private set
+    var chatroom: ChatroomInfo? = null
+        private set
+
+    fun sendDestination(generation: Long, sessionActive: Boolean): ChatSendDestination? {
+        if (!sessionActive) return null
+        return ChatSendDestination(generation, chatroomId ?: return null)
+    }
+
+    fun bind(room: ChatroomInfo?, id: Long) {
+        chatroomId = id.takeIf { it > 0L && (room == null || room.id == it) }
+        chatroom = room?.takeIf { chatroomId != null }
+    }
+
+    fun refineOrClear(room: ChatroomInfo?) {
+        if (room == null) {
+            clear()
+        } else if (chatroomId != null && room.id == chatroomId) {
+            chatroom = room
+        }
+    }
+
+    fun clear() {
+        chatroomId = null
+        chatroom = null
     }
 }

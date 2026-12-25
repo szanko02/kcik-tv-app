@@ -16,6 +16,54 @@ import com.amazonaws.ivs.player.Player
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 
 /**
+ * Pure-Kotlin dispatcher for MediaSession transport controls so pause/play/stop share
+ * the exact same manual-pause and auto-reload invalidation rules as on-screen/PiP controls.
+ */
+internal object MediaSessionControlDispatcher {
+    fun handlePlay(
+        controlState: PlaybackControlState,
+        clearSleepTimerPause: () -> Unit,
+        resumeDeferredInitialLoad: () -> Boolean,
+        playPlayer: () -> Unit,
+        onPlaybackStateUpdated: (isPlaying: Boolean) -> Unit
+    ) {
+        clearSleepTimerPause()
+        controlState.setUserPaused(false)
+        if (!resumeDeferredInitialLoad()) {
+            playPlayer()
+        }
+        onPlaybackStateUpdated(true)
+    }
+
+    fun handlePause(
+        controlState: PlaybackControlState,
+        cancelPendingAutoReloads: () -> Unit,
+        pausePlayer: () -> Unit,
+        onPlaybackStateUpdated: (isPlaying: Boolean) -> Unit
+    ) {
+        controlState.setUserPaused(true)
+        cancelPendingAutoReloads()
+        pausePlayer()
+        onPlaybackStateUpdated(false)
+    }
+
+    fun handleStop(
+        controlState: PlaybackControlState,
+        cancelPendingAutoReloads: () -> Unit,
+        pausePlayer: () -> Unit,
+        hideNotification: () -> Unit,
+        onStoppedUiUpdated: () -> Unit
+    ) {
+        controlState.setUserPaused(true)
+        controlState.isPlaybackStoppedByHost = true
+        cancelPendingAutoReloads()
+        pausePlayer()
+        hideNotification()
+        onStoppedUiUpdated()
+    }
+}
+
+/**
  * Manages media session setup, state updates, and playback notifications.
  */
 class MediaSessionManager(
@@ -29,23 +77,41 @@ class MediaSessionManager(
     fun setupMediaSession() {
         mediaSessionHelper = MediaSessionHelper(activity, object : MediaSessionHelper.MediaSessionListener {
             override fun onPlayRequested() {
-                activity.sleepTimerManager.clearSleepTimerPause()
-                activity.ivsPlayer?.play()
-                updateMediaSessionState(true)
-                activity.updatePiPUi(true)
-                if (activity.isBackgroundAudioEnabled) showNotification(true)
+                MediaSessionControlDispatcher.handlePlay(
+                    controlState = activity.playbackControlState,
+                    clearSleepTimerPause = { activity.sleepTimerManager.clearSleepTimerPause() },
+                    resumeDeferredInitialLoad = activity::resumeDeferredInitialLoad,
+                    playPlayer = { activity.ivsPlayer?.play() },
+                    onPlaybackStateUpdated = { playing ->
+                        updateMediaSessionState(playing)
+                        activity.updatePiPUi(playing)
+                        if (activity.isBackgroundAudioEnabled) showNotification(playing)
+                    }
+                )
             }
             override fun onPauseRequested() {
-                activity.ivsPlayer?.pause()
-                updateMediaSessionState(false)
-                activity.updatePiPUi(false)
-                if (activity.isBackgroundAudioEnabled) showNotification(false)
+                MediaSessionControlDispatcher.handlePause(
+                    controlState = activity.playbackControlState,
+                    cancelPendingAutoReloads = { activity.playerManager.cancelPendingAutoReloads() },
+                    pausePlayer = { activity.ivsPlayer?.pause() },
+                    onPlaybackStateUpdated = { playing ->
+                        updateMediaSessionState(playing)
+                        activity.updatePiPUi(playing)
+                        if (activity.isBackgroundAudioEnabled) showNotification(playing)
+                    }
+                )
             }
             override fun onMuteRequested() {
                 activity.playerControlsManager.toggleMute()
             }
             override fun onStopRequested() {
-                hideNotification()
+                MediaSessionControlDispatcher.handleStop(
+                    controlState = activity.playbackControlState,
+                    cancelPendingAutoReloads = { activity.playerManager.cancelPendingAutoReloads() },
+                    pausePlayer = { activity.ivsPlayer?.pause() },
+                    hideNotification = { hideNotification() },
+                    onStoppedUiUpdated = { activity.updatePiPUi(false) }
+                )
             }
         })
         mediaSessionHelper?.setupMediaSession()

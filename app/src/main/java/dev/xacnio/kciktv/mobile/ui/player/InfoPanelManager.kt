@@ -15,6 +15,7 @@ import androidx.appcompat.app.AlertDialog
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.model.ChannelItem
+import dev.xacnio.kciktv.shared.data.util.PreloadCache
 import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 
 /**
@@ -30,14 +31,32 @@ class InfoPanelManager(private val activity: MobilePlayerActivity) {
         private const val TAG = "InfoPanelManager"
     }
 
+    private fun currentOwnerKey(): String? =
+        if (prefs.isLoggedIn && !prefs.authToken.isNullOrBlank()) {
+            PreloadCache.accountOwnerKey(prefs.userId, prefs.username, prefs.authToken)
+        } else {
+            null
+        }
+
     /**
-     * Propagates the current follow status to the channel profile screen's own follow button.
+     * Propagates the current follow status to the channel profile screen's own follow button
+     * ONLY for the matching `(ownerKey, channelSlug)` pair.
      * The video player's info panel no longer shows its own follow button.
      */
-    fun updateFollowButtonState() {
+    fun updateFollowButtonState(
+        channelSlug: String? = activity.currentChannel?.slug,
+        isFollowing: Boolean = activity.currentIsFollowing,
+        ownerKey: String? = currentOwnerKey()
+    ) {
         if (activity.isChannelOwner) return
-        if (prefs.authToken.isNullOrEmpty()) return
-        channelProfileManager.updateChannelProfileFollowButton(activity.currentIsFollowing)
+        if (!prefs.isLoggedIn || prefs.authToken.isNullOrEmpty()) return
+        val targetSlug = channelSlug?.takeIf { it.isNotBlank() } ?: return
+        val activeOwner = ownerKey?.takeIf { it.isNotBlank() } ?: return
+        channelProfileManager.updateChannelProfileFollowButton(
+            isFollowing = isFollowing,
+            channelSlug = targetSlug,
+            ownerKey = activeOwner
+        )
     }
 
     /**
@@ -77,8 +96,10 @@ class InfoPanelManager(private val activity: MobilePlayerActivity) {
     fun followChannel(channel: ChannelItem) {
         val token = prefs.authToken ?: return
 
-        // Also update channel profile if open
-        if (channelProfileManager.isChannelProfileVisible) {
+        // Also update channel profile if open for this channel
+        if (channelProfileManager.isChannelProfileVisible &&
+            channelProfileManager.isShowingChannel(channel.slug)
+        ) {
             channelProfileManager.showChannelProfileFollowLoading()
         }
 
@@ -107,8 +128,10 @@ class InfoPanelManager(private val activity: MobilePlayerActivity) {
     private fun unfollowChannel(channel: ChannelItem) {
         val token = prefs.authToken ?: return
 
-        // Also update channel profile if open
-        if (channelProfileManager.isChannelProfileVisible) {
+        // Also update channel profile if open for this channel
+        if (channelProfileManager.isChannelProfileVisible &&
+            channelProfileManager.isShowingChannel(channel.slug)
+        ) {
             channelProfileManager.showChannelProfileFollowLoading()
         }
 

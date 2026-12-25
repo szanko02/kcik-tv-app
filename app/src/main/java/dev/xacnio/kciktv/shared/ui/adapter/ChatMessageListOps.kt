@@ -107,4 +107,28 @@ internal object ChatMessageListOps {
         idSet.clear()
         idSet.addAll(cache.map { it.id })
     }
+
+    /**
+     * Removes every message matching [predicate] from [cache] and synchronizes [idSet].
+     * Uses an explicit iterator for API 23 compatibility.
+     *
+     * @return the number of removed messages.
+     */
+    fun removeMatching(
+        cache: MutableList<ChatMessage>,
+        idSet: MutableSet<String>,
+        predicate: (ChatMessage) -> Boolean
+    ): Int {
+        var removed = 0
+        val iterator = cache.iterator()
+        while (iterator.hasNext()) {
+            val msg = iterator.next()
+            if (predicate(msg)) {
+                iterator.remove()
+                idSet.remove(msg.id)
+                removed++
+            }
+        }
+        return removed
+    }
 }

@@ -106,8 +106,7 @@ class AppStorageOptimizerTest {
     }
 
     @Test
-    fun startupCleanupSchedulesSafeWebViewCacheClearWhenOverThresholdWithoutUnlinkingLiveCache() {
-        AppStorageOptimizer.resetPendingWebViewCacheClearForTest()
+    fun startupCleanupDeletesCrashReportsWithoutTouchingLiveWebViewCacheOrStorage() {
         val cacheDir = tempFolder.newFolder("cache_wv")
         val filesDir = tempFolder.newFolder("files_wv")
         val appWebView = tempFolder.newFolder("app_webview_wv")
@@ -135,7 +134,7 @@ class AppStorageOptimizerTest {
             parentFile?.mkdirs()
             writeBytes(ByteArray(7 * 1024 * 1024))
         }
-        // Unrelated glide cache must NOT be touched by WebView cache inspection
+        // Unrelated glide cache must NOT be touched by startup cleanup
         val glideFile = File(cacheDir, "glide_cache/keep.0").apply {
             parentFile?.mkdirs()
             writeBytes(ByteArray(1024))
@@ -150,9 +149,7 @@ class AppStorageOptimizerTest {
             shouldDeleteUpdateApk = { false }
         )
 
-        // Startup cleanup schedules safe main-thread clearCache(true) rather than deleting live files
-        assertTrue(AppStorageOptimizer.consumePendingWebViewCacheClear())
-        assertFalse(AppStorageOptimizer.consumePendingWebViewCacheClear())
+        // Startup cleanup removes crash dumps but leaves live WebView caches, cookies, and storage warm
         assertFalse(crashDump.exists())
         assertTrue(cacheDirWebViewFile.exists())
         assertTrue(romWebViewFile.exists())

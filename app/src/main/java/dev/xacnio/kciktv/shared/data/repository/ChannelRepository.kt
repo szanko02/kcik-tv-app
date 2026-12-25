@@ -40,7 +40,8 @@ import dev.xacnio.kciktv.shared.util.DateParseUtils
 
 data class ChannelListData(
     val channels: List<ChannelItem>,
-    val nextCursor: String?
+    val nextCursor: String?,
+    val isCompleteFollowingList: Boolean = false
 )
 
 /**
@@ -749,9 +750,10 @@ class ChannelRepository {
             }
             
             val nextCursor = v2Body?.nextCursor?.toString()
+            val isCompleteFollowingList = v2Res.isSuccess && v2Body != null
             
-            Log.d(TAG, "Following Hybrid success: ${sortedChannels.size} channels total, next: $nextCursor")
-            Result.success(ChannelListData(sortedChannels, nextCursor))
+            Log.d(TAG, "Following Hybrid success: ${sortedChannels.size} channels total, next: $nextCursor, complete=$isCompleteFollowingList")
+            Result.success(ChannelListData(sortedChannels, nextCursor, isCompleteFollowingList = isCompleteFollowingList))
             
         } catch (e: CancellationException) {
             throw e
@@ -760,6 +762,31 @@ class ChannelRepository {
             Result.failure(e)
         }
     }
+
+    /**
+     * Single lightweight API call for background live stream notification polling.
+     * Uses v1 (`api/v1/user/livestreams`), which returns live followed channels only
+     * with livestream IDs and titles. Falls back once to v2 if v1 is unavailable or
+     * rejects auth (401/403), and verifies session validity before returning a
+     * permanent 401 cancellation error.
+     */
+    suspend fun getFollowingLiveStreamsForNotifications(token: String): Result<List<ChannelItem>> =
+        withContext(Dispatchers.IO) {
+            try {
+                val cleanToken = token.filter { it.code in 33..126 }
+                val bearer = "Bearer $cleanToken"
+                fetchFollowingLiveStreamsForNotifications(
+                    v1Call = { channelService.getFollowingLiveStreamsV1(bearer) },
+                    v2Call = { channelService.getFollowingLiveStreams(bearer) },
+                    sessionCheckCall = { RetrofitClient.authService.getUser(bearer) }
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Following notification poll exception: ${e.message}", e)
+                Result.failure(e)
+            }
+        }
 
     /**
      * Old v2 following list (Can be used for fallback and seeing offline channels)
@@ -2113,16 +2140,12 @@ class ChannelRepository {
     }
 
     suspend fun getClipPlayDetails(id: String): Result<dev.xacnio.kciktv.shared.data.model.ClipPlayResponse> = withContext(Dispatchers.IO) {
-        try {
-            val response = channelService.getClipPlayDetails(id)
-            if (response.isSuccessful && response.body() != null) {
-                Result.success(response.body()!!)
-            } else {
-                Result.failure(Exception("API error: ${response.code()}"))
-            }
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
+        fetchClipPlayDetailsWithFallback(
+            rawClipId = id,
+            v1Call = { clipId -> liveStreamsService.getClipV1(clipId) },
+            v2Call = { clipId -> channelService.getClipPlayDetails(clipId) },
+            onWarn = { msg -> Log.w(TAG, msg) }
+        )
     }
 
     /**
@@ -2412,7 +2435,7 @@ class ChannelRepository {
 
 
 
-private suspend fun <T> readFollowingResponse(request: suspend () -> Response<T>): Result<T?> =
+private suspend fun <T> readFollowingResponse(request: suspend () -> Response<out T>): Result<T?> =
     try {
         val response = request()
         if (response.isSuccessful) Result.success(response.body())
@@ -2428,3 +2451,149 @@ internal fun selectFollowingFailure(failures: List<Throwable>): Throwable =
         ?: failures.firstOrNull { (it as? HttpException)?.code()?.let { code -> code in 500..599 } == true }
         ?: failures.firstOrNull { it is java.io.IOException }
         ?: failures.first()
+
+internal suspend fun fetchFollowingLiveStreamsForNotifications(
+    v1Call: suspend () -> Response<List<LiveStreamItem>>,
+    v2Call: suspend () -> Response<FollowedChannelsResponse>,
+    sessionCheckCall: (suspend () -> Response<*>)? = null
+): Result<List<ChannelItem>> {
+    val v1Result = readFollowingResponse(v1Call)
+    val v1Error = v1Result.exceptionOrNull()
+    val v1Code = (v1Error as? HttpException)?.code()
+    if (v1Result.isSuccess) {
+        val v1Body = v1Result.getOrNull()
+        if (v1Body != null) {
+            return Result.success(v1Body.map { ChannelItem.fromLiveStreamItem(it) })
+        }
+    } else {
+        val shouldFallbackToV2 =
+            v1Code == 401 || v1Code == 403 || v1Code == 404 || v1Code == 405 || v1Code == 410
+        if (!shouldFallbackToV2) {
+            return Result.failure(v1Error ?: Exception("Following v1 API error"))
+        }
+    }
+
+    val v2Result = readFollowingResponse(v2Call)
+    if (v2Result.isSuccess) {
+        val v2Body = v2Result.getOrNull()
+            ?: return Result.failure(java.io.IOException("Empty following v2 response body"))
+        val liveOnly = v2Body.channels
+            .filter { it.isLive }
+            .map { ChannelItem.fromFollowedChannelItem(it) }
+        return Result.success(liveOnly)
+    }
+
+    val v2Error = v2Result.exceptionOrNull() ?: Exception("Following v2 API error")
+    val v2Code = (v2Error as? HttpException)?.code()
+    val v1AuthRejected = v1Code == 401 || v1Code == 403
+    val v2AuthRejected = v2Code == 401 || v2Code == 403
+    val v1EndpointUnavailable = v1Code == 404 || v1Code == 405 || v1Code == 410
+
+    if ((v1AuthRejected && v2AuthRejected) || (v1EndpointUnavailable && v2AuthRejected)) {
+        if (sessionCheckCall != null) {
+            val sessionResult = readFollowingResponse(sessionCheckCall)
+            if (sessionResult.isSuccess) {
+                return Result.failure(
+                    IllegalStateException(
+                        "Following endpoints rejected auth (v1=$v1Code, v2=$v2Code) while session is valid"
+                    )
+                )
+            }
+            val sessionError =
+                sessionResult.exceptionOrNull() ?: java.io.IOException("Session check failed")
+            // Only return 401 when the session check itself confirms HTTP 401 (expired session).
+            // HTTP 403 is ambiguous (WAF/Cloudflare/proxy/access restriction) and must not inherit
+            // an earlier 401 from v1/v2 or trigger full cancellation of background notifications.
+            return Result.failure(sessionError)
+        }
+        val authFailure = when {
+            v1Code == 401 && v2Code == 401 -> v1Error!!
+            v1EndpointUnavailable && v2Code == 401 -> v2Error
+            v2Code == 403 -> v2Error
+            v1Code == 403 -> v1Error!!
+            else -> v2Error
+        }
+        return Result.failure(authFailure)
+    }
+
+    if (v2Code != 401 && v2Code != 403) {
+        return Result.failure(v2Error)
+    }
+    if (v1Error != null && v1Code != 401 && v1Code != 403) {
+        return Result.failure(v1Error)
+    }
+    return Result.failure(
+        java.io.IOException("Following auth check inconclusive (v1=$v1Code, v2=$v2Code)")
+    )
+}
+
+/**
+ * Resolves clip metadata and playback URL by querying Kick's web.kick.com v1 clip endpoint first
+ * and falling back to legacy kick.com/api/v2/clips/{clipId}/play if v1 fails or lacks a playable URL.
+ */
+internal suspend fun fetchClipPlayDetailsWithFallback(
+    rawClipId: String,
+    v1Call: suspend (String) -> Response<WebClipDetailResponse>,
+    v2Call: suspend (String) -> Response<ClipPlayResponse>,
+    onWarn: (String) -> Unit = {}
+): Result<ClipPlayResponse> {
+    val clipId = rawClipId.trim().trimEnd('.', ',', '!', '?', ')', ']', '}', ';', ':')
+    if (clipId.isEmpty()) {
+        return Result.failure(IllegalArgumentException("Clip ID is blank"))
+    }
+
+    var v1FallbackCandidate: ClipPlayResponse? = null
+    var v1Failure: Throwable? = null
+
+    try {
+        val v1Response = v1Call(clipId)
+        if (v1Response.isSuccessful) {
+            val mapped = v1Response.body()?.toClipPlayResponse(fallbackClipId = clipId)
+            val clip = mapped?.clip
+            if (clip != null) {
+                val hasPlayableUrl = !clip.videoUrl.isNullOrBlank() || !clip.clipUrl.isNullOrBlank()
+                if (hasPlayableUrl) {
+                    return Result.success(mapped)
+                }
+                v1FallbackCandidate = mapped
+                onWarn("getClipPlayDetails v1 returned no playback_url for clipId=$clipId, trying legacy v2")
+            } else {
+                v1Failure = Exception("API error: empty v1 clip response")
+                onWarn("getClipPlayDetails v1 returned empty body for clipId=$clipId")
+            }
+        } else {
+            v1Failure = Exception("API error: ${v1Response.code()}")
+            onWarn("getClipPlayDetails v1 failed for clipId=$clipId: HTTP ${v1Response.code()}")
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        v1Failure = e
+        onWarn("getClipPlayDetails v1 exception for clipId=$clipId: ${e.message}")
+    }
+
+    // Legacy fallback: kick.com/api/v2/clips/{clipId}/play
+    try {
+        val v2Response = v2Call(clipId)
+        val v2Body = v2Response.body()
+        if (v2Response.isSuccessful && v2Body?.clip != null) {
+            return Result.success(v2Body)
+        }
+        if (v1FallbackCandidate != null) {
+            return Result.success(v1FallbackCandidate)
+        }
+        val v2Error = if (v2Response.isSuccessful) {
+            Exception("API error: empty v2 clip response")
+        } else {
+            Exception("API error: ${v2Response.code()}")
+        }
+        return Result.failure(v2Error)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        if (v1FallbackCandidate != null) {
+            return Result.success(v1FallbackCandidate)
+        }
+        return Result.failure(v1Failure ?: e)
+    }
+}

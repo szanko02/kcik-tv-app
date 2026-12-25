@@ -84,6 +84,7 @@ class BrowseManager(private val activity: MobilePlayerActivity) {
     var isBrowseGridMode = activity.resources.getBoolean(R.bool.is_tablet) || (activity.prefs.mobileLayoutMode == "grid")
     var isCategoryDetailsVisible = false
     private var currentBrowseTab = 1 // 1: Categories default
+    private var hasInitializedBrowseTab = false
     private var currentBrowseLiveSort = "featured"
     private var categoryDetailsOpenedFromHome = false // Track where we came from
 
@@ -110,6 +111,25 @@ class BrowseManager(private val activity: MobilePlayerActivity) {
 
     private val TAG = "BrowseManager"
     private var lastConfiguration: android.content.res.Configuration? = null
+
+    fun scrollToTop() {
+        if (isCategoryDetailsVisible) {
+            val recycler = if (isCategoryStreamsTab) {
+                binding.categoryDetailsContainer.categoryStreamsRecycler
+            } else {
+                binding.categoryDetailsContainer.categoryClipsRecycler
+            }
+            recycler.smoothScrollToPosition(0)
+            return
+        }
+        val recycler = when (currentBrowseTab) {
+            0 -> binding.browseScreenContainer.browseLiveChannelsRecycler
+            1 -> binding.browseScreenContainer.browseCategoriesRecycler
+            2 -> binding.browseScreenContainer.browseClipsRecycler
+            else -> null
+        }
+        recycler?.smoothScrollToPosition(0)
+    }
 
     private fun addCategoryFilterButton() {
         if (isCategoryFilterButtonAdded) return
@@ -655,7 +675,8 @@ class BrowseManager(private val activity: MobilePlayerActivity) {
     }
 
     fun switchBrowseTab(index: Int) {
-        if (currentBrowseTab == index && index != 0) return
+        if (hasInitializedBrowseTab && currentBrowseTab == index && index != 0) return
+        hasInitializedBrowseTab = true
         currentBrowseTab = index
         
         val palette = ThemeEngine.resolve(activity, prefs)
@@ -1243,8 +1264,8 @@ class BrowseManager(private val activity: MobilePlayerActivity) {
         
         recyclerView.adapter = browseLiveAdapter
         
-        // Keep offscreen view cache bounded to prevent holding dozens of full bitmaps in RAM
-        recyclerView.setItemViewCacheSize(6)
+        // Increase view cache to prevent re-binding when scrolling back
+        recyclerView.setItemViewCacheSize(20)
         
         recyclerView.clearOnScrollListeners()
         recyclerView.addOnScrollListener(object : RecyclerView.OnScrollListener() {
@@ -2043,8 +2064,8 @@ class BrowseManager(private val activity: MobilePlayerActivity) {
             )
             recycler.adapter = categoryClipsAdapter
             
-            // Keep offscreen view cache bounded to reduce RAM usage
-            recycler.setItemViewCacheSize(6)
+            // Increase view cache to prevent re-binding when scrolling back
+            recycler.setItemViewCacheSize(20)
             
             // Add scroll listener for infinite scroll
             recycler.addOnScrollListener(object : RecyclerView.OnScrollListener() {
@@ -2199,8 +2220,8 @@ class BrowseManager(private val activity: MobilePlayerActivity) {
         // Remove any existing scroll listeners to avoid duplicates
         recyclerView.clearOnScrollListeners()
         
-        // Keep offscreen view cache bounded to prevent holding dozens of full bitmaps in RAM
-        recyclerView.setItemViewCacheSize(6)
+        // Increase view cache to prevent re-binding when scrolling back
+        recyclerView.setItemViewCacheSize(20)
         
         recyclerView.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {

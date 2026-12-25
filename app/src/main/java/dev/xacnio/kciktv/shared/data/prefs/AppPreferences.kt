@@ -17,15 +17,21 @@ import dev.xacnio.kciktv.shared.util.CryptoManager
 import dev.xacnio.kciktv.shared.util.SupportedLanguages
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
 import dev.xacnio.kciktv.R
+import dev.xacnio.kciktv.mobile.ui.nav.StartupScreenPolicy
 import dev.xacnio.kciktv.mobile.ui.player.FullscreenSwipeGesturePolicy
+import dev.xacnio.kciktv.mobile.ui.player.NetworkQualityPolicy
 import dev.xacnio.kciktv.mobile.ui.player.PlayerOrientationPolicy
+import dev.xacnio.kciktv.mobile.ui.player.PlayerStallPolicy
 import dev.xacnio.kciktv.mobile.ui.player.SleepTimerPolicy
 import dev.xacnio.kciktv.mobile.ui.player.VideoCutoutScalingPolicy
 import dev.xacnio.kciktv.shared.ui.adapter.ChatSizingMath
 import dev.xacnio.kciktv.shared.ui.chat.ChatFlushPolicy
+import dev.xacnio.kciktv.shared.ui.following.FavoriteChannelsPolicy
+import dev.xacnio.kciktv.shared.ui.settings.SettingsNewBadgePolicy
 import dev.xacnio.kciktv.shared.ui.theme.MaterialYouPalette
 import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.ui.tv.TvModeRoutingPolicy
+import dev.xacnio.kciktv.shared.worker.LiveStreamNotificationPolicy
 
 class AppPreferences(private val context: Context) {
     private val prefs: SharedPreferences = context.getSharedPreferences("kick_tv_prefs", Context.MODE_PRIVATE)
@@ -74,8 +80,10 @@ class AppPreferences(private val context: Context) {
         const val SYSTEM_PALETTE_SEED_DEFAULT = ""
         const val UPDATE_CHECK_INTERVAL_HOURS_DEFAULT = 12
         val VALID_UPDATE_CHECK_INTERVAL_HOURS = setOf(0, 6, 12, 24)
-        const val LIVE_NOTIFICATIONS_INTERVAL_MINUTES_DEFAULT = 15
-        val VALID_LIVE_NOTIFICATIONS_INTERVAL_MINUTES = setOf(15, 30, 60)
+        const val LIVE_NOTIFICATIONS_INTERVAL_MINUTES_DEFAULT =
+            LiveStreamNotificationPolicy.DEFAULT_INTERVAL_MINUTES
+        val VALID_LIVE_NOTIFICATIONS_INTERVAL_MINUTES =
+            LiveStreamNotificationPolicy.VALID_INTERVAL_MINUTES.toSet()
 
         private val decryptCache = java.util.concurrent.ConcurrentHashMap<String, String>()
         private const val ABSENT = "__kick_tv_absent__"
@@ -138,6 +146,14 @@ class AppPreferences(private val context: Context) {
     var streamFeedEnabled: Boolean
         get() = prefs.getBoolean("stream_feed_enabled", false)
         set(value) = prefs.edit().putBoolean("stream_feed_enabled", value).apply()
+
+    var startupScreen: String
+        get() = StartupScreenPolicy.normalize(
+            prefs.getString("startup_screen", StartupScreenPolicy.DEFAULT_SCREEN)
+        )
+        set(value) = prefs.edit()
+            .putString("startup_screen", StartupScreenPolicy.normalize(value))
+            .apply()
 
     var isClipContentFullscreen: Boolean
         get() = prefs.getBoolean("clip_content_fullscreen", false)
@@ -779,6 +795,24 @@ class AppPreferences(private val context: Context) {
         get() = prefs.getString("last_seen_whats_new_version", "") ?: ""
         set(value) = prefs.edit().putString("last_seen_whats_new_version", value).apply()
 
+    var lastSeenSettingsVersionCode: Int
+        get() = prefs.getInt("last_seen_settings_version_code", 0)
+        set(value) = prefs.edit().putInt("last_seen_settings_version_code", value).apply()
+
+    var dismissedNewSettingKeys: Set<String>
+        get() = prefs.getStringSet("dismissed_new_setting_keys", emptySet())
+            ?.map { SettingsNewBadgePolicy.normalizeKey(it) }
+            ?.filter { it.isNotEmpty() }
+            ?.toSet()
+            ?: emptySet()
+        set(value) {
+            val normalized = value
+                .map { SettingsNewBadgePolicy.normalizeKey(it) }
+                .filter { it.isNotEmpty() }
+                .toCollection(LinkedHashSet())
+            prefs.edit().putStringSet("dismissed_new_setting_keys", normalized).apply()
+        }
+
     // Analytics (Privacy-focused - users can opt-out)
     var analyticsEnabled: Boolean
         get() = prefs.getBoolean("analytics_enabled", true)
@@ -1174,6 +1208,144 @@ class AppPreferences(private val context: Context) {
             SleepTimerPolicy.normalizeActionMode(value)
         ).apply()
 
+    // ==================== Stall Recovery & Screen-Off ====================
+
+    var autoReloadOnStallEnabled: Boolean
+        get() = prefs.getBoolean("auto_reload_on_stall_enabled", false)
+        set(value) = prefs.edit().putBoolean("auto_reload_on_stall_enabled", value).apply()
+
+    var stallTimeoutSeconds: Int
+        get() = PlayerStallPolicy.clampStallTimeoutSec(
+            prefs.getInt("stall_timeout_seconds", PlayerStallPolicy.DEFAULT_STALL_TIMEOUT_SEC)
+        )
+        set(value) = prefs.edit().putInt(
+            "stall_timeout_seconds",
+            PlayerStallPolicy.clampStallTimeoutSec(value)
+        ).apply()
+
+    var screenOffWhenStalledEnabled: Boolean
+        get() = prefs.getBoolean("screen_off_when_stalled_enabled", true)
+        set(value) = prefs.edit().putBoolean("screen_off_when_stalled_enabled", value).apply()
+
+    // ==================== Chat Display & Local Blacklist ====================
+
+    var chatAlternatingRowsEnabled: Boolean
+        get() = prefs.getBoolean("chat_alternating_rows_enabled", false)
+        set(value) = prefs.edit().putBoolean("chat_alternating_rows_enabled", value).apply()
+
+    var chatColoredMeEnabled: Boolean
+        get() = prefs.getBoolean("chat_colored_me_enabled", false)
+        set(value) = prefs.edit().putBoolean("chat_colored_me_enabled", value).apply()
+
+    var chatBlacklistWords: String
+        get() = prefs.getString("chat_blacklist_words", "") ?: ""
+        set(value) = prefs.edit().putString("chat_blacklist_words", value).apply()
+
+    var chatBlacklistUsers: String
+        get() = prefs.getString("chat_blacklist_users", "") ?: ""
+        set(value) = prefs.edit().putString("chat_blacklist_users", value).apply()
+
+    // ==================== Chat Noise Filters, Highlight Words & QoL ====================
+
+    var chatHideBotsEnabled: Boolean
+        get() = prefs.getBoolean("chat_hide_bots_enabled", false)
+        set(value) = prefs.edit().putBoolean("chat_hide_bots_enabled", value).apply()
+
+    var chatHideSubNoticesEnabled: Boolean
+        get() = prefs.getBoolean("chat_hide_sub_notices_enabled", false)
+        set(value) = prefs.edit().putBoolean("chat_hide_sub_notices_enabled", value).apply()
+
+    var chatHideRedemptionsEnabled: Boolean
+        get() = prefs.getBoolean("chat_hide_redemptions_enabled", false)
+        set(value) = prefs.edit().putBoolean("chat_hide_redemptions_enabled", value).apply()
+
+    var chatHideServiceMessagesEnabled: Boolean
+        get() = prefs.getBoolean("chat_hide_service_messages_enabled", false)
+        set(value) = prefs.edit().putBoolean("chat_hide_service_messages_enabled", value).apply()
+
+    var chatHighlightWords: String
+        get() = prefs.getString("chat_highlight_words", "") ?: ""
+        set(value) = prefs.edit().putString("chat_highlight_words", value).apply()
+
+    var chatNoLinkDisclaimerEnabled: Boolean
+        get() = prefs.getBoolean("chat_no_link_disclaimer_enabled", false)
+        set(value) = prefs.edit().putBoolean("chat_no_link_disclaimer_enabled", value).apply()
+
+    var chatNoCopyToastEnabled: Boolean
+        get() = prefs.getBoolean("chat_no_copy_toast_enabled", false)
+        set(value) = prefs.edit().putBoolean("chat_no_copy_toast_enabled", value).apply()
+
+    var chatLinkPipEnabled: Boolean
+        get() = prefs.getBoolean("chat_link_pip_enabled", false)
+        set(value) = prefs.edit().putBoolean("chat_link_pip_enabled", value).apply()
+
+    // ==================== Player Gestures, Startup Quality & QoL ====================
+
+    var playerGesturesEnabled: Boolean
+        get() = prefs.getBoolean("player_gestures_enabled", true)
+        set(value) = prefs.edit().putBoolean("player_gestures_enabled", value).apply()
+
+    var playerVerticalGesturesEnabled: Boolean
+        get() = prefs.getBoolean("player_vertical_gestures_enabled", false)
+        set(value) = prefs.edit().putBoolean("player_vertical_gestures_enabled", value).apply()
+
+    var defaultQualityWifi: String
+        get() = NetworkQualityPolicy.normalize(
+            prefs.getString("default_quality_wifi", NetworkQualityPolicy.AUTO)
+        )
+        set(value) = prefs.edit()
+            .putString("default_quality_wifi", NetworkQualityPolicy.normalize(value))
+            .apply()
+
+    var defaultQualityCellular: String
+        get() = NetworkQualityPolicy.normalize(
+            prefs.getString("default_quality_cellular", NetworkQualityPolicy.AUTO)
+        )
+        set(value) = prefs.edit()
+            .putString("default_quality_cellular", NetworkQualityPolicy.normalize(value))
+            .apply()
+
+    var normalLatencyEnabled: Boolean
+        get() = prefs.getBoolean("normal_latency_enabled", false)
+        set(value) = prefs.edit().putBoolean("normal_latency_enabled", value).apply()
+
+    var latencyLabelEnabled: Boolean
+        get() = prefs.getBoolean("latency_label_enabled", false)
+        set(value) = prefs.edit().putBoolean("latency_label_enabled", value).apply()
+
+    var playerRefreshButtonEnabled: Boolean
+        get() = prefs.getBoolean("player_refresh_button_enabled", false)
+        set(value) = prefs.edit().putBoolean("player_refresh_button_enabled", value).apply()
+
+    // ==================== Favorite Channels ====================
+
+    var favoriteChannelSlugs: Set<String>
+        get() = FavoriteChannelsPolicy.normalizeSet(
+            prefs.getStringSet("favorite_channel_slugs", emptySet())
+        )
+        set(value) {
+            val normalized = LinkedHashSet(FavoriteChannelsPolicy.normalizeSet(value))
+            prefs.edit().putStringSet("favorite_channel_slugs", normalized).apply()
+        }
+
+    // ==================== Mini-Player & Player Overlays ====================
+
+    var noMiniPlayerEnabled: Boolean
+        get() = prefs.getBoolean("no_mini_player_enabled", false)
+        set(value) = prefs.edit().putBoolean("no_mini_player_enabled", value).apply()
+
+    var miniPlayerSwipeToCloseEnabled: Boolean
+        get() = prefs.getBoolean("mini_player_swipe_to_close_enabled", true)
+        set(value) = prefs.edit().putBoolean("mini_player_swipe_to_close_enabled", value).apply()
+
+    var fullscreenBatteryBadgeEnabled: Boolean
+        get() = prefs.getBoolean("fullscreen_battery_badge_enabled", false)
+        set(value) = prefs.edit().putBoolean("fullscreen_battery_badge_enabled", value).apply()
+
+    var showChattersCountEnabled: Boolean
+        get() = prefs.getBoolean("show_chatters_count_enabled", false)
+        set(value) = prefs.edit().putBoolean("show_chatters_count_enabled", value).apply()
+
     var uiMode: String
         get() = TvModeRoutingPolicy.normalizeUiMode(
             prefs.getString("ui_mode", UI_MODE_AUTO)
@@ -1286,6 +1458,20 @@ class AppPreferences(private val context: Context) {
         out["fullscreen_swipe_down_mode"] = fullscreenSwipeDownMode
         out["theatre_mode_enabled"] = theatreModeEnabled
         out["sleep_timer_action_mode"] = sleepTimerActionMode
+        out["auto_reload_on_stall_enabled"] = autoReloadOnStallEnabled
+        out["stall_timeout_seconds"] = stallTimeoutSeconds
+        out["screen_off_when_stalled_enabled"] = screenOffWhenStalledEnabled
+        out["no_mini_player_enabled"] = noMiniPlayerEnabled
+        out["mini_player_swipe_to_close_enabled"] = miniPlayerSwipeToCloseEnabled
+        out["fullscreen_battery_badge_enabled"] = fullscreenBatteryBadgeEnabled
+        out["show_chatters_count_enabled"] = showChattersCountEnabled
+        out["player_gestures_enabled"] = playerGesturesEnabled
+        out["player_vertical_gestures_enabled"] = playerVerticalGesturesEnabled
+        out["default_quality_wifi"] = defaultQualityWifi
+        out["default_quality_cellular"] = defaultQualityCellular
+        out["normal_latency_enabled"] = normalLatencyEnabled
+        out["latency_label_enabled"] = latencyLabelEnabled
+        out["player_refresh_button_enabled"] = playerRefreshButtonEnabled
         out["zap_delay"] = zapDelay
         out["hide_mature_warning"] = hideMatureWarning
         out["noise_reduction_level"] = noiseReductionLevel
@@ -1339,6 +1525,18 @@ class AppPreferences(private val context: Context) {
         out["active_chatters_grouping"] = activeChattersGrouping
         out["active_chatters_sort"] = activeChattersSort
         out["active_chatters_sort_desc"] = activeChattersSortDescending
+        out["chat_alternating_rows_enabled"] = chatAlternatingRowsEnabled
+        out["chat_colored_me_enabled"] = chatColoredMeEnabled
+        out["chat_blacklist_words"] = chatBlacklistWords
+        out["chat_blacklist_users"] = chatBlacklistUsers
+        out["chat_hide_bots_enabled"] = chatHideBotsEnabled
+        out["chat_hide_sub_notices_enabled"] = chatHideSubNoticesEnabled
+        out["chat_hide_redemptions_enabled"] = chatHideRedemptionsEnabled
+        out["chat_hide_service_messages_enabled"] = chatHideServiceMessagesEnabled
+        out["chat_highlight_words"] = chatHighlightWords
+        out["chat_no_link_disclaimer_enabled"] = chatNoLinkDisclaimerEnabled
+        out["chat_no_copy_toast_enabled"] = chatNoCopyToastEnabled
+        out["chat_link_pip_enabled"] = chatLinkPipEnabled
 
         // Appearance / UI
         out["language"] = language
@@ -1352,6 +1550,7 @@ class AppPreferences(private val context: Context) {
         out["mobile_layout_mode"] = mobileLayoutMode
         out["feed_content_fullscreen"] = isFeedContentFullscreen
         out["stream_feed_enabled"] = streamFeedEnabled
+        out["startup_screen"] = startupScreen
         out["clip_content_fullscreen"] = isClipContentFullscreen
         out["info_delay"] = infoDelay
         out["info_transparency"] = infoTransparency
@@ -1379,6 +1578,7 @@ class AppPreferences(private val context: Context) {
         out["live_notifications_enabled"] = liveNotificationsEnabled
         out["live_notifications_interval_minutes"] = liveNotificationsIntervalMinutes
         out["live_notifications_muted_slugs"] = liveNotificationsMutedSlugs.sorted()
+        out["favorite_channel_slugs"] = favoriteChannelSlugs.toList()
 
         // Non-secret Proxy (NEVER proxy_username / proxy_password)
         out["proxy_enabled"] = proxyEnabled
@@ -1393,6 +1593,14 @@ class AppPreferences(private val context: Context) {
 
         return out
     }
+
+    /**
+     * Diagnostic-safe settings summary for shared logs: toggles/scalars plus counts only.
+     * Personal lists (blocked/highlight words, blocked users, favorites, etc.) are NEVER included.
+     * Full backup stays in [exportSafeSettingsMap].
+     */
+    fun exportDiagnosticSettings(): Map<String, Any?> =
+        DiagnosticSettingsRedactor.redact(exportSafeSettingsMap())
 
     /**
      * Imports ONLY strictly allowlisted, non-secret preferences with type & range validation.
@@ -1472,6 +1680,20 @@ class AppPreferences(private val context: Context) {
                 "fullscreen_swipe_down_mode" -> asStr(rawValue)?.takeIf { it.isNotBlank() }?.let { fullscreenSwipeDownMode = it; applied++ }
                 "theatre_mode_enabled" -> asBool(rawValue)?.let { theatreModeEnabled = it; applied++ }
                 "sleep_timer_action_mode" -> asStr(rawValue)?.takeIf { it in SleepTimerPolicy.VALID_ACTION_MODES }?.let { sleepTimerActionMode = it; applied++ }
+                "auto_reload_on_stall_enabled" -> asBool(rawValue)?.let { autoReloadOnStallEnabled = it; applied++ }
+                "stall_timeout_seconds" -> asInt(rawValue)?.let { stallTimeoutSeconds = it; applied++ }
+                "screen_off_when_stalled_enabled" -> asBool(rawValue)?.let { screenOffWhenStalledEnabled = it; applied++ }
+                "no_mini_player_enabled" -> asBool(rawValue)?.let { noMiniPlayerEnabled = it; applied++ }
+                "mini_player_swipe_to_close_enabled" -> asBool(rawValue)?.let { miniPlayerSwipeToCloseEnabled = it; applied++ }
+                "fullscreen_battery_badge_enabled" -> asBool(rawValue)?.let { fullscreenBatteryBadgeEnabled = it; applied++ }
+                "show_chatters_count_enabled" -> asBool(rawValue)?.let { showChattersCountEnabled = it; applied++ }
+                "player_gestures_enabled" -> asBool(rawValue)?.let { playerGesturesEnabled = it; applied++ }
+                "player_vertical_gestures_enabled" -> asBool(rawValue)?.let { playerVerticalGesturesEnabled = it; applied++ }
+                "default_quality_wifi" -> asStr(rawValue)?.takeIf { it.isNotBlank() }?.let { defaultQualityWifi = it; applied++ }
+                "default_quality_cellular" -> asStr(rawValue)?.takeIf { it.isNotBlank() }?.let { defaultQualityCellular = it; applied++ }
+                "normal_latency_enabled" -> asBool(rawValue)?.let { normalLatencyEnabled = it; applied++ }
+                "latency_label_enabled" -> asBool(rawValue)?.let { latencyLabelEnabled = it; applied++ }
+                "player_refresh_button_enabled" -> asBool(rawValue)?.let { playerRefreshButtonEnabled = it; applied++ }
                 "zap_delay" -> asInt(rawValue)?.takeIf { it in 0..5000 }?.let { zapDelay = it; applied++ }
                 "hide_mature_warning" -> asBool(rawValue)?.let { hideMatureWarning = it; applied++ }
                 "noise_reduction_level" -> asInt(rawValue)?.let { noiseReductionLevel = it; applied++ }
@@ -1525,6 +1747,18 @@ class AppPreferences(private val context: Context) {
                 "active_chatters_grouping" -> asStr(rawValue)?.takeIf { it.isNotBlank() }?.let { activeChattersGrouping = it; applied++ }
                 "active_chatters_sort" -> asStr(rawValue)?.takeIf { it.isNotBlank() }?.let { activeChattersSort = it; applied++ }
                 "active_chatters_sort_desc" -> asBool(rawValue)?.let { activeChattersSortDescending = it; applied++ }
+                "chat_alternating_rows_enabled" -> asBool(rawValue)?.let { chatAlternatingRowsEnabled = it; applied++ }
+                "chat_colored_me_enabled" -> asBool(rawValue)?.let { chatColoredMeEnabled = it; applied++ }
+                "chat_blacklist_words" -> asStr(rawValue)?.let { chatBlacklistWords = it; applied++ }
+                "chat_blacklist_users" -> asStr(rawValue)?.let { chatBlacklistUsers = it; applied++ }
+                "chat_hide_bots_enabled" -> asBool(rawValue)?.let { chatHideBotsEnabled = it; applied++ }
+                "chat_hide_sub_notices_enabled" -> asBool(rawValue)?.let { chatHideSubNoticesEnabled = it; applied++ }
+                "chat_hide_redemptions_enabled" -> asBool(rawValue)?.let { chatHideRedemptionsEnabled = it; applied++ }
+                "chat_hide_service_messages_enabled" -> asBool(rawValue)?.let { chatHideServiceMessagesEnabled = it; applied++ }
+                "chat_highlight_words" -> asStr(rawValue)?.let { chatHighlightWords = it; applied++ }
+                "chat_no_link_disclaimer_enabled" -> asBool(rawValue)?.let { chatNoLinkDisclaimerEnabled = it; applied++ }
+                "chat_no_copy_toast_enabled" -> asBool(rawValue)?.let { chatNoCopyToastEnabled = it; applied++ }
+                "chat_link_pip_enabled" -> asBool(rawValue)?.let { chatLinkPipEnabled = it; applied++ }
 
                 // Appearance / UI
                 "language" -> asStr(rawValue)?.let { language = it; applied++ }
@@ -1538,6 +1772,7 @@ class AppPreferences(private val context: Context) {
                 "mobile_layout_mode" -> asStr(rawValue)?.takeIf { it.isNotBlank() }?.let { mobileLayoutMode = it; applied++ }
                 "feed_content_fullscreen" -> asBool(rawValue)?.let { isFeedContentFullscreen = it; applied++ }
                 "stream_feed_enabled" -> asBool(rawValue)?.let { streamFeedEnabled = it; applied++ }
+                "startup_screen" -> asStr(rawValue)?.takeIf { it.isNotBlank() }?.let { startupScreen = it; applied++ }
                 "clip_content_fullscreen" -> asBool(rawValue)?.let { isClipContentFullscreen = it; applied++ }
                 "info_delay" -> asInt(rawValue)?.takeIf { it in 1..60 }?.let { infoDelay = it; applied++ }
                 "info_transparency" -> asInt(rawValue)?.takeIf { it in 0..100 }?.let { infoTransparency = it; applied++ }
@@ -1565,6 +1800,7 @@ class AppPreferences(private val context: Context) {
                 "live_notifications_enabled" -> asBool(rawValue)?.let { liveNotificationsEnabled = it; applied++ }
                 "live_notifications_interval_minutes" -> asInt(rawValue)?.let { liveNotificationsIntervalMinutes = it; applied++ }
                 "live_notifications_muted_slugs" -> asStringSet(rawValue)?.let { liveNotificationsMutedSlugs = it; applied++ }
+                "favorite_channel_slugs" -> asStringSet(rawValue)?.let { favoriteChannelSlugs = it; applied++ }
 
                 // Non-secret Proxy (NEVER proxy_username / proxy_password)
                 "proxy_enabled" -> asBool(rawValue)?.let { proxyEnabled = it; applied++ }
@@ -1613,6 +1849,18 @@ object ChatSettingsDefaults {
     const val QUICK_EMOTE_BAR_SCALE = AppPreferences.QUICK_EMOTE_BAR_SCALE_DEFAULT
     const val CHAT_PINCH_TO_RESIZE_ENABLED = true
     const val SIDE_CHAT_RESIZE_HANDLE_ENABLED = true
+    const val CHAT_ALTERNATING_ROWS_ENABLED = false
+    const val CHAT_COLORED_ME_ENABLED = false
+    const val CHAT_BLACKLIST_WORDS = ""
+    const val CHAT_BLACKLIST_USERS = ""
+    const val CHAT_HIDE_BOTS_ENABLED = false
+    const val CHAT_HIDE_SUB_NOTICES_ENABLED = false
+    const val CHAT_HIDE_REDEMPTIONS_ENABLED = false
+    const val CHAT_HIDE_SERVICE_MESSAGES_ENABLED = false
+    const val CHAT_HIGHLIGHT_WORDS = ""
+    const val CHAT_NO_LINK_DISCLAIMER_ENABLED = false
+    const val CHAT_NO_COPY_TOAST_ENABLED = false
+    const val CHAT_LINK_PIP_ENABLED = false
 
     const val CHAT_MESSAGE_ANIMATION = "none"
     const val HIGHLIGHT_OWN_MESSAGES = true
@@ -1650,6 +1898,18 @@ object ChatSettingsDefaults {
         "quick_emote_bar_scale" to QUICK_EMOTE_BAR_SCALE,
         "chat_pinch_to_resize_enabled" to CHAT_PINCH_TO_RESIZE_ENABLED,
         "side_chat_resize_handle_enabled" to SIDE_CHAT_RESIZE_HANDLE_ENABLED,
+        "chat_alternating_rows_enabled" to CHAT_ALTERNATING_ROWS_ENABLED,
+        "chat_colored_me_enabled" to CHAT_COLORED_ME_ENABLED,
+        "chat_blacklist_words" to CHAT_BLACKLIST_WORDS,
+        "chat_blacklist_users" to CHAT_BLACKLIST_USERS,
+        "chat_hide_bots_enabled" to CHAT_HIDE_BOTS_ENABLED,
+        "chat_hide_sub_notices_enabled" to CHAT_HIDE_SUB_NOTICES_ENABLED,
+        "chat_hide_redemptions_enabled" to CHAT_HIDE_REDEMPTIONS_ENABLED,
+        "chat_hide_service_messages_enabled" to CHAT_HIDE_SERVICE_MESSAGES_ENABLED,
+        "chat_highlight_words" to CHAT_HIGHLIGHT_WORDS,
+        "chat_no_link_disclaimer_enabled" to CHAT_NO_LINK_DISCLAIMER_ENABLED,
+        "chat_no_copy_toast_enabled" to CHAT_NO_COPY_TOAST_ENABLED,
+        "chat_link_pip_enabled" to CHAT_LINK_PIP_ENABLED,
         // Animations, Highlights & Refresh
         "chat_message_animation" to CHAT_MESSAGE_ANIMATION,
         "highlight_own_messages" to HIGHLIGHT_OWN_MESSAGES,
@@ -1674,5 +1934,39 @@ object ChatSettingsDefaults {
         defaults.forEach { (key, value) ->
             store[key] = value
         }
+    }
+}
+
+/** Converts a full settings backup map into a diagnostic-safe map (no personal strings). */
+object DiagnosticSettingsRedactor {
+    private val countKeys = mapOf(
+        "chat_blacklist_words" to "chatBlacklistWordsCount",
+        "chat_blacklist_users" to "chatBlacklistUsersCount",
+        "chat_highlight_words" to "chatHighlightWordsCount",
+        "favorite_channel_slugs" to "favoriteChannelsCount",
+        "live_notifications_muted_slugs" to "liveNotificationsMutedCount",
+        "blocked_categories" to "blockedCategoriesCount",
+        "trusted_domains" to "trustedDomainsCount"
+    )
+    private val omittedKeys = setOf("proxy_host")
+
+    fun redact(full: Map<String, Any?>): Map<String, Any?> {
+        val out = LinkedHashMap<String, Any?>(full.size)
+        for ((key, value) in full) {
+            val countName = countKeys[key]
+            when {
+                countName != null -> out[countName] = countItems(value)
+                key in omittedKeys -> out["${key}_set"] = (value as? String)?.isNotBlank() == true
+                else -> out[key] = value
+            }
+        }
+        return out
+    }
+
+    private fun countItems(value: Any?): Int = when (value) {
+        null -> 0
+        is Collection<*> -> value.size
+        is String -> value.split(',', '\n', ';').count { it.isNotBlank() }
+        else -> 0
     }
 }

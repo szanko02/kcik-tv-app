@@ -16,14 +16,18 @@ import androidx.lifecycle.lifecycleScope
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.model.ChannelItem
+import dev.xacnio.kciktv.shared.data.model.ChannelUserMeResponse
+import dev.xacnio.kciktv.shared.data.repository.ChannelRepository
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-/**
- * Manages channel loading operations.
- */
 class ChannelLoadManager(private val activity: MobilePlayerActivity) {
 
+    private var activeLoadJob: Job? = null
     private val prefs get() = activity.prefs
     private val repository get() = activity.repository
 
@@ -31,59 +35,63 @@ class ChannelLoadManager(private val activity: MobilePlayerActivity) {
         private const val TAG = "ChannelLoadManager"
     }
 
-    /**
-     * Loads a channel by its slug and starts playing it.
-     */
+    internal fun cancelPendingLoads() {
+        activeLoadJob?.cancel()
+        activeLoadJob = null
+    }
+
     fun loadChannelBySlug(slug: String) {
         val token = prefs.authToken
-
-        // Pre-fetch chat info and /me in parallel — both only need the slug
-        val chatInfoDeferred = activity.lifecycleScope.async { repository.getChatInfo(slug, token) }
-        val userMeDeferred = if (prefs.isLoggedIn && token != null) {
-            activity.lifecycleScope.async { repository.getChannelUserMe(slug, token) }
-        } else null
-
-        activity.lifecycleScope.launch {
+        val request = ChannelLoadRequest(
+            activity.beginContentSelection(), slug, token, prefs.userId, prefs.username
+        )
+        val job = activity.lifecycleScope.launch(start = CoroutineStart.LAZY) {
             activity.showLoading()
-
+            // Both requests are children of this selection until handed to its chat session.
+            val prefetch = ChannelPrefetch(
+                request,
+                chatInfo = async { repository.getChatInfo(slug, token) },
+                userMe = if (prefs.isLoggedIn && token != null) {
+                    async { repository.getChannelUserMe(slug, token) }
+                } else null
+            )
             val result = repository.getChannelDetails(slug)
-            result.onSuccess { channelDetail ->
-                val newChannel = ChannelItem(
-                    id = (channelDetail.id ?: 0L).toString(),
-                    slug = channelDetail.slug ?: slug,
-                    username = channelDetail.user?.username ?: slug,
-                    title = channelDetail.livestream?.sessionTitle ?: "",
-                    categoryName = channelDetail.livestream?.categories?.firstOrNull()?.name,
-                    categorySlug = channelDetail.livestream?.categories?.firstOrNull()?.slug,
-                    viewerCount = channelDetail.livestream?.viewerCount ?: 0,
-                    isLive = channelDetail.livestream != null,
-                    profilePicUrl = channelDetail.user?.profilePic,
-                    thumbnailUrl = channelDetail.livestream?.thumbnail?.url,
-                    playbackUrl = channelDetail.playbackUrl,
-                    language = null
-                )
-
-                activity.runOnUiThread {
-                    activity.isSubscriptionEnabled = channelDetail.subscriptionEnabled == true
-                    // Not calling hideLoading() here — playChannel() below re-shows it itself.
-                    // Pass pre-fetched results so startChannelSession skips duplicate calls
-                    activity.sessionManager.pendingChatInfoDeferred = chatInfoDeferred
-                    activity.sessionManager.pendingUserMeDeferred = userMeDeferred
-                    activity.playChannel(newChannel)
-                }
-            }.onFailure {
-                chatInfoDeferred.cancel()
-                userMeDeferred?.cancel()
-                activity.runOnUiThread {
-                    activity.hideLoading()
-                    Toast.makeText(
-                        activity,
-                        activity.getString(R.string.channel_not_found, slug),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
+            if (!isActive || !request.isSelectionCurrent(activity.contentSelectionGeneration) ||
+                activity.isFinishing || activity.isDestroyed
+            ) {
+                prefetch.cancel()
+                return@launch
             }
+
+            // playChannel starts the selected content synchronously on the main thread.
+            activeLoadJob = null
+            val channelDetail = result.getOrElse {
+                prefetch.cancel()
+                activity.hideLoading()
+                Toast.makeText(
+                    activity, activity.getString(R.string.channel_not_found, slug), Toast.LENGTH_SHORT
+                ).show()
+                return@launch
+            }
+            val newChannel = ChannelItem(
+                id = (channelDetail.id ?: 0L).toString(),
+                slug = channelDetail.slug ?: slug,
+                username = channelDetail.user?.username ?: slug,
+                title = channelDetail.livestream?.sessionTitle ?: "",
+                categoryName = channelDetail.livestream?.categories?.firstOrNull()?.name,
+                categorySlug = channelDetail.livestream?.categories?.firstOrNull()?.slug,
+                viewerCount = channelDetail.livestream?.viewerCount ?: 0,
+                isLive = channelDetail.livestream != null,
+                profilePicUrl = channelDetail.user?.profilePic,
+                thumbnailUrl = channelDetail.livestream?.thumbnail?.url,
+                playbackUrl = channelDetail.playbackUrl,
+                language = null
+            )
+            activity.isSubscriptionEnabled = channelDetail.subscriptionEnabled == true
+            activity.playChannel(newChannel, prefetch = prefetch)
         }
+        activeLoadJob = job
+        job.start()
     }
 
     /**
@@ -108,5 +116,35 @@ class ChannelLoadManager(private val activity: MobilePlayerActivity) {
                 activity.currentChannelBans = emptyList()
             }
         }
+    }
+}
+
+internal class ChannelLoadRequest(
+    private val selectionGeneration: Long,
+    private val slug: String,
+    private val authToken: String?,
+    private val userId: Long,
+    private val username: String?
+) {
+    fun isSelectionCurrent(currentGeneration: Long) = selectionGeneration == currentGeneration
+
+    fun canUsePrefetch(currentSlug: String, token: String?, id: Long, name: String?): Boolean =
+        slug.equals(currentSlug, ignoreCase = true) && authToken == token && userId == id && username == name
+}
+
+internal class ChannelPrefetch(
+    private val request: ChannelLoadRequest,
+    val chatInfo: Deferred<Result<ChannelRepository.ChatInfo>>,
+    val userMe: Deferred<Result<ChannelUserMeResponse>>?
+) {
+    fun forSession(slug: String, token: String?, userId: Long, username: String?): ChannelPrefetch? {
+        if (request.canUsePrefetch(slug, token, userId, username)) return this
+        cancel()
+        return null
+    }
+
+    fun cancel() {
+        chatInfo.cancel()
+        userMe?.cancel()
     }
 }

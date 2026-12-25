@@ -13,6 +13,7 @@ package dev.xacnio.kciktv.mobile.ui.player
 import android.annotation.SuppressLint
 import android.graphics.Color
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
 import androidx.constraintlayout.widget.ConstraintLayout
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
@@ -31,8 +32,21 @@ class MiniPlayerManager(private val activity: MobilePlayerActivity) {
     var miniPlayerTranslationX = 0f
     var miniPlayerTranslationY = 0f
 
+    /** Enables horizontal edge-overdrag and outward fling swipe-to-close on the mini-player. */
+    var swipeToCloseEnabled = false
+
+    /** Optional post-close callback invoked after a swipe-to-close dismissal finishes. */
+    var onSwipeDismissed: (() -> Unit)? = null
+
+    private var isDismissingMiniPlayer = false
+    private var dragVelocityTracker: VelocityTracker? = null
     private var pendingHidePanelsRunnable: Runnable? = null
     private var pendingBringToFrontRunnable: Runnable? = null
+
+    private fun recycleDragVelocityTracker() {
+        dragVelocityTracker?.recycle()
+        dragVelocityTracker = null
+    }
 
     fun cancelPendingRunnables() {
         pendingHidePanelsRunnable?.let { binding.root.removeCallbacks(it) }
@@ -40,7 +54,10 @@ class MiniPlayerManager(private val activity: MobilePlayerActivity) {
         pendingBringToFrontRunnable?.let { binding.root.removeCallbacks(it) }
         pendingBringToFrontRunnable = null
         isDraggingMiniPlayer = false
+        isDismissingMiniPlayer = false
+        recycleDragVelocityTracker()
         binding.videoContainer.animate().cancel()
+        binding.videoContainer.alpha = 1f
     }
 
     /**
@@ -68,6 +85,7 @@ class MiniPlayerManager(private val activity: MobilePlayerActivity) {
         // Re-setup click listeners
         binding.miniPlayerCloseButton.setOnClickListener {
             closeMiniPlayer()
+            onSwipeDismissed?.invoke()
         }
         
         binding.miniPlayerMaximizeArea.setOnClickListener {
@@ -176,6 +194,8 @@ class MiniPlayerManager(private val activity: MobilePlayerActivity) {
         if (!activity.isStreamActive) return
 
         activity.videoZoomController.resetZoom(animate = false)
+        activity.playerGestureManager.cancelGestureFeedback()
+        activity.playerGestureManager.restoreWindowBrightness()
         activity.playerStatsSheetManager.setHostSuppressed(
             PlayerStatsOverlayPolicy.HostSuppressionReason.MINI_PLAYER,
             true
@@ -443,19 +463,32 @@ class MiniPlayerManager(private val activity: MobilePlayerActivity) {
         // Attach drag listener to the maximize area specifically as it covers the most space
         val dragHandle = binding.miniPlayerMaximizeArea
 
-        dragHandle.setOnTouchListener { v, event ->
-            if (!isMiniPlayerMode) return@setOnTouchListener false
+        fun trackRawMovement(ev: MotionEvent) {
+            val tracker = dragVelocityTracker ?: return
+            val copy = MotionEvent.obtain(ev)
+            copy.offsetLocation(ev.rawX - ev.x, ev.rawY - ev.y)
+            tracker.addMovement(copy)
+            copy.recycle()
+        }
 
-            when (event.action) {
+        dragHandle.setOnTouchListener { v, event ->
+            if (!isMiniPlayerMode || isDismissingMiniPlayer) return@setOnTouchListener false
+
+            val actionMasked = event.actionMasked
+            when (actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     initialX = videoContainer.translationX
                     initialY = videoContainer.translationY
                     initialTouchX = event.rawX
                     initialTouchY = event.rawY
                     isDragging = false
+                    recycleDragVelocityTracker()
+                    dragVelocityTracker = VelocityTracker.obtain()
+                    trackRawMovement(event)
                     false // Return false to allow click detection on UP if no move occurs
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    trackRawMovement(event)
                     val deltaX = event.rawX - initialTouchX
                     val deltaY = event.rawY - initialTouchY
 
@@ -472,11 +505,16 @@ class MiniPlayerManager(private val activity: MobilePlayerActivity) {
 
                         val parent = videoContainer.parent as View
                         val density = activity.resources.displayMetrics.density
-                        val marginHorizontal = (16 * density).toInt()
+                        val marginHorizontal = 16f * density
 
-                        // X logic (Right-to-Left)
-                        val maxScrollLeft = -(parent.width - videoContainer.width - 2 * marginHorizontal).toFloat()
-                        val boundedTranslationX = Math.max(maxScrollLeft, Math.min(0f, newTranslationX))
+                        // X logic (Right-to-Left, with optional edge overdrag when swipe-to-close is enabled)
+                        val boundedTranslationX = MiniPlayerSwipePolicy.computeBoundedTranslationX(
+                            rawTranslationX = newTranslationX,
+                            parentWidthPx = parent.width,
+                            miniWidthPx = videoContainer.width,
+                            marginHorizontalPx = marginHorizontal,
+                            swipeToCloseEnabled = swipeToCloseEnabled
+                        )
 
                         // Y logic (Bottom-to-Top)
                         // Get current limits
@@ -489,6 +527,13 @@ class MiniPlayerManager(private val activity: MobilePlayerActivity) {
 
                         videoContainer.translationX = boundedTranslationX
                         videoContainer.translationY = boundedTranslationY
+                        videoContainer.alpha = MiniPlayerSwipePolicy.computeDragAlpha(
+                            translationX = boundedTranslationX,
+                            parentWidthPx = parent.width,
+                            miniWidthPx = videoContainer.width,
+                            marginHorizontalPx = marginHorizontal,
+                            swipeToCloseEnabled = swipeToCloseEnabled
+                        )
 
                         // Update state immediately during drag
                         miniPlayerTranslationX = boundedTranslationX
@@ -500,38 +545,74 @@ class MiniPlayerManager(private val activity: MobilePlayerActivity) {
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val velocityX = if (actionMasked == MotionEvent.ACTION_UP) {
+                        trackRawMovement(event)
+                        dragVelocityTracker?.let {
+                            it.computeCurrentVelocity(1000)
+                            it.xVelocity
+                        } ?: 0f
+                    } else {
+                        0f
+                    }
+                    recycleDragVelocityTracker()
+
                     if (isDragging) {
-                        // Snap specifically to left or right edge (X only)
                         val parent = videoContainer.parent as View
                         val density = activity.resources.displayMetrics.density
-                        val marginHorizontal = (16 * density).toInt()
-                        val maxScrollLeft = -(parent.width - videoContainer.width - 2 * marginHorizontal).toFloat()
-
-                        val targetTranslationX = if (videoContainer.translationX < maxScrollLeft / 2) {
-                            maxScrollLeft
-                        } else {
-                            0f
-                        }
-
+                        val marginHorizontal = 16f * density
                         // Keep Y where it is dropped
                         val targetTranslationY = videoContainer.translationY
 
-                        videoContainer.animate()
-                            .translationX(targetTranslationX)
-                            .translationY(targetTranslationY)
-                            .setDuration(200)
-                            .withEndAction {
-                                isDraggingMiniPlayer = false
-                                miniPlayerTranslationX = targetTranslationX
-                                miniPlayerTranslationY = targetTranslationY
-                                activity.updatePiPUi()
+                        when (
+                            val action = MiniPlayerSwipePolicy.evaluateRelease(
+                                translationX = videoContainer.translationX,
+                                velocityX = velocityX,
+                                parentWidthPx = parent.width,
+                                miniWidthPx = videoContainer.width,
+                                marginHorizontalPx = marginHorizontal,
+                                density = density,
+                                swipeToCloseEnabled = swipeToCloseEnabled,
+                                isCancelled = actionMasked == MotionEvent.ACTION_CANCEL
+                            )
+                        ) {
+                            is MiniPlayerSwipePolicy.ReleaseAction.Dismiss -> {
+                                isDismissingMiniPlayer = true
+                                videoContainer.animate()
+                                    .translationX(action.exitTranslationX)
+                                    .translationY(targetTranslationY)
+                                    .alpha(0f)
+                                    .setDuration(180)
+                                    .withEndAction {
+                                        if (!isMiniPlayerMode || !isDismissingMiniPlayer) return@withEndAction
+                                        isDismissingMiniPlayer = false
+                                        isDraggingMiniPlayer = false
+                                        closeMiniPlayer()
+                                        onSwipeDismissed?.invoke()
+                                    }
+                                    .start()
                             }
-                            .start()
+                            is MiniPlayerSwipePolicy.ReleaseAction.Snap -> {
+                                val targetTranslationX = action.targetTranslationX
+                                videoContainer.animate()
+                                    .translationX(targetTranslationX)
+                                    .translationY(targetTranslationY)
+                                    .alpha(1f)
+                                    .setDuration(200)
+                                    .withEndAction {
+                                        if (!isMiniPlayerMode) return@withEndAction
+                                        isDraggingMiniPlayer = false
+                                        miniPlayerTranslationX = targetTranslationX
+                                        miniPlayerTranslationY = targetTranslationY
+                                        activity.updatePiPUi()
+                                    }
+                                    .start()
+                            }
+                        }
                         true
                     } else {
                         isDraggingMiniPlayer = false
                         // If it wasn't a drag, handle it as a click on maximize area
-                        if (event.action == MotionEvent.ACTION_UP) {
+                        if (actionMasked == MotionEvent.ACTION_UP) {
                             v.performClick()
                         }
                         false

@@ -23,10 +23,13 @@ import com.bumptech.glide.request.target.Target
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
+import dev.xacnio.kciktv.mobile.ui.player.VodManager
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.model.ChannelUserBadge
 import dev.xacnio.kciktv.shared.data.model.ChatMessage
 import dev.xacnio.kciktv.shared.data.model.ChatSender
+import dev.xacnio.kciktv.shared.data.model.MessageStatus
+import dev.xacnio.kciktv.shared.data.model.MessageType
 import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import dev.xacnio.kciktv.shared.ui.utils.BadgeRenderUtils
 import dev.xacnio.kciktv.shared.ui.utils.EmoteManager
@@ -88,7 +91,9 @@ class MessageActionsSheetManager(private val activity: MobilePlayerActivity) {
                 val clipboard = activity.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                 val clip = android.content.ClipData.newPlainText("Kick Message", message.content)
                 clipboard.setPrimaryClip(clip)
-                Toast.makeText(activity, activity.getString(R.string.message_copied), Toast.LENGTH_SHORT).show()
+                if (!activity.prefs.chatNoCopyToastEnabled) {
+                    Toast.makeText(activity, activity.getString(R.string.message_copied), Toast.LENGTH_SHORT).show()
+                }
                 
                 // Optional: Provide visual feedback on the button
                 it.animate().scaleX(1.2f).scaleY(1.2f).setDuration(100).withEndAction {
@@ -382,6 +387,35 @@ class MessageActionsSheetManager(private val activity: MobilePlayerActivity) {
             }
         } else {
             mentionAction?.visibility = View.GONE
+        }
+
+        // Copy & Send Action
+        val copySendAction = sheetView.findViewById<View>(R.id.actionCopySend)
+        val canCopySend = prefs.isLoggedIn &&
+            message.type == MessageType.CHAT &&
+            message.status != MessageStatus.DELETED &&
+            message.status != MessageStatus.FAILED &&
+            activity.vodManager.currentPlaybackMode == VodManager.PlaybackMode.LIVE &&
+            message.content.isNotBlank()
+        if (canCopySend) {
+            copySendAction?.visibility = View.VISIBLE
+            copySendAction?.setOnClickListener {
+                messageActionsSheet?.dismiss()
+                try {
+                    val clipboard = activity.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    val clip = android.content.ClipData.newPlainText("Kick Message", message.content)
+                    clipboard.setPrimaryClip(clip)
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to copy message before sending", e)
+                }
+                activity.chatUiManager.sendChatMessage(
+                    overrideMessage = message.content,
+                    allowCommands = false,
+                    preserveReplyAndCelebration = true
+                )
+            }
+        } else {
+            copySendAction?.visibility = View.GONE
         }
         
         // User Info Action

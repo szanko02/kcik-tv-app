@@ -124,6 +124,18 @@ class KickDeepLinkParserTest {
             KickDeepLinkParser.parse("https://kick.com/xqc/clips/clip_01XYZ")
         )
         assertEquals(
+            KickDeepLink.Clip(clipId = "clip_01MAP8N24NB1JKQCG9Y8HRP22Q", channelSlug = "marlasingersoap"),
+            KickDeepLinkParser.parse("https://kick.com/marlasingersoap/clips/clip_01MAP8N24NB1JKQCG9Y8HRP22Q")
+        )
+        assertEquals(
+            KickDeepLink.Clip(clipId = "clip_01MAP8N24NB1JKQCG9Y8HRP22Q", channelSlug = "marlasingersoap"),
+            KickDeepLinkParser.parse("https://kick.com/marlasingersoap/clip/clip_01MAP8N24NB1JKQCG9Y8HRP22Q")
+        )
+        assertEquals(
+            KickDeepLink.Clip(clipId = "clip_01MAP8N24NB1JKQCG9Y8HRP22Q", channelSlug = "marlasingersoap"),
+            KickDeepLinkParser.parse("https://kick.com/marlasingersoap/clips/clip_01MAP8N24NB1JKQCG9Y8HRP22Q.")
+        )
+        assertEquals(
             KickDeepLink.Clip(clipId = "clip_999", channelSlug = "trainwreckstv"),
             KickDeepLinkParser.parse("https://www.kick.com/trainwreckstv?clip=clip_999")
         )
@@ -132,9 +144,58 @@ class KickDeepLinkParserTest {
             KickDeepLinkParser.parse("https://m.kick.com/xqc/?clip=clip_888")
         )
         assertEquals(
+            KickDeepLink.Clip(clipId = "clip_777", channelSlug = "xqc"),
+            KickDeepLinkParser.parse("https://kick.com/xqc/clips?clip=clip_777")
+        )
+        assertEquals(
+            KickDeepLink.Clip(clipId = "clip_666", channelSlug = null),
+            KickDeepLinkParser.parse("https://kick.com/clips?clip=clip_666")
+        )
+        assertEquals(
+            KickDeepLink.Clip(clipId = "clip_555", channelSlug = null),
+            KickDeepLinkParser.parse("https://kick.com/?clip=clip_555")
+        )
+        assertEquals(
             KickDeepLink.Clip(clipId = "clip_kcik", channelSlug = null),
             KickDeepLinkParser.parse("kciktv://clip/clip_kcik")
         )
+    }
+
+    @Test
+    fun extractClipIdFromText_extractsValidChatClipUrlsAndRejectsNonClipOrSpoofedDomains() {
+        assertEquals(
+            "clip_01MAP8N24NB1JKQCG9Y8HRP22Q",
+            KickDeepLinkParser.extractClipIdFromText(
+                "https://kick.com/marlasingersoap/clips/clip_01MAP8N24NB1JKQCG9Y8HRP22Q"
+            )
+        )
+        assertEquals(
+            "clip_01MAP8N24NB1JKQCG9Y8HRP22Q",
+            KickDeepLinkParser.extractClipIdFromText(
+                "look at this https://www.kick.com/marlasingersoap/clips/clip_01MAP8N24NB1JKQCG9Y8HRP22Q! insane"
+            )
+        )
+        assertEquals(
+            "clip_01XYZ",
+            KickDeepLinkParser.extractClipIdFromText("(https://m.kick.com/xqc/clip/clip_01XYZ)")
+        )
+        assertEquals(
+            "clip_01ABC",
+            KickDeepLinkParser.extractClipIdFromText("https://kick.com/clips/clip_01ABC")
+        )
+        assertEquals(
+            "clip_999",
+            KickDeepLinkParser.extractClipIdFromText("watch https://kick.com/xqc?clip=clip_999&ref=chat")
+        )
+        assertEquals(
+            "clip_01BARE",
+            KickDeepLinkParser.extractClipIdFromText("kick.com/xqc/clips/clip_01BARE")
+        )
+        assertNull(KickDeepLinkParser.extractClipIdFromText(null))
+        assertNull(KickDeepLinkParser.extractClipIdFromText("hello chat"))
+        assertNull(KickDeepLinkParser.extractClipIdFromText("https://kick.com/marlasingersoap"))
+        assertNull(KickDeepLinkParser.extractClipIdFromText("https://evilkick.com/xqc/clips/clip_01BAD"))
+        assertNull(KickDeepLinkParser.extractClipIdFromText("https://sub.kick.com/xqc/clips/clip_01BAD"))
     }
 
     @Test

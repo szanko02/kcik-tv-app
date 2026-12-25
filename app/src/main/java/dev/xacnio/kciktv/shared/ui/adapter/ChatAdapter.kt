@@ -31,12 +31,15 @@ import com.bumptech.glide.request.target.CustomTarget
 import com.bumptech.glide.request.transition.Transition
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.model.ChatMessage
+import dev.xacnio.kciktv.shared.data.model.ChatMetadata
 import java.util.regex.Pattern
 import kotlin.math.roundToInt
 import dev.xacnio.kciktv.shared.util.Constants
 import dev.xacnio.kciktv.shared.ui.widget.ShimmerLayout
 import dev.xacnio.kciktv.shared.ui.utils.EmoteManager
 import dev.xacnio.kciktv.mobile.util.DialogUtils
+import dev.xacnio.kciktv.shared.ui.chat.ChatBlacklistPolicy
+import dev.xacnio.kciktv.shared.ui.chat.ChatNoiseFilterPolicy
 import dev.xacnio.kciktv.shared.ui.theme.AppThemePalette
 import dev.xacnio.kciktv.shared.ui.theme.MaterialYouPalette
 import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
@@ -255,6 +258,25 @@ class ChatAdapter(
     private var highlightOg: Boolean = true
     private var useNameColorForHighlight: Boolean = false
     private var useBackgroundForHighlight: Boolean = false
+    private var highlightWords: List<String> = emptyList()
+    private var quoteBlockedWords: List<String> = emptyList()
+    private var quoteBlockedUsers: Set<String> = emptySet()
+    private var quoteHideBots: Boolean = false
+    private var alternatingParityOffset: Int = 0
+
+    var alternatingRowBackgroundEnabled: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            notifyDataSetChanged()
+        }
+
+    var coloredMeEnabled: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            notifyDataSetChanged()
+        }
     
     // Internal cache to maintain state reliability
     private val messageCache = java.util.Collections.synchronizedList(java.util.ArrayList<ChatMessage>())
@@ -285,9 +307,16 @@ class ChatAdapter(
         
         // Pattern to match [emote:id:name] format
         private val EMOTE_PATTERN = java.util.regex.Pattern.compile("\\[emote:([^:]+):([^\\]]+)\\]")
-        private val CLIP_URL_PATTERN = java.util.regex.Pattern.compile("kick\\.com/[^/]+/clips/(clip_[a-zA-Z0-9_]+)")
         // Pattern for HTTPS links - captures everything non-whitespace to handle trailing slashes correctly
         internal val URL_PATTERN = java.util.regex.Pattern.compile("https?://\\S+")
+        internal const val ALTERNATING_ROW_COLOR: Int = 0x0CFFFFFF
+        internal const val ALTERNATING_ROW_OVERLAY_COLOR: Int = 0x26000000
+
+        internal fun isActionMessage(content: String): Boolean =
+            content.startsWith("/me ", ignoreCase = true) && content.substring(4).isNotBlank()
+
+        internal fun stripActionPrefix(content: String): String =
+            if (isActionMessage(content)) content.substring(4) else content
     }
 
     override fun getItemViewType(position: Int): Int {
@@ -326,6 +355,7 @@ class ChatAdapter(
                     messageIdSet.remove(messageCache[i].id)
                 }
                 messageCache.subList(0, excess).clear()
+                alternatingParityOffset = (alternatingParityOffset + excess) and 1
                 trimmedList = ArrayList(messageCache)
             } else {
                 trimmedList = null
@@ -522,7 +552,8 @@ class ChatAdapter(
         vips: Boolean,
         og: Boolean,
         useNameColor: Boolean,
-        fillBackground: Boolean
+        fillBackground: Boolean,
+        highlightWords: List<String>? = null
     ) {
         this.highlightOwn = own
         this.highlightMentions = mentions
@@ -531,6 +562,28 @@ class ChatAdapter(
         this.highlightOg = og
         this.useNameColorForHighlight = useNameColor
         this.useBackgroundForHighlight = fillBackground
+        if (highlightWords != null) {
+            this.highlightWords = highlightWords
+        }
+        notifyDataSetChanged()
+    }
+
+    fun setHighlightWords(words: List<String>) {
+        if (this.highlightWords == words) return
+        this.highlightWords = words
+        notifyDataSetChanged()
+    }
+
+    fun setQuoteFilters(blockedWords: List<String>, blockedUsers: Set<String>, hideBots: Boolean) {
+        if (this.quoteBlockedWords == blockedWords &&
+            this.quoteBlockedUsers == blockedUsers &&
+            this.quoteHideBots == hideBots
+        ) {
+            return
+        }
+        this.quoteBlockedWords = blockedWords
+        this.quoteBlockedUsers = blockedUsers
+        this.quoteHideBots = hideBots
         notifyDataSetChanged()
     }
 
@@ -790,7 +843,7 @@ class ChatAdapter(
         }
 
         when (holder) {
-            is ChatViewHolder -> bindChatMessage(holder, message)
+            is ChatViewHolder -> bindChatMessage(holder, message, position)
             is SystemViewHolder -> bindSystemMessage(holder, message)
             is InfoViewHolder -> bindInfoMessage(holder, message)
             is RestoreButtonViewHolder -> {
@@ -1660,9 +1713,8 @@ class ChatAdapter(
 
     private fun bindClipPreview(holder: ChatViewHolder, message: ChatMessage) {
         try {
-            val matcher = CLIP_URL_PATTERN.matcher(message.content)
-            if (matcher.find()) {
-                val clipId = matcher.group(1) ?: return
+            val clipId = dev.xacnio.kciktv.shared.util.KickDeepLinkParser.extractClipIdFromText(message.content)
+            if (clipId != null) {
 
                 val view = holder.itemView
                 val clipMargin = dpScaled(view, 4f)
@@ -1716,6 +1768,9 @@ class ChatAdapter(
                 setScaledMargins(holder.clipViews, startPx = textMarginStart)
                 
                 holder.clipPreviewContainer.visibility = View.VISIBLE
+                holder.clipPreviewContainer.setOnClickListener {
+                    onClipClick?.invoke(clipId)
+                }
                 
                 val info = clipCache[clipId]
                 if (info != null) {
@@ -1738,10 +1793,6 @@ class ChatAdapter(
                         .load(info.thumbnail)
                         .placeholder(R.drawable.placeholder_thumbnail)
                         .into(holder.clipThumbnail)
-                        
-                    holder.clipPreviewContainer.setOnClickListener {
-                        onClipClick?.invoke(clipId)
-                    }
                 } else {
                     holder.clipContentLayout.visibility = View.GONE
                     holder.clipShimmerLayout.visibility = View.VISIBLE
@@ -1753,14 +1804,23 @@ class ChatAdapter(
                     }
                 }
             } else {
+                holder.clipShimmerLayout.stopShimmer()
+                holder.clipPreviewContainer.setOnClickListener(null)
                 holder.clipPreviewContainer.visibility = View.GONE
             }
         } catch (e: Exception) {
+            holder.clipShimmerLayout.stopShimmer()
+            holder.clipPreviewContainer.setOnClickListener(null)
             holder.clipPreviewContainer.visibility = View.GONE
         }
     }
 
-    private fun bindChatMessage(holder: ChatViewHolder, message: ChatMessage) {
+    private fun isOddAlternatingRow(position: Int): Boolean {
+        if (position < 0) return false
+        return ((position + alternatingParityOffset) and 1) == 1
+    }
+
+    private fun bindChatMessage(holder: ChatViewHolder, message: ChatMessage, position: Int = holder.adapterPosition) {
         applyRowSpacing(
             holder.itemView,
             holder.messageText,
@@ -1791,16 +1851,22 @@ class ChatAdapter(
         val isHighlightedByNav = message.id == highlightedMessageId
         var borderColor: Int? = null
         
+        val visibleMetadata = message.metadata?.takeUnless {
+            ChatQuoteFilter.isQuoteBlocked(it, quoteBlockedWords, quoteBlockedUsers, quoteHideBots)
+        }
+
         // Check highlight conditions
         val isOwn = highlightOwn && currentUsername != null && message.sender.username == currentUsername
         val isMention = highlightMentions && currentUsername != null && 
                   (message.content.contains("@$currentUsername", ignoreCase = true) || 
-                   message.metadata?.originalSender?.username == currentUsername)
+                   visibleMetadata?.originalSender?.username == currentUsername)
         val isMod = highlightMods && message.sender.badges?.any { it.type == "moderator" || it.type == "broadcaster" || it.type == "staff" } == true
         val isVip = highlightVips && message.sender.badges?.any { it.type == "vip" } == true
         val isOg = highlightOg && message.sender.badges?.any { it.type == "og" } == true
+        val isCustomWord = highlightWords.isNotEmpty() &&
+            ChatNoiseFilterPolicy.matchesHighlightWords(message.content, highlightWords)
 
-        if (isOwn || isMention || isMod || isVip || isOg) {
+        if (isOwn || isMention || isMod || isVip || isOg || isCustomWord) {
             if (useNameColorForHighlight && !message.sender.color.isNullOrBlank()) {
                 // Priority: Use name color if enabled
                 val resolved = ThemeEngine.resolveChatterColor(message.sender.color, palette, nullFallbackColor = 0)
@@ -1814,6 +1880,7 @@ class ChatAdapter(
                 borderColor = when {
                     isOwn -> themeColor // Own: Theme Accent
                     isMention -> 0xFF00F2FF.toInt() // Mentions: Cyan
+                    isCustomWord -> 0xFFFFAB40.toInt() // Custom Highlight Words: Warm Amber
                     isMod -> 0xFFFFD700.toInt() // Mods: Gold
                     isVip -> 0xFFFF00FF.toInt() // VIPs: Pink
                     isOg -> 0xFFB388FF.toInt() // OG: Purple
@@ -1823,10 +1890,24 @@ class ChatAdapter(
         }
 
         val context = holder.itemView.context
-        val baseBg = if (isHighlightedByNav) {
-            android.graphics.drawable.ColorDrawable(MaterialYouPalette.withAlpha(themeColor, 0.27f))
-        } else {
-            androidx.core.content.ContextCompat.getDrawable(context, R.drawable.chat_message_background)
+        val defaultBg = androidx.core.content.ContextCompat.getDrawable(context, R.drawable.chat_message_background)
+        val baseBg = when {
+            isHighlightedByNav ->
+                android.graphics.drawable.ColorDrawable(MaterialYouPalette.withAlpha(themeColor, 0.27f))
+            alternatingRowBackgroundEnabled && isOddAlternatingRow(position) -> {
+                val stripeColor = if (useTransparentOverlayShadow) {
+                    ALTERNATING_ROW_OVERLAY_COLOR
+                } else {
+                    ALTERNATING_ROW_COLOR
+                }
+                val stripeDrawable = android.graphics.drawable.ColorDrawable(stripeColor)
+                if (defaultBg != null) {
+                    android.graphics.drawable.LayerDrawable(arrayOf(stripeDrawable, defaultBg))
+                } else {
+                    stripeDrawable
+                }
+            }
+            else -> defaultBg
         }
 
         if (borderColor != null) {
@@ -1920,10 +2001,10 @@ class ChatAdapter(
         val builder = SpannableStringBuilder()
         
         // Add Reply Header if present
-        message.metadata?.originalSender?.let { originalSender ->
+        visibleMetadata?.originalSender?.let { originalSender ->
             val start = builder.length
             
-            val originalContent = message.metadata.originalMessageContent ?: ""
+            val originalContent = visibleMetadata?.originalMessageContent ?: ""
             val hasContent = originalContent.isNotEmpty()
             
             // Custom Reply Icon (Drawable) instead of text arrow
@@ -1970,7 +2051,7 @@ class ChatAdapter(
             // builder.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.ITALIC), start, spanEnd, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
             
             // Clickable Span for navigation
-            message.metadata.originalMessageId?.let { originalId ->
+            visibleMetadata?.originalMessageId?.let { originalId ->
                 val clickableSpan = object : android.text.style.ClickableSpan() {
                     override fun onClick(widget: View) {
                         dev.xacnio.kciktv.mobile.util.DialogUtils.lastLinkClickTime = System.currentTimeMillis()
@@ -2222,14 +2303,16 @@ class ChatAdapter(
         )
         
         // Add message content - process emotes BEFORE adding to builder
-        builder.append(": ")
+        val isMeMessage = coloredMeEnabled && isActionMessage(message.content)
+        val displayContent = if (isMeMessage) stripActionPrefix(message.content) else message.content
+        builder.append(if (isMeMessage) " " else ": ")
         val messageStartIndex = builder.length
         
         // Parse emotes and process with placeholders
         val emoteSize = (holder.messageText.textSize * emoteScale).roundToInt().coerceAtLeast(1)
         val emotePlaceholders = mutableListOf<EmotePlaceholder>() 
         
-        val processedContent = processEmotesInContent(message.content, messageStartIndex, emotePlaceholders)
+        val processedContent = processEmotesInContent(displayContent, messageStartIndex, emotePlaceholders)
         builder.append(processedContent)
         
         // Add Annotation spans and transparent placeholders for reliable async tracking
@@ -2252,10 +2335,9 @@ class ChatAdapter(
 
         // Apply message status color to content
         val contentColor = when (message.status) {
-            dev.xacnio.kciktv.shared.data.model.MessageStatus.SENDING -> 0xFFFFFFFF.toInt()
             dev.xacnio.kciktv.shared.data.model.MessageStatus.FAILED -> 0xFFFF4444.toInt()
             dev.xacnio.kciktv.shared.data.model.MessageStatus.DELETED -> 0x66FFFFFF.toInt()
-            else -> 0xFFFFFFFF.toInt()
+            else -> if (isMeMessage) usernameColor else 0xFFFFFFFF.toInt()
         }
         builder.setSpan(
             ForegroundColorSpan(contentColor),
@@ -2725,6 +2807,9 @@ class ChatAdapter(
         val finalList: List<ChatMessage>
 
         synchronized(messageCache) {
+            val anchorIndexBefore = messageCache.lastIndex
+            val anchorId = if (anchorIndexBefore >= 0) messageCache[anchorIndexBefore].id else null
+
             // Hard cap when user is at bottom; 2x soft cap when scrolled up
             // to preserve reading context without allowing unbounded growth.
             val effectiveLimit = if (isAutoScrollEnabled) {
@@ -2760,6 +2845,13 @@ class ChatAdapter(
                     effectiveLimit
                 )
             }
+            if (anchorId != null) {
+                val anchorIndexAfter = messageCache.indexOfLast { it.id == anchorId }
+                if (anchorIndexAfter != -1) {
+                    val shift = anchorIndexBefore - anchorIndexAfter
+                    alternatingParityOffset = (alternatingParityOffset + shift) and 1
+                }
+            }
             finalList = ArrayList(messageCache)
         }
 
@@ -2776,6 +2868,7 @@ class ChatAdapter(
     fun clearMessages() {
         pendingAnimationIds.clear()
         synchronized(messageCache) {
+            alternatingParityOffset = 0
             messageCache.clear()
             messageIdSet.clear()
             submitList(emptyList())
@@ -2789,13 +2882,52 @@ class ChatAdapter(
     }
     
     fun removeMessage(messageId: String) {
+        val removedIndex: Int
+        val snapshot: List<ChatMessage>
         synchronized(messageCache) {
-            val removed = messageCache.removeIf { it.id == messageId }
-            if (removed) {
-                messageIdSet.remove(messageId)
-                submitList(ArrayList(messageCache))
+            val index = messageCache.indexOfFirst { it.id == messageId }
+            if (index == -1) return
+            messageCache.removeAt(index)
+            messageIdSet.remove(messageId)
+            removedIndex = index
+            if (index == 0) {
+                alternatingParityOffset = alternatingParityOffset xor 1
+            }
+            snapshot = ArrayList(messageCache)
+        }
+        submitList(snapshot) {
+            val safeRemaining = (itemCount - removedIndex).coerceAtLeast(0)
+            if (alternatingRowBackgroundEnabled && removedIndex > 0 && safeRemaining > 0) {
+                notifyItemRangeChanged(removedIndex, safeRemaining)
             }
         }
+    }
+
+    fun removeMatching(predicate: (ChatMessage) -> Boolean): Int {
+        val removedCount: Int
+        val snapshot: List<ChatMessage>
+        synchronized(messageCache) {
+            val removedIds = ArrayList<String>()
+            removedCount = ChatMessageListOps.removeMatching(messageCache, messageIdSet) { msg ->
+                val matches = predicate(msg)
+                if (matches) removedIds.add(msg.id)
+                matches
+            }
+            if (removedCount == 0) return 0
+            for (id in removedIds) {
+                pendingAnimationIds.remove(id)
+            }
+            if (messageCache.isEmpty()) {
+                alternatingParityOffset = 0
+            }
+            snapshot = ArrayList(messageCache)
+        }
+        submitList(snapshot) {
+            if (alternatingRowBackgroundEnabled && itemCount > 0) {
+                notifyItemRangeChanged(0, itemCount)
+            }
+        }
+        return removedCount
     }
 
 
@@ -3082,5 +3214,38 @@ class ChatAdapter(
     
     override fun submitList(list: List<ChatMessage>?, commitCallback: Runnable?) {
         super.submitList(list, commitCallback)
+    }
+}
+
+internal object ChatQuoteFilter {
+    fun isQuoteBlocked(
+        metadata: ChatMetadata?,
+        blockedWords: List<String>,
+        blockedUsers: Set<String>,
+        hideBots: Boolean
+    ): Boolean {
+        if (metadata == null) return false
+        val originalUsername = metadata.originalSender?.username
+        val originalContent = metadata.originalMessageContent
+        if (originalUsername.isNullOrBlank() && originalContent.isNullOrEmpty()) return false
+        if (hideBots && ChatNoiseFilterPolicy.isKnownBot(originalUsername)) return true
+        return ChatBlacklistPolicy.shouldFilterParsed(
+            senderUsername = originalUsername,
+            content = originalContent,
+            blockedWords = blockedWords,
+            blockedUsers = blockedUsers
+        )
+    }
+
+    fun sanitizeMessage(
+        message: ChatMessage,
+        blockedWords: List<String>,
+        blockedUsers: Set<String>,
+        hideBots: Boolean
+    ): ChatMessage {
+        if (!isQuoteBlocked(message.metadata, blockedWords, blockedUsers, hideBots)) {
+            return message
+        }
+        return message.copy(metadata = null)
     }
 }

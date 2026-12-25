@@ -334,8 +334,8 @@ class BrowseClipsManager(private val activity: MobilePlayerActivity) {
         
         recycler.adapter = browseClipsAdapter
         
-        // Keep offscreen view cache bounded to reduce RAM usage
-        recycler.setItemViewCacheSize(6)
+        // Increase view cache to prevent re-binding when scrolling back
+        recycler.setItemViewCacheSize(20)
         
         recycler.clearOnScrollListeners()
         recycler.addOnScrollListener(object : RecyclerView.OnScrollListener() {

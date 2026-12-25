@@ -64,6 +64,7 @@ import android.graphics.drawable.Drawable
 import dev.xacnio.kciktv.shared.data.chat.KcikChatWebSocket
 import dev.xacnio.kciktv.shared.data.model.ChannelItem
 import dev.xacnio.kciktv.shared.data.model.ChatMessage
+import dev.xacnio.kciktv.shared.data.model.MessageType
 import dev.xacnio.kciktv.shared.data.model.LivestreamResponse
 import dev.xacnio.kciktv.shared.data.model.LiveStreamsResponse
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
@@ -90,6 +91,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 import dev.xacnio.kciktv.shared.ui.adapter.ChannelSidebarAdapter
 import dev.xacnio.kciktv.shared.ui.adapter.ChatAdapter
+import dev.xacnio.kciktv.shared.ui.adapter.ChatQuoteFilter
 import dev.xacnio.kciktv.shared.ui.adapter.GenericSelectionAdapter
 import dev.xacnio.kciktv.shared.ui.adapter.SelectionItem
 import kotlinx.coroutines.launch
@@ -157,6 +159,8 @@ import dev.xacnio.kciktv.shared.data.model.ListChannelVideoDetail
 import dev.xacnio.kciktv.shared.data.repository.ChannelListData
 import dev.xacnio.kciktv.shared.data.repository.UpdateReleaseSelector
 import dev.xacnio.kciktv.shared.data.util.PreloadCache
+import dev.xacnio.kciktv.mobile.ui.player.PlayerStallPolicy
+import dev.xacnio.kciktv.shared.ui.chat.ChatBlacklistPolicy
 import dev.xacnio.kciktv.shared.ui.chat.ChatFlushPolicy
 import dev.xacnio.kciktv.shared.ui.theme.AppThemePalette
 import dev.xacnio.kciktv.shared.ui.theme.MaterialYouPalette
@@ -420,6 +424,16 @@ class PlayerActivity : FragmentActivity() {
         }
     }
 
+    // Buffering Stall Auto-Reload & Screen-Off Policy
+    private val stallHandler = Handler(Looper.getMainLooper())
+    private var stallBufferingStartElapsedMs: Long? = null
+    private var consecutiveStallAutoReloads = 0
+    private var lastStallAutoReloadElapsedMs: Long? = null
+    private var isTvAutoReloadInFlight = false
+    private var stallAutoReloadRunnable: Runnable? = null
+    private var stallScreenOffRunnable: Runnable? = null
+    private var stallBackoffResetRunnable: Runnable? = null
+
     // Stability Watchdog
     private val stabilityHandler = Handler(Looper.getMainLooper())
     private var consecutiveStallTicks = 0
@@ -545,6 +559,10 @@ class PlayerActivity : FragmentActivity() {
     
     // Chat
     private var chatAdapter: ChatAdapter? = null
+    @Volatile
+    private var cachedBlockedWords: List<String> = emptyList()
+    @Volatile
+    private var cachedBlockedUsers: Set<String> = emptySet()
     private var chatWebSocket: KcikChatWebSocket? = null
     private var mockChatSource: dev.xacnio.kciktv.shared.data.mock.MockChatSource? = null
     private val chatHandler = Handler(Looper.getMainLooper())
@@ -1959,6 +1977,8 @@ class PlayerActivity : FragmentActivity() {
                     .setPositiveButton(getString(R.string.yes)) { _, _ ->
                         // Logout logic
                         prefs.clearAuth()
+                        dev.xacnio.kciktv.shared.worker.NotificationWorkScheduler.clearAccountState(this)
+                        dev.xacnio.kciktv.shared.worker.NotificationWorkScheduler.syncLiveStreamCheck(this, prefs)
                         if (::tvViewerSessionController.isInitialized) {
                             tvViewerSessionController.disconnect()
                         }
@@ -3862,8 +3882,12 @@ class PlayerActivity : FragmentActivity() {
     }
 
     private fun setupChat() {
+        refreshTvBlacklistCache()
         chatAdapter = ChatAdapter().apply {
             setMaxMessageLimit(TvVodChatPolicy.TV_CHAT_MESSAGE_LIMIT)
+            alternatingRowBackgroundEnabled = prefs.chatAlternatingRowsEnabled
+            coloredMeEnabled = prefs.chatColoredMeEnabled
+            setQuoteFilters(cachedBlockedWords, cachedBlockedUsers, hideBots = false)
         }
         binding.chatRecyclerView.apply {
             layoutManager = LinearLayoutManager(this@PlayerActivity).apply {
@@ -4256,7 +4280,8 @@ class PlayerActivity : FragmentActivity() {
             },
             onHeaderStateChanged = { state ->
                 updateVodChatHeader(state)
-            }
+            },
+            messageFilter = ::filterBlacklistedTvMessages
         )
 
         tvVodPlaybackController = TvVodPlaybackController(
@@ -4677,11 +4702,15 @@ class PlayerActivity : FragmentActivity() {
                     hideInternalSpinners(binding.playerView)
                     binding.sidebarLoadingBar.visibility = View.VISIBLE
                     stopStabilityWatchdog()
+                    scheduleTvBufferingStallWatchdog(resetStart = true)
                 } else if (state == Player.State.PLAYING) {
                     binding.playerView.visibility = View.VISIBLE
                     binding.offlineBannerView.visibility = View.GONE
                     binding.btnOfflineOpenChannel.visibility = View.GONE
                     binding.sidebarLoadingBar.visibility = View.GONE
+                    cancelTvStallTimers(clearBufferingStart = true)
+                    setTvKeepScreenOn(true)
+                    scheduleTvStallBackoffReset()
 
                     if (isVodPlaybackActive() && pendingVodResumePos > 0L) {
                         val seekPos = pendingVodResumePos
@@ -4729,6 +4758,8 @@ class PlayerActivity : FragmentActivity() {
                     binding.playerView.visibility = View.VISIBLE
                     binding.sidebarLoadingBar.visibility = View.GONE
                     stopStabilityWatchdog()
+                    cancelTvStallTimers(clearBufferingStart = true)
+                    setTvKeepScreenOn(true)
                     waitingForSourceManifest = false
                     val isMetered = isMobileDataActive()
                     applyQualityPolicyForCurrentSource(isMetered)
@@ -4746,6 +4777,15 @@ class PlayerActivity : FragmentActivity() {
                 } else if (state == Player.State.ENDED) {
                     cancelRevealVideoRunnable()
                     stopStabilityWatchdog()
+                    cancelTvStallTimers(clearBufferingStart = true)
+                    if (PlayerStallPolicy.shouldClearKeepScreenOn(
+                            state = PlayerStallPolicy.PlaybackState.ENDED,
+                            stalledDurationMs = 0L,
+                            screenOffWhenStalledEnabled = prefs.screenOffWhenStalledEnabled
+                        )
+                    ) {
+                        setTvKeepScreenOn(false)
+                    }
                     if (isVodPlaybackActive()) {
                         tvVodPlaybackController.onVodEnded()
                         currentState = MenuState.VOD_CONTROLS
@@ -4757,12 +4797,22 @@ class PlayerActivity : FragmentActivity() {
                     startRecoveryPolling()
                 } else {
                     stopStabilityWatchdog()
+                    cancelTvStallTimers(clearBufferingStart = true)
+                    if (PlayerStallPolicy.shouldClearKeepScreenOn(
+                            state = PlayerStallPolicy.PlaybackState.IDLE,
+                            stalledDurationMs = 0L,
+                            screenOffWhenStalledEnabled = prefs.screenOffWhenStalledEnabled
+                        )
+                    ) {
+                        setTvKeepScreenOn(false)
+                    }
                 }
                 // Update PIP and Notification controls when state changes
                 updatePictureInPictureParams()
                 updateMediaSessionState()
             }
             override fun onError(exception: PlayerException) {
+                cancelTvStallTimers(clearBufferingStart = true)
                 DiagnosticLogger.e(
                     "TvPlayer",
                     "onError: code=${exception.code} vod=${isVodPlaybackActive()} slug=${allChannels.getOrNull(currentChannelIndex)?.slug} msg=${exception.message}",
@@ -5027,9 +5077,15 @@ class PlayerActivity : FragmentActivity() {
         if (!isRetry) {
             hideError()
             resetRetryCount()
+            if (!isTvAutoReloadInFlight) {
+                resetTvStallState()
+            } else {
+                isTvAutoReloadInFlight = false
+            }
             recentRebufferTimestampsMs.clear()
             isSessionPromotedToHighStability = false
         } else {
+            isTvAutoReloadInFlight = false
             isSessionPromotedToHighStability = true
         }
         
@@ -5875,6 +5931,7 @@ class PlayerActivity : FragmentActivity() {
             SelectionItem("switch_mobile", getString(R.string.switch_to_mobile_ui)),
             SelectionItem("cat_general", getString(R.string.settings_category_general)),
             SelectionItem("cat_player", getString(R.string.settings_category_player)),
+            SelectionItem("cat_chat", getString(R.string.chat_settings_title)),
             SelectionItem("cat_appearance", getString(R.string.settings_category_appearance)),
             SelectionItem("cat_diagnostics", getString(R.string.settings_diagnostics)),
             // Direct items for faster access
@@ -5888,6 +5945,7 @@ class PlayerActivity : FragmentActivity() {
                 "switch_mobile" -> switchToMobileUi()
                 "cat_general" -> showGeneralSettings()
                 "cat_player" -> showPlayerSettings()
+                "cat_chat" -> { lastSubSettingsFocusId = null; showChatSettingsSidebar() }
                 "cat_appearance" -> showAppearanceSettings()
                 "cat_diagnostics" -> { lastSubSettingsFocusId = null; showDiagnosticsSidebar() }
                 "update_channel" -> { lastSubSettingsFocusId = null; showUpdateChannelSidebar() }
@@ -6118,6 +6176,22 @@ class PlayerActivity : FragmentActivity() {
                 getString(R.string.setting_hide_mature_warning),
                 isSelected = prefs.hideMatureWarning,
                 showCheckbox = true
+            ),
+            SelectionItem(
+                "auto_reload_stall",
+                getString(R.string.setting_auto_reload_stall),
+                isSelected = prefs.autoReloadOnStallEnabled,
+                showCheckbox = true
+            ),
+            SelectionItem(
+                "stall_timeout",
+                "${getString(R.string.setting_stall_timeout)} (${getString(R.string.stall_timeout_seconds_value, prefs.stallTimeoutSeconds)})"
+            ),
+            SelectionItem(
+                "screen_off_stalled",
+                getString(R.string.setting_screen_off_stalled),
+                isSelected = prefs.screenOffWhenStalledEnabled,
+                showCheckbox = true
             )
         )
         
@@ -6126,7 +6200,14 @@ class PlayerActivity : FragmentActivity() {
             items.add(SelectionItem("auto_pip", getString(R.string.setting_auto_pip)))
         }
         
-        showSidebar(getString(R.string.settings_category_player), items, "settings_sub") { item ->
+        showSidebar(
+            getString(R.string.settings_category_player),
+            items,
+            "settings_sub",
+            animate = sidebarContext != "settings_sub",
+            initialFocusId = lastSubSettingsFocusId
+        ) { item ->
+            lastSubSettingsFocusId = item.id
             when (item.id) {
 
                 "catch_up" -> { lastSubSettingsFocusId = null; showCatchUpSidebar() }
@@ -6146,10 +6227,206 @@ class PlayerActivity : FragmentActivity() {
                         playCurrentChannel(useZapDelay = false, showInfo = false)
                     }
                 }
+                "auto_reload_stall" -> {
+                    prefs.autoReloadOnStallEnabled = !prefs.autoReloadOnStallEnabled
+                    (binding.sidebarRecyclerView.adapter as? GenericSelectionAdapter)
+                        ?.toggleItemSelection("auto_reload_stall")
+                    onTvStallSettingsChanged()
+                }
+                "stall_timeout" -> { lastSubSettingsFocusId = null; showStallTimeoutSidebar() }
+                "screen_off_stalled" -> {
+                    prefs.screenOffWhenStalledEnabled = !prefs.screenOffWhenStalledEnabled
+                    (binding.sidebarRecyclerView.adapter as? GenericSelectionAdapter)
+                        ?.toggleItemSelection("screen_off_stalled")
+                    onTvStallSettingsChanged()
+                }
                 "background" -> { lastSubSettingsFocusId = null; showBackgroundAudioSidebar() }
                 "auto_pip" -> { lastSubSettingsFocusId = null; showAutoPipSidebar() }
             }
         }
+    }
+
+    private fun showStallTimeoutSidebar() {
+        val current = PlayerStallPolicy.clampStallTimeoutSec(prefs.stallTimeoutSeconds)
+        val options = listOf(10, 20, 30, 60)
+        val items = options.map { seconds ->
+            SelectionItem(
+                id = seconds.toString(),
+                title = getString(R.string.stall_timeout_seconds_value, seconds),
+                isSelected = current == seconds,
+                payload = seconds
+            )
+        }
+        showSidebar(
+            getString(R.string.setting_stall_timeout),
+            items,
+            "settings_stall_timeout",
+            animate = sidebarContext != "settings_stall_timeout",
+            initialFocusId = items.find { it.isSelected }?.id ?: items.firstOrNull()?.id
+        ) { item ->
+            val clamped = PlayerStallPolicy.clampStallTimeoutSec(item.payload as Int)
+            prefs.stallTimeoutSeconds = clamped
+            onTvStallSettingsChanged()
+            (binding.sidebarRecyclerView.adapter as? GenericSelectionAdapter)?.updateSingleSelection(item.id)
+        }
+    }
+
+    private fun showChatSettingsSidebar(initialFocusId: String? = null) {
+        val wordsCount = ChatBlacklistPolicy.parseBlockedWords(prefs.chatBlacklistWords).size
+        val usersCount = ChatBlacklistPolicy.parseBlockedUsers(prefs.chatBlacklistUsers).size
+        val wordsTitle = if (wordsCount > 0) {
+            "${getString(R.string.chat_blacklist_words)} ($wordsCount)"
+        } else {
+            getString(R.string.chat_blacklist_words)
+        }
+        val usersTitle = if (usersCount > 0) {
+            "${getString(R.string.chat_blacklist_users)} ($usersCount)"
+        } else {
+            getString(R.string.chat_blacklist_users)
+        }
+        val items = listOf(
+            SelectionItem(
+                id = "chat_alternating_rows",
+                title = getString(R.string.chat_alternating_rows),
+                isSelected = prefs.chatAlternatingRowsEnabled,
+                showCheckbox = true
+            ),
+            SelectionItem(
+                id = "chat_colored_me",
+                title = getString(R.string.chat_colored_me),
+                isSelected = prefs.chatColoredMeEnabled,
+                showCheckbox = true
+            ),
+            SelectionItem(
+                id = "chat_blacklist_words",
+                title = wordsTitle
+            ),
+            SelectionItem(
+                id = "chat_blacklist_users",
+                title = usersTitle
+            )
+        )
+        showSidebar(
+            getString(R.string.chat_settings_title),
+            items,
+            "settings_chat",
+            animate = sidebarContext != "settings_chat",
+            initialFocusId = initialFocusId ?: lastSubSettingsFocusId ?: items.firstOrNull()?.id
+        ) { item ->
+            lastSubSettingsFocusId = item.id
+            when (item.id) {
+                "chat_alternating_rows" -> {
+                    val enabled = !prefs.chatAlternatingRowsEnabled
+                    prefs.chatAlternatingRowsEnabled = enabled
+                    chatAdapter?.alternatingRowBackgroundEnabled = enabled
+                    (binding.sidebarRecyclerView.adapter as? GenericSelectionAdapter)
+                        ?.toggleItemSelection("chat_alternating_rows")
+                }
+                "chat_colored_me" -> {
+                    val enabled = !prefs.chatColoredMeEnabled
+                    prefs.chatColoredMeEnabled = enabled
+                    chatAdapter?.coloredMeEnabled = enabled
+                    (binding.sidebarRecyclerView.adapter as? GenericSelectionAdapter)
+                        ?.toggleItemSelection("chat_colored_me")
+                }
+                "chat_blacklist_words" -> {
+                    showTvBlacklistEditorDialog(
+                        titleRes = R.string.chat_blacklist_words,
+                        hintRes = R.string.chat_blacklist_words_hint,
+                        currentRaw = prefs.chatBlacklistWords,
+                        focusId = "chat_blacklist_words"
+                    ) { updatedRaw ->
+                        prefs.chatBlacklistWords = updatedRaw
+                        refreshTvBlacklistCache()
+                    }
+                }
+                "chat_blacklist_users" -> {
+                    showTvBlacklistEditorDialog(
+                        titleRes = R.string.chat_blacklist_users,
+                        hintRes = R.string.chat_blacklist_users_hint,
+                        currentRaw = prefs.chatBlacklistUsers,
+                        focusId = "chat_blacklist_users"
+                    ) { updatedRaw ->
+                        prefs.chatBlacklistUsers = updatedRaw
+                        refreshTvBlacklistCache()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showTvBlacklistEditorDialog(
+        titleRes: Int,
+        hintRes: Int,
+        currentRaw: String,
+        focusId: String,
+        onSave: (String) -> Unit
+    ) {
+        if (isFinishing || isDestroyed) return
+        val palette = ThemeEngine.resolve(this, prefs)
+        val density = resources.displayMetrics.density
+        val padH = (24 * density).toInt()
+        val padTop = (16 * density).toInt()
+
+        val container = FrameLayout(this).apply {
+            setPadding(padH, padTop, padH, 0)
+        }
+        val editText = EditText(this).apply {
+            setText(currentRaw)
+            setSelection(currentRaw.length)
+            hint = getString(hintRes)
+            setTextColor(palette.textPrimary)
+            setHintTextColor(palette.textMuted)
+            minLines = 4
+            maxLines = 8
+            gravity = android.view.Gravity.TOP or android.view.Gravity.START
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            val padInput = (12 * density).toInt()
+            setPadding(padInput, padInput, padInput, padInput)
+            background = ThemeEngine.makeRoundedBg(palette.surfaceInput, 10f, density, palette.divider, 1f)
+            isFocusable = true
+            isFocusableInTouchMode = true
+        }
+        container.addView(editText)
+
+        var savedOrCleared = false
+        val dlg = android.app.AlertDialog.Builder(this)
+            .setTitle(titleRes)
+            .setView(container)
+            .setPositiveButton(R.string.save) { _, _ ->
+                savedOrCleared = true
+                onSave(editText.text?.toString()?.trim().orEmpty())
+                Toast.makeText(this, R.string.chat_blacklist_saved, Toast.LENGTH_SHORT).show()
+                showChatSettingsSidebar(initialFocusId = focusId)
+            }
+            .setNeutralButton(R.string.chat_blacklist_clear) { _, _ ->
+                savedOrCleared = true
+                onSave("")
+                Toast.makeText(this, R.string.chat_blacklist_cleared, Toast.LENGTH_SHORT).show()
+                showChatSettingsSidebar(initialFocusId = focusId)
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .create()
+
+        dlg.setOnDismissListener {
+            enableImmersiveMode()
+            if (!savedOrCleared && currentState == MenuState.SIDEBAR && sidebarContext == "settings_chat") {
+                showChatSettingsSidebar(initialFocusId = focusId)
+            }
+        }
+        dlg.show()
+        listOf(
+            dlg.getButton(android.app.AlertDialog.BUTTON_POSITIVE),
+            dlg.getButton(android.app.AlertDialog.BUTTON_NEUTRAL),
+            dlg.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)
+        ).forEach { btn ->
+            btn?.isFocusable = true
+            btn?.isFocusableInTouchMode = false
+        }
+        ThemeEngine.styleAlertDialog(dlg, palette)
+        editText.requestFocus()
     }
 
     private fun showMobileQualitySidebar() {
@@ -7032,6 +7309,8 @@ class PlayerActivity : FragmentActivity() {
         clearPendingTvChatBuffer()
         unregisterTvNetworkCallback()
         stopStabilityWatchdog()
+        resetTvStallState()
+        stallHandler.removeCallbacksAndMessages(null)
 
         hideHandler.removeCallbacksAndMessages(null)
         channelInputHandler.removeCallbacksAndMessages(null)
@@ -7206,15 +7485,19 @@ class PlayerActivity : FragmentActivity() {
             }
             MenuState.SIDEBAR -> {
                 if (sidebarContext == "settings_sub" ||
+                    sidebarContext == "settings_chat" ||
                     sidebarContext == "settings_engine" ||
                     sidebarContext == "settings_background" ||
                     sidebarContext == "settings_auto_pip" ||
+                    sidebarContext == "settings_stall_timeout" ||
                     sidebarContext == "settings_palette"
                 ) {
                     if (sidebarContext == "settings_engine" ||
                         sidebarContext == "settings_background" ||
-                        sidebarContext == "settings_auto_pip"
+                        sidebarContext == "settings_auto_pip" ||
+                        sidebarContext == "settings_stall_timeout"
                     ) {
+                        lastSubSettingsFocusId = if (sidebarContext == "settings_stall_timeout") "stall_timeout" else null
                         showPlayerSettings()
                     } else if (sidebarContext == "settings_palette") {
                         showAppearanceSettings(initialFocusId = "material_you_palette")
@@ -8013,6 +8296,8 @@ class PlayerActivity : FragmentActivity() {
         // Check maximum retry count
         if (retryCount >= maxRetryCount) {
             showError(getString(R.string.connection_failed))
+            cancelTvStallTimers(clearBufferingStart = true)
+            setTvKeepScreenOn(false)
             markCurrentChannelOffline()
             return
         }
@@ -8443,7 +8728,7 @@ class PlayerActivity : FragmentActivity() {
                         repository.getChatHistory(chatInfo.channelId).onSuccess { historyResult ->
                             // Double-check we're still on the same slug (user might have switched again)
                             if (lastSubscribedSlug == slug && !isVodSessionOrLoading()) {
-                                val historyMessages = historyResult.messages
+                                val historyMessages = filterBlacklistedTvMessages(historyResult.messages)
                                 chatHandler.post {
                                     if (historyMessages.isNotEmpty()) {
                                         Log.d("PlayerActivity", "Merging ${historyMessages.size} history messages for $slug")
@@ -8478,6 +8763,68 @@ class PlayerActivity : FragmentActivity() {
         }
     }
     
+    private fun refreshTvBlacklistCache() {
+        cachedBlockedWords = ChatBlacklistPolicy.parseBlockedWords(prefs.chatBlacklistWords)
+        cachedBlockedUsers = ChatBlacklistPolicy.parseBlockedUsers(prefs.chatBlacklistUsers)
+        val blockedWords = cachedBlockedWords
+        val blockedUsers = cachedBlockedUsers
+        val hasFilters = blockedWords.isNotEmpty() || blockedUsers.isNotEmpty()
+
+        if (hasFilters) {
+            synchronized(pendingChatMessages) {
+                val iterator = pendingChatMessages.listIterator()
+                while (iterator.hasNext()) {
+                    val msg = iterator.next()
+                    if (isTvMessageBlacklisted(msg)) {
+                        iterator.remove()
+                    } else {
+                        val sanitized = ChatQuoteFilter.sanitizeMessage(msg, blockedWords, blockedUsers, hideBots = false)
+                        if (sanitized !== msg) {
+                            iterator.set(sanitized)
+                        }
+                    }
+                }
+            }
+        }
+
+        runOnUiThread {
+            if (!isFinishing && !isDestroyed) {
+                chatAdapter?.setQuoteFilters(blockedWords, blockedUsers, hideBots = false)
+                if (hasFilters) {
+                    chatAdapter?.removeMatching { isTvMessageBlacklisted(it) }
+                }
+            }
+        }
+    }
+
+    private fun isTvMessageBlacklisted(message: ChatMessage): Boolean {
+        if (cachedBlockedWords.isEmpty() && cachedBlockedUsers.isEmpty()) return false
+        if (message.type != MessageType.CHAT &&
+            message.type != MessageType.REWARD &&
+            message.type != MessageType.CELEBRATION &&
+            message.type != MessageType.GIFT
+        ) return false
+        return ChatBlacklistPolicy.shouldFilterParsed(
+            senderUsername = message.sender.username,
+            content = message.content,
+            blockedWords = cachedBlockedWords,
+            blockedUsers = cachedBlockedUsers
+        )
+    }
+
+    private fun filterBlacklistedTvMessages(messages: List<ChatMessage>): List<ChatMessage> {
+        val blockedWords = cachedBlockedWords
+        val blockedUsers = cachedBlockedUsers
+        if (blockedWords.isEmpty() && blockedUsers.isEmpty()) return messages
+        return messages.mapNotNull { msg ->
+            if (isTvMessageBlacklisted(msg)) {
+                null
+            } else {
+                ChatQuoteFilter.sanitizeMessage(msg, blockedWords, blockedUsers, hideBots = false)
+            }
+        }
+    }
+
     private fun clearPendingTvChatBuffer() {
         chatHandler.removeCallbacks(flushChatRunnable)
         isChatFlushScheduled = false
@@ -8488,8 +8835,15 @@ class PlayerActivity : FragmentActivity() {
 
     private fun enqueueTvChatMessage(message: ChatMessage) {
         if (!isChatVisible || isPipMode || isVodPlaybackActive()) return
+        if (isTvMessageBlacklisted(message)) return
+        val sanitizedMessage = ChatQuoteFilter.sanitizeMessage(
+            message = message,
+            blockedWords = cachedBlockedWords,
+            blockedUsers = cachedBlockedUsers,
+            hideBots = false
+        )
         synchronized(pendingChatMessages) {
-            pendingChatMessages.add(message)
+            pendingChatMessages.add(sanitizedMessage)
             if (pendingChatMessages.size > 120) {
                 pendingChatMessages.subList(0, pendingChatMessages.size - 120).clear()
             }
@@ -8761,7 +9115,6 @@ class PlayerActivity : FragmentActivity() {
                     binding.loginWebView.removeJavascriptInterface("KCIKTVLogin")
                     binding.loginWebView.loadUrl("about:blank")
                     binding.loginWebView.clearHistory()
-                    binding.loginWebView.clearCache(true)
                 }
                 (binding.loginWebView.parent as? ViewGroup)?.removeView(binding.loginWebView)
                 binding.loginWebView.removeAllViews()
@@ -8805,6 +9158,176 @@ class PlayerActivity : FragmentActivity() {
         lastWatchdogDecodedFrames = -1
         lastWatchdogRenderedFrames = -1
         lastWatchdogPositionMs = -1L
+    }
+
+    private fun setTvKeepScreenOn(keepOn: Boolean) {
+        if (keepOn) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    private fun cancelTvStallTimers(clearBufferingStart: Boolean = true) {
+        stallAutoReloadRunnable?.let { stallHandler.removeCallbacks(it) }
+        stallAutoReloadRunnable = null
+        stallScreenOffRunnable?.let { stallHandler.removeCallbacks(it) }
+        stallScreenOffRunnable = null
+        stallBackoffResetRunnable?.let { stallHandler.removeCallbacks(it) }
+        stallBackoffResetRunnable = null
+        if (clearBufferingStart) {
+            stallBufferingStartElapsedMs = null
+        }
+    }
+
+    private fun resetTvStallState() {
+        cancelTvStallTimers(clearBufferingStart = true)
+        consecutiveStallAutoReloads = 0
+        lastStallAutoReloadElapsedMs = null
+        isTvAutoReloadInFlight = false
+    }
+
+    private fun onTvStallSettingsChanged() {
+        val state = ivsPlayer?.state ?: return
+        if (state == Player.State.BUFFERING) {
+            scheduleTvBufferingStallWatchdog(resetStart = false)
+        }
+    }
+
+    private fun scheduleTvStallBackoffReset() {
+        stallBackoffResetRunnable?.let { stallHandler.removeCallbacks(it) }
+        stallBackoffResetRunnable = null
+        if (consecutiveStallAutoReloads == 0 && lastStallAutoReloadElapsedMs == null) return
+        val runnable = Runnable {
+            stallBackoffResetRunnable = null
+            if (PlayerStallPolicy.shouldResetReloadBackoff(
+                    state = if (ivsPlayer?.state == Player.State.PLAYING) {
+                        PlayerStallPolicy.PlaybackState.PLAYING
+                    } else {
+                        PlayerStallPolicy.PlaybackState.IDLE
+                    },
+                    playingDurationMs = PlayerStallPolicy.STABLE_PLAYBACK_RESET_MS
+                )
+            ) {
+                consecutiveStallAutoReloads = 0
+                lastStallAutoReloadElapsedMs = null
+            }
+        }
+        stallBackoffResetRunnable = runnable
+        stallHandler.postDelayed(runnable, PlayerStallPolicy.STABLE_PLAYBACK_RESET_MS)
+    }
+
+    private fun scheduleTvBufferingStallWatchdog(resetStart: Boolean) {
+        stallAutoReloadRunnable?.let { stallHandler.removeCallbacks(it) }
+        stallAutoReloadRunnable = null
+        stallScreenOffRunnable?.let { stallHandler.removeCallbacks(it) }
+        stallScreenOffRunnable = null
+        stallBackoffResetRunnable?.let { stallHandler.removeCallbacks(it) }
+        stallBackoffResetRunnable = null
+
+        val nowElapsedMs = SystemClock.elapsedRealtime()
+        val startMs = if (resetStart || stallBufferingStartElapsedMs == null) {
+            nowElapsedMs.also { stallBufferingStartElapsedMs = it }
+        } else {
+            stallBufferingStartElapsedMs!!
+        }
+        val elapsedBufferingMs = (nowElapsedMs - startMs).coerceAtLeast(0L)
+
+        // Screen-off after 30s of BUFFERING when enabled
+        val screenOffDelayMs = PlayerStallPolicy.remainingMsUntilScreenOff(
+            state = PlayerStallPolicy.PlaybackState.BUFFERING,
+            stalledDurationMs = elapsedBufferingMs,
+            screenOffWhenStalledEnabled = prefs.screenOffWhenStalledEnabled
+        )
+        if (screenOffDelayMs != null) {
+            if (screenOffDelayMs == 0L) {
+                setTvKeepScreenOn(false)
+            } else {
+                setTvKeepScreenOn(true)
+                val runnable = Runnable {
+                    stallScreenOffRunnable = null
+                    if (ivsPlayer?.state == Player.State.BUFFERING && prefs.screenOffWhenStalledEnabled) {
+                        val stalledMs = (SystemClock.elapsedRealtime() - (stallBufferingStartElapsedMs ?: nowElapsedMs)).coerceAtLeast(0L)
+                        if (PlayerStallPolicy.shouldClearKeepScreenOn(
+                                state = PlayerStallPolicy.PlaybackState.BUFFERING,
+                                stalledDurationMs = stalledMs,
+                                screenOffWhenStalledEnabled = prefs.screenOffWhenStalledEnabled
+                            )
+                        ) {
+                            setTvKeepScreenOn(false)
+                        }
+                    }
+                }
+                stallScreenOffRunnable = runnable
+                stallHandler.postDelayed(runnable, screenOffDelayMs)
+            }
+        } else {
+            setTvKeepScreenOn(true)
+        }
+
+        // Live-only auto-reload on prolonged buffering stall (never exits VOD back to live)
+        if (isVodPlaybackActive() ||
+            currentState == MenuState.MATURE_WARNING ||
+            binding.errorPanel.visibility == View.VISIBLE
+        ) {
+            return
+        }
+        val decision = PlayerStallPolicy.evaluateAutoReload(
+            autoReloadEnabled = prefs.autoReloadOnStallEnabled,
+            state = PlayerStallPolicy.PlaybackState.BUFFERING,
+            stallTimeoutSec = prefs.stallTimeoutSeconds,
+            consecutiveReloads = consecutiveStallAutoReloads,
+            lastReloadElapsedMs = lastStallAutoReloadElapsedMs,
+            nowElapsedMs = nowElapsedMs,
+            isErrorStateActive = binding.errorPanel.visibility == View.VISIBLE
+        )
+        if (!decision.shouldReload) return
+        val backoffMs = PlayerStallPolicy.computeReloadDelayMs(
+            stallTimeoutSec = prefs.stallTimeoutSeconds,
+            consecutiveReloads = consecutiveStallAutoReloads
+        ) ?: return
+        val remainingCooldownMs = PlayerStallPolicy.computeRemainingCooldownMs(
+            lastReloadElapsedMs = lastStallAutoReloadElapsedMs,
+            nowElapsedMs = nowElapsedMs
+        )
+        val remainingDelayMs = maxOf((backoffMs - elapsedBufferingMs).coerceAtLeast(0L), remainingCooldownMs)
+        val runnable = Runnable {
+            stallAutoReloadRunnable = null
+            if (isFinishing || isDestroyed || isVodPlaybackActive() ||
+                currentState == MenuState.MATURE_WARNING ||
+                !isActivityStarted ||
+                ivsPlayer?.state != Player.State.BUFFERING
+            ) {
+                return@Runnable
+            }
+            val fireNowMs = SystemClock.elapsedRealtime()
+            val stalledMs = (fireNowMs - (stallBufferingStartElapsedMs ?: fireNowMs)).coerceAtLeast(0L)
+            if (!PlayerStallPolicy.shouldTriggerAutoReloadNow(
+                    autoReloadEnabled = prefs.autoReloadOnStallEnabled,
+                    state = PlayerStallPolicy.PlaybackState.BUFFERING,
+                    stalledDurationMs = stalledMs,
+                    stallTimeoutSec = prefs.stallTimeoutSeconds,
+                    consecutiveReloads = consecutiveStallAutoReloads,
+                    lastReloadElapsedMs = lastStallAutoReloadElapsedMs,
+                    nowElapsedMs = fireNowMs,
+                    isErrorStateActive = binding.errorPanel.visibility == View.VISIBLE
+                )
+            ) {
+                scheduleTvBufferingStallWatchdog(resetStart = false)
+                return@Runnable
+            }
+            consecutiveStallAutoReloads++
+            lastStallAutoReloadElapsedMs = fireNowMs
+            isTvAutoReloadInFlight = true
+            isSessionPromotedToHighStability = true
+            DiagnosticLogger.w(
+                "TvPlayer",
+                "Buffering stall auto-reload triggered (attempt=$consecutiveStallAutoReloads, stalledMs=$stalledMs, timeout=${prefs.stallTimeoutSeconds}s)"
+            )
+            playCurrentChannel(useZapDelay = false, showInfo = false, keepBanner = true, isRetry = true)
+        }
+        stallAutoReloadRunnable = runnable
+        stallHandler.postDelayed(runnable, remainingDelayMs)
     }
 
     private fun startStabilityWatchdog() {
@@ -9124,6 +9647,7 @@ class PlayerActivity : FragmentActivity() {
             refreshHandler.removeCallbacksAndMessages(null)
             stopRecoveryPolling()
             stopStabilityWatchdog()
+            cancelTvStallTimers(clearBufferingStart = true)
             unregisterTvNetworkCallback()
             clearPendingTvChatBuffer()
             setInfoOverlayMarqueeActive(false)

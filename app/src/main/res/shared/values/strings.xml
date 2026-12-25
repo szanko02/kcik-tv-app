@@ -253,12 +253,12 @@
     <string name="settings_category_third_party">Third Party Components</string>
     <string name="blerp_title">Blerp</string>
     <string name="blerp_desc">Support streams with sound memes, effects and emotes</string>
-    <string name="settings_player_desc">Quality, background audio, and playback settings</string>
-    <string name="settings_appearance_desc">Language and visual preferences</string>
+    <string name="settings_player_desc">Quality, playback, gestures, and fullscreen</string>
+    <string name="settings_appearance_desc">Language, font, Material You, icon, and startup screen</string>
     <string name="settings_third_party_desc">Blerp and other integrations</string>
-    <string name="settings_app_desc">Updates, version info, and more</string>
+    <string name="settings_app_desc">TV mode, Kick links, updates, and about</string>
     <string name="settings_category_advanced">Advanced</string>
-    <string name="settings_category_advanced_desc">Experimental features &amp; tools</string>
+    <string name="settings_category_advanced_desc">Proxy, WebView, cache, backup, and diagnostics</string>
     <string name="settings_kick_webview">Kick WebView</string>
     <string name="settings_kick_webview_desc">Open Kick.com in internal browser (Authenticated)</string>
     <string name="settings_clear_cache">Clear Cache</string>
@@ -1563,6 +1563,7 @@
     <string name="setting_live_notifications_desc">Notify when followed channels go live</string>
     <string name="setting_live_notifications_interval">Stream Check Interval</string>
     <string name="interval_minutes_format">Every %1$d min</string>
+    <string name="interval_minutes_power_save_hint">Every %1$d min (15 min in Battery Saver)</string>
     <string name="setting_live_notifications_muted">Muted Channels</string>
     <string name="live_notifications_muted_none">None</string>
     <string name="live_notifications_muted_count">%1$d muted</string>
@@ -1707,4 +1708,147 @@
     <string name="tv_login_error_security_warmup">Kick security check is still loading on this TV. Wait a few seconds and press Login again, or scan the QR code with KCIKTV Mobile.</string>
     <string name="tv_login_error_page_not_ready">Login page could not load. Check your connection and try again, or scan the QR code with KCIKTV Mobile.</string>
     <string name="tv_login_error_timeout">Login timed out waiting for Kick. Please try again or scan the QR code with KCIKTV Mobile.</string>
+
+    <!-- Stall Recovery & Screen-Off -->
+    <string name="setting_auto_reload_stall">Auto-reload on stall</string>
+    <string name="setting_auto_reload_stall_desc">Automatically reconnect the stream if buffering stalls</string>
+    <string name="setting_stall_timeout">Stall timeout</string>
+    <string name="setting_stall_timeout_desc">Wait time before auto-reloading a stalled stream</string>
+    <string name="stall_timeout_seconds_value">%ds</string>
+    <string name="setting_screen_off_stalled">Screen off when stalled</string>
+    <string name="setting_screen_off_stalled_desc">Allow the screen to turn off after 30s of buffering or when stream ends</string>
+
+    <!-- Chat Display, Local Blacklist & Copy-Send -->
+    <string name="chat_alternating_rows">Alternating row background</string>
+    <string name="chat_alternating_rows_subtitle">Subtly shade every second chat message</string>
+    <string name="chat_colored_me">Colored /me messages</string>
+    <string name="chat_colored_me_subtitle">Render /me action messages in the sender\'s username color</string>
+    <string name="chat_blacklist_words">Blocked words</string>
+    <string name="chat_blacklist_words_subtitle">Hide chat messages containing specific words or phrases</string>
+    <string name="chat_blacklist_words_hint">One word or phrase per line (or comma-separated)</string>
+    <string name="chat_blacklist_users">Blocked users</string>
+    <string name="chat_blacklist_users_subtitle">Hide chat messages from specific usernames locally</string>
+    <string name="chat_blacklist_users_hint">One username per line (or comma-separated)</string>
+    <string name="chat_blacklist_saved">Blacklist updated</string>
+    <string name="chat_blacklist_cleared">Blacklist cleared</string>
+    <string name="chat_blacklist_clear">Clear</string>
+    <string name="action_copy_and_send">Copy &amp; Send</string>
+
+    <!-- Mini-Player, Fullscreen Battery & Active Chatters -->
+    <string name="setting_no_mini_player">Disable mini-player</string>
+    <string name="setting_no_mini_player_desc">Close the player immediately when minimizing instead of shrinking</string>
+    <string name="setting_mini_player_swipe_close">Swipe mini-player to close</string>
+    <string name="setting_mini_player_swipe_close_desc">Fling or drag the mini-player past the screen edge to close it</string>
+    <string name="setting_fullscreen_battery_badge">Battery level in fullscreen</string>
+    <string name="setting_fullscreen_battery_badge_desc">Show battery percentage on the fullscreen player overlay</string>
+    <string name="setting_show_chatters_count">Show active chatters count</string>
+    <string name="setting_show_chatters_count_desc">Display active chatters in parentheses next to the viewer count</string>
+
+    <!-- Startup Screen Settings -->
+    <string name="setting_startup_screen">Startup screen</string>
+    <string name="setting_startup_screen_desc">Choose which screen opens when launching the app</string>
+    <string name="startup_screen_home">Home</string>
+    <string name="startup_screen_home_desc">Featured streams, categories, and popular clips</string>
+    <string name="startup_screen_following">Following</string>
+    <string name="startup_screen_following_desc">Followed live and offline channels</string>
+    <string name="startup_screen_browse">Browse (Live)</string>
+    <string name="startup_screen_browse_desc">Live streams directory</string>
+    <string name="startup_screen_browse_categories">Browse (Categories)</string>
+    <string name="startup_screen_browse_categories_desc">Games and categories directory</string>
+    <string name="startup_screen_browse_clips">Browse (Clips)</string>
+    <string name="startup_screen_browse_clips_desc">Popular clips feed</string>
+    <string name="startup_screen_feed">Stream Feed</string>
+    <string name="startup_screen_feed_desc">Vertical full-screen live stream feed</string>
+
+    <!-- Settings Badges -->
+    <string name="badge_new">NEW</string>
+
+    <!-- Player Gestures, Startup Quality & QoL -->
+    <string name="setting_player_gestures">Brightness &amp; volume gestures</string>
+    <string name="setting_player_gestures_desc">Swipe vertically on the left for brightness and right for volume in fullscreen</string>
+    <string name="setting_player_vertical_gestures">Vertical fullscreen &amp; theatre gestures</string>
+    <string name="setting_player_vertical_gestures_desc">Enable brightness and volume swipes in portrait fullscreen and theatre mode</string>
+    <string name="setting_default_quality_wifi">Default quality (Wi-Fi)</string>
+    <string name="setting_default_quality_cellular">Default quality (Mobile data)</string>
+    <string name="quality_max">Max</string>
+    <string name="setting_normal_latency">Normal latency mode</string>
+    <string name="setting_normal_latency_desc">Disable low-latency playback for more stable buffering on weak networks</string>
+    <string name="setting_latency_label">Latency indicator on player</string>
+    <string name="setting_latency_label_desc">Show live stream latency on the player overlay</string>
+    <string name="setting_player_refresh_button">Refresh button on player</string>
+    <string name="setting_player_refresh_button_desc">Show a dedicated reload button on the player top bar</string>
+    <string name="player_refresh_cd">Refresh stream</string>
+
+    <!-- Favorite Channels -->
+    <string name="profile_add_favorite">Add to favorites</string>
+    <string name="profile_remove_favorite">Remove from favorites</string>
+    <string name="profile_added_favorite_toast">%s added to favorites</string>
+    <string name="profile_removed_favorite_toast">%s removed from favorites</string>
+    <string name="favorite_channel_cd">Favorite channel</string>
+
+    <!-- Chat Noise Filters, Highlight Words & QoL -->
+    <string name="chat_hide_bots">Hide bot messages</string>
+    <string name="chat_hide_bots_subtitle">Hide messages from known chat bots (BotRix, KickBot, Nightbot, etc.)</string>
+    <string name="chat_hide_sub_notices">Hide subscription &amp; gift notices</string>
+    <string name="chat_hide_sub_notices_subtitle">Hide subscription, gifted sub, and celebration notices in chat</string>
+    <string name="chat_hide_redemptions">Hide channel point redemptions</string>
+    <string name="chat_hide_redemptions_subtitle">Hide reward redemption messages in chat</string>
+    <string name="chat_hide_service_messages">Hide service messages</string>
+    <string name="chat_hide_service_messages_subtitle">Hide connection and chat mode system notices</string>
+    <string name="chat_highlight_words">Highlight words</string>
+    <string name="chat_highlight_words_subtitle">Highlight messages containing specific words or phrases</string>
+    <string name="chat_highlight_words_hint">One word or phrase per line (or comma-separated)</string>
+    <string name="chat_highlight_words_saved">Highlight words updated</string>
+    <string name="chat_highlight_words_cleared">Highlight words cleared</string>
+    <string name="setting_chat_no_link_disclaimer">Open links without disclaimer</string>
+    <string name="setting_chat_no_link_disclaimer_desc">Open chat links immediately without showing the confirmation dialog</string>
+    <string name="setting_chat_link_pip">Auto-PiP when opening chat links</string>
+    <string name="setting_chat_link_pip_desc">Enter Picture-in-Picture before launching external apps or browser from chat</string>
+    <string name="setting_chat_no_copy_toast">Disable copy confirmation toast</string>
+    <string name="setting_chat_no_copy_toast_desc">Do not show a popup toast after copying a chat message or link</string>
+
+    <!-- Settings Search -->
+    <string name="settings_search_hint">Search settings…</string>
+    <string name="settings_search_clear_cd">Clear search</string>
+
+    <!-- ReTwitch-style Settings Organization -->
+    <string name="settings_main_section_watching">Watching</string>
+    <string name="settings_main_section_community">Community</string>
+    <string name="settings_main_section_app">App</string>
+    <string name="settings_main_section_service">Service</string>
+    <string name="settings_category_chat">Chat</string>
+    <string name="settings_chat_desc">Overlay, message filters, highlights, and links</string>
+    <string name="settings_category_notifications">Notifications</string>
+    <string name="settings_notifications_desc">Live stream alerts, intervals, and muted channels</string>
+    <string name="settings_sub_player_buttons">Buttons &amp; readouts</string>
+    <string name="settings_sub_player_buttons_desc">Refresh button, latency, battery, and active chatters</string>
+    <string name="settings_sub_player_gestures">Gestures &amp; mini-player</string>
+    <string name="settings_sub_player_gestures_desc">Brightness, volume, swipes, zoom, PiP, and mini-player</string>
+    <string name="settings_sub_player_fullscreen">Fullscreen &amp; viewing</string>
+    <string name="settings_sub_player_fullscreen_desc">Rotation, cutout, scaling, theatre mode, feed, and 18+</string>
+    <string name="settings_section_quality_on_start">Quality on start</string>
+    <string name="settings_section_playback">Playback</string>
+    <string name="settings_section_more">Sections</string>
+    <string name="settings_section_player_buttons">Buttons</string>
+    <string name="settings_section_player_readouts">Readouts</string>
+    <string name="settings_section_gestures">Gestures</string>
+    <string name="settings_section_mini_player_pip">Picture-in-Picture &amp; mini-player</string>
+    <string name="settings_section_fullscreen_display">Fullscreen &amp; display</string>
+    <string name="settings_section_feed_content">Feed &amp; content</string>
+    <string name="settings_section_chat_overlay">Landscape &amp; overlay</string>
+    <string name="settings_section_chat_filters">Message filters</string>
+    <string name="settings_section_chat_highlights_links">Highlights &amp; links</string>
+    <string name="settings_section_reset">Reset</string>
+    <string name="settings_section_theme_visuals">Theme &amp; visuals</string>
+    <string name="settings_section_navigation">Navigation</string>
+    <string name="settings_section_system_links">System &amp; links</string>
+    <string name="settings_section_updates">Updates</string>
+    <string name="settings_section_about">About</string>
+    <string name="settings_section_network_web">Network &amp; web</string>
+    <string name="settings_section_storage_diagnostics">Storage &amp; diagnostics</string>
+    <string name="settings_section_proxy_connection">Connection</string>
+    <string name="settings_section_proxy_auth">Authentication &amp; test</string>
+    <string name="settings_section_diag_logs">Logs &amp; crash reports</string>
+    <string name="settings_section_diag_backup">Backup &amp; restore</string>
+    <string name="settings_section_diag_cleanup">Cleanup</string>
 </resources>

@@ -190,7 +190,10 @@ class ChatEventHandler(
                          type = MessageType.GIFT,
                          giftData = giftEvent
                      )
-                     chatAdapter.addMessages(listOf(chatMessage))
+                     if (!activity.chatUiManager.isMessageBlacklisted(chatMessage)) {
+                         val safeMessage = activity.chatUiManager.sanitizeMessage(chatMessage)
+                         chatAdapter.addMessages(listOf(safeMessage))
+                     }
 
                      activity.overlayManager.updatePinnedGiftsUI()
                      activity.overlayManager.restartPinnedGiftsTimer()
@@ -258,34 +261,25 @@ class ChatEventHandler(
                 val senderDoc = messageDoc?.sender
                 
                 if (messageDoc != null && senderDoc != null) {
+                    val content = messageDoc.content?.replace(Regex("[\\r\\n]+"), " ") ?: ""
+                    val chatSender = ChatSender(
+                        id = senderDoc.id ?: 0,
+                        username = senderDoc.username ?: "Unknown",
+                        color = senderDoc.identity?.color,
+                        badges = senderDoc.identity?.badges?.map {
+                            ChatBadge(it.type ?: "", it.text, it.count)
+                        } ?: emptyList(),
+                        profilePicture = senderDoc.profilePicture
+                    )
+                    val pinnedMessage = PinnedMessage(
+                        id = messageDoc.id ?: "pinned_${System.currentTimeMillis()}",
+                        content = content,
+                        sender = chatSender,
+                        createdAt = System.currentTimeMillis()
+                    )
+                    val pinnedByUsername = eventData.pinnedBy?.username
                     runOnUiThread {
-                        android.transition.TransitionManager.beginDelayedTransition(binding.chatContainer)
-                        activity.chatStateManager.isPinnedMessageActive = true
-                        activity.chatStateManager.primaryOverlayItem = "pinned"
-                        
-                        activity.chatStateManager.isPinnedMessageHiddenByManual = false 
-                        binding.restorePinnedMessage.visibility = View.GONE
-                        activity.updateChatOverlayState()
-                        
-                        val content = messageDoc.content?.replace(Regex("[\\r\\n]+"), " ") ?: ""
-                        activity.overlayManager.processPinnedMessageEmotes(content)
-                        
-                        val chatSender = ChatSender(
-                            id = senderDoc.id ?: 0,
-                            username = senderDoc.username ?: "Unknown",
-                            color = senderDoc.identity?.color,
-                            badges = senderDoc.identity?.badges?.map { 
-                                ChatBadge(it.type ?: "", it.text, it.count)
-                            } ?: emptyList(),
-                            profilePicture = senderDoc.profilePicture
-                        )
-                        activity.overlayManager.renderPinnedSender(chatSender)
-                        
-                        binding.pinnedByText.text = binding.root.context.getString(R.string.pinned_by_format, eventData.pinnedBy?.username ?: senderDoc.username)
-                        val dateStr = java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
-                        binding.pinnedDateText.text = binding.root.context.getString(R.string.date_format_label, dateStr)
-                        
-                        activity.overlayManager.updatePinnedMessageUIState()
+                        activity.overlayManager.handleLivePinnedMessage(pinnedMessage, pinnedByUsername)
                     }
                 }
                 Unit
@@ -299,6 +293,7 @@ class ChatEventHandler(
         runOnUiThread {
             stateManager.isPinnedMessageActive = false
             stateManager.isPinnedMessageHiddenByManual = false
+            activity.overlayManager.clearTrackedPinnedMessage()
             activity.overlayManager.clearPinnedEmotes()
             binding.restorePinnedMessage.visibility = View.GONE
 
@@ -400,7 +395,10 @@ class ChatEventHandler(
                 createdAt = System.currentTimeMillis(),
                 iconResId = R.drawable.ic_delete
             )
-            chatAdapter.addMessages(listOf(restoreButtonMessage, systemMessage))
+            val toAdd = activity.chatUiManager.filterBlacklistedMessages(listOf(restoreButtonMessage, systemMessage))
+            if (toAdd.isNotEmpty()) {
+                chatAdapter.addMessages(toAdd)
+            }
         }
     }
     

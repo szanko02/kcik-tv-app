@@ -140,6 +140,7 @@ import dev.xacnio.kciktv.mobile.ui.auth.AuthManager
 import dev.xacnio.kciktv.mobile.ui.browse.BrowseClipsManager
 import dev.xacnio.kciktv.mobile.ui.browse.BrowseManager
 import dev.xacnio.kciktv.mobile.ui.channel.ChannelLoadManager
+import dev.xacnio.kciktv.mobile.ui.channel.ChannelPrefetch
 import dev.xacnio.kciktv.mobile.ui.channel.ChannelProfileManager
 import dev.xacnio.kciktv.mobile.ui.channel.ChannelUiManager
 import dev.xacnio.kciktv.mobile.ui.feed.ClipFeedManager
@@ -169,6 +170,8 @@ import dev.xacnio.kciktv.shared.ui.chat.FloatingEmoteManager
 import dev.xacnio.kciktv.mobile.ui.chat.PollTimerManager
 import dev.xacnio.kciktv.mobile.ui.chat.QuickEmoteBarManager
 import dev.xacnio.kciktv.mobile.ui.player.CustomEqDialogManager
+import dev.xacnio.kciktv.mobile.ui.player.DisplayModeInfo
+import dev.xacnio.kciktv.mobile.ui.player.DisplayRefreshRatePolicy
 import dev.xacnio.kciktv.mobile.ui.player.FullscreenManager
 import dev.xacnio.kciktv.mobile.ui.player.FullscreenToggleManager
 import dev.xacnio.kciktv.mobile.ui.player.InfoPanelManager
@@ -198,7 +201,9 @@ import dev.xacnio.kciktv.mobile.ui.session.ChannelSessionManager
 import dev.xacnio.kciktv.mobile.ui.state.LoadingStateManager
 import dev.xacnio.kciktv.mobile.ui.chat.ChatEventHandler
 import dev.xacnio.kciktv.mobile.ui.nav.BottomNavVisibilityPolicy
+import dev.xacnio.kciktv.mobile.ui.nav.StartupScreenPolicy
 import dev.xacnio.kciktv.mobile.ui.player.OverlayControlManager
+import dev.xacnio.kciktv.shared.ui.settings.SettingsNewBadgePolicy
 import dev.xacnio.kciktv.shared.ui.theme.AppThemePalette
 import dev.xacnio.kciktv.shared.ui.theme.MaterialYouPalette
 import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
@@ -265,7 +270,6 @@ class MobilePlayerActivity : FragmentActivity() {
     // Chat
     internal lateinit var chatEventHandler: dev.xacnio.kciktv.mobile.ui.chat.ChatEventHandler
     internal lateinit var chatConnectionManager: dev.xacnio.kciktv.mobile.ui.chat.ChatConnectionManager
-    private var currentChatroomId: Long? = null
     internal val sentMessageRefs = java.util.Collections.synchronizedList(mutableListOf<String>())
     private var currentUserSender: dev.xacnio.kciktv.shared.data.model.ChatSender?
         get() = chatStateManager.currentUserSender
@@ -575,8 +579,12 @@ class MobilePlayerActivity : FragmentActivity() {
 
     // VOD/DVR Mode - seek to live edge when switching from live to DVR
     internal var shouldSeekToLiveEdge: Boolean
-        get() = if (::playerManager.isInitialized) playerManager.shouldSeekToLiveEdge else false
-        set(value) { if (::playerManager.isInitialized) playerManager.shouldSeekToLiveEdge = value }
+        get() = if (liveDvrManagerLazy.isInitialized()) liveDvrManager.hasPendingLiveEdgeSeek() else false
+        set(value) {
+            if (!value && liveDvrManagerLazy.isInitialized()) {
+                liveDvrManager.clearPendingLiveEdgeSeek()
+            }
+        }
     internal var isReturningToLive = false
     
     internal val mentionMessages: MutableList<dev.xacnio.kciktv.shared.data.model.ChatMessage>
@@ -624,9 +632,98 @@ class MobilePlayerActivity : FragmentActivity() {
         private set
 
     private var orientationUnlockCandidateSinceMs: Long = 0L
-    private var isActivityResumed: Boolean = false
+    internal var isActivityResumed: Boolean = false
+        private set
+    internal var isActivityStarted: Boolean = false
+        private set
+    private var hasReachedOnStart: Boolean = false
+    internal val playbackControlState = dev.xacnio.kciktv.mobile.ui.player.PlaybackControlState()
+    internal var isPlaybackStoppedByHost: Boolean
+        get() = playbackControlState.isPlaybackStoppedByHost
+        set(value) { playbackControlState.isPlaybackStoppedByHost = value }
+    internal val isUserPaused: Boolean
+        get() = playbackControlState.isUserPaused
+    internal val isPausedByLifecycleStop: Boolean
+        get() = playbackControlState.isPausedByLifecycleStop
     private var orientationEventListener: android.view.OrientationEventListener? = null
     private var systemAutoRotateObserver: android.database.ContentObserver? = null
+
+    internal fun setUserPaused(paused: Boolean) {
+        playbackControlState.setUserPaused(paused)
+        if (paused && ::playerManager.isInitialized) {
+            playerManager.cancelPendingAutoReloads()
+        }
+    }
+
+    // User choices precede URL resolution and may target the same channel twice.
+    // Automatic player resets are not new choices.
+    internal var contentSelectionGeneration = 0L
+        private set
+
+    internal fun beginContentSelection(): Long {
+        channelLoadManager.cancelPendingLoads()
+        return ++contentSelectionGeneration
+    }
+
+    internal fun onExplicitPlaybackStarted() {
+        beginContentSelection()
+        playbackControlState.onExplicitPlaybackStarted()
+    }
+
+    internal fun cancelPendingPlaybackRecovery() {
+        playerListener.cancelPendingRecovery()
+    }
+
+    private fun cancelLoadsOnPlayerClose() {
+        beginContentSelection()
+        playbackControlState.onActivityStopped(
+            keepPlayingInBackground = false,
+            isFinishingOrPipClosed = true
+        )
+        if (::playerManager.isInitialized) {
+            playerManager.cancelLoadingOperations()
+        } else {
+            cancelPendingVodLoadIfInitialized()
+        }
+    }
+
+    internal fun resumeDeferredInitialLoad(): Boolean {
+        if (!::playerManager.isInitialized || !::vodManager.isInitialized) return false
+        return when (vodManager.currentPlaybackMode) {
+            VodManager.PlaybackMode.LIVE -> playerManager.resumeDeferredLiveLoad()
+            else -> vodManager.resumeDeferredInitialLoadIfPending()
+        }
+    }
+
+    internal fun cancelAutoReloadVodLoadIfInitialized() {
+        if (::vodManager.isInitialized) {
+            vodManager.cancelAutoReloadVodLoad()
+        }
+    }
+
+    internal fun cancelPendingVodLoadIfInitialized() {
+        if (::vodManager.isInitialized) {
+            vodManager.cancelPendingVodLoad()
+        }
+    }
+
+    internal fun isActivityStartedForPlayback(): Boolean {
+        return !isFinishing &&
+            !isDestroyed &&
+            (isActivityStarted || !hasReachedOnStart || lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED))
+    }
+
+    internal fun isCurrentlyInPipMode(): Boolean {
+        return (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode) ||
+            (::pipStateManager.isInitialized && pipStateManager.isInPipMode)
+    }
+
+    internal fun isBackgroundAudioPermittedNow(): Boolean {
+        return !isPlaybackStoppedByHost &&
+            !isUserPaused &&
+            ::prefs.isInitialized &&
+            (prefs.backgroundAudioEnabled || isBackgroundAudioEnabled)
+    }
 
     private fun isPlayerScreenVisibleForOrientation(): Boolean {
         val isMiniPlayer = ::miniPlayerManager.isInitialized && miniPlayerManager.isMiniPlayerMode
@@ -775,7 +872,9 @@ class MobilePlayerActivity : FragmentActivity() {
     private var isBrowseGridMode: Boolean
         get() = prefs.mobileLayoutMode == "grid"
         set(value) { prefs.mobileLayoutMode = if (value) "grid" else "list" }
-    internal var currentChatroom: dev.xacnio.kciktv.shared.data.model.ChatroomInfo? = null
+    internal var currentChatroom: dev.xacnio.kciktv.shared.data.model.ChatroomInfo?
+        get() = chatStateManager.currentChatroom
+        set(value) { chatStateManager.updateChatroom(value) }
     internal var currentStreamUrl: String? = null
     internal var currentBlerpUrl: String? = null
     internal var currentPoll: dev.xacnio.kciktv.shared.data.model.PollData?
@@ -944,9 +1043,10 @@ class MobilePlayerActivity : FragmentActivity() {
     internal val mediaSessionHelper: dev.xacnio.kciktv.shared.ui.player.MediaSessionHelper?
         get() = if (::mediaSessionManager.isInitialized) mediaSessionManager.mediaSessionHelper else null
     
-    internal val liveDvrManager by lazy {
+    private val liveDvrManagerLazy = lazy {
         dev.xacnio.kciktv.mobile.ui.player.LiveDvrManager(this, repository)
     }
+    internal val liveDvrManager: LiveDvrManager by liveDvrManagerLazy
 
     internal fun revealOverlay() = showOverlay()
 
@@ -1271,6 +1371,7 @@ class MobilePlayerActivity : FragmentActivity() {
             lp.rotationAnimation = WindowManager.LayoutParams.ROTATION_ANIMATION_ROTATE
             window.attributes = lp
         } catch (_: Exception) { }
+        applyPreferredDisplayRefreshRate()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
         }
@@ -1385,8 +1486,8 @@ class MobilePlayerActivity : FragmentActivity() {
         // Custom Navigation Logic to replace invisible BottomNavigationView
         binding.root.post {
             try {
-                // Initial visuals
-                updateNavVisuals(0)
+                // Sync visuals to the active nav index (may already be Browse/Following on cold start)
+                updateNavVisuals(currentNavIndex)
 
                 val navButtons = listOf(binding.btnNavHome, binding.btnNavBrowse, binding.btnNavFollowing)
                 val navIds = listOf(
@@ -1395,9 +1496,13 @@ class MobilePlayerActivity : FragmentActivity() {
                     dev.xacnio.kciktv.R.id.nav_following
                 )
 
-                // Click listeners for tab buttons (these switch the active tab)
+                // Click listeners for tab buttons (these switch the active tab or scroll to top on re-tap)
                 for (i in navButtons.indices) {
                     navButtons[i].setOnClickListener {
+                        if (currentNavIndex == i && isTabReselectAllowed()) {
+                            scrollActiveTabToTop(navIds[i])
+                            return@setOnClickListener
+                        }
                         handleNavigation(navIds[i])
                         isNavigationProgrammatic = true
                         binding.mainBottomNavigation.selectedItemId = navIds[i]
@@ -1412,6 +1517,16 @@ class MobilePlayerActivity : FragmentActivity() {
             } catch (e: Exception) {
                 e.printStackTrace()
             }
+        }
+
+        // Seed settings NEW badge baseline versionCode once (must run before What's New updates lastSeenWhatsNewVersion)
+        if (prefs.lastSeenSettingsVersionCode <= 0) {
+            val isExistingInstallUpgrade = prefs.lastSeenWhatsNewVersion.isNotEmpty() || prefs.isLoggedIn
+            prefs.lastSeenSettingsVersionCode = SettingsNewBadgePolicy.resolveBaselineVersionCodeForLaunch(
+                storedLastSeenVersionCode = prefs.lastSeenSettingsVersionCode,
+                currentVersionCode = BuildConfig.VERSION_CODE,
+                isExistingInstallUpgrade = isExistingInstallUpgrade
+            )
         }
 
         // Check for What's New on first launch of this version
@@ -1485,8 +1600,14 @@ class MobilePlayerActivity : FragmentActivity() {
         playbackNotificationManager.createNotificationChannel()
         playerManager = dev.xacnio.kciktv.mobile.ui.player.PlayerManager(this, binding, prefs, repository, lifecycleScope)
         playerManager.externalListener = playerListener
+        playerManager.autoReloadOnStallEnabled = prefs.autoReloadOnStallEnabled
+        playerManager.stallTimeoutSeconds = prefs.stallTimeoutSeconds
+        playerManager.screenOffWhenStalledEnabled = prefs.screenOffWhenStalledEnabled
+        playerManager.onAutoReloadRequested = { reloadToken -> autoReloadCurrentPlayback(reloadToken) }
 
         miniPlayerManager = dev.xacnio.kciktv.mobile.ui.player.MiniPlayerManager(this)
+        miniPlayerManager.swipeToCloseEnabled = prefs.miniPlayerSwipeToCloseEnabled
+        miniPlayerManager.onSwipeDismissed = { handleMiniPlayerClosedCleanup() }
         dragToMiniPlayerManager = dev.xacnio.kciktv.mobile.ui.player.DragToMiniPlayerManager(this)
         videoZoomController = dev.xacnio.kciktv.mobile.ui.player.VideoZoomController(this, binding, prefs)
         streamFeedManager = dev.xacnio.kciktv.mobile.ui.feed.StreamFeedManager(this)
@@ -1578,6 +1699,7 @@ class MobilePlayerActivity : FragmentActivity() {
                          Log.w(TAG, "⚠️ Session Expired (401)")
                          withContext(Dispatchers.Main) {
                              prefs.clearAuth()
+                             NotificationWorkScheduler.clearAccountState(this@MobilePlayerActivity)
                              authManager.syncLiveNotifications()
 
                              Toast.makeText(this@MobilePlayerActivity, getString(R.string.session_expired), Toast.LENGTH_SHORT).show()
@@ -1589,26 +1711,44 @@ class MobilePlayerActivity : FragmentActivity() {
             }
         }
 
-        // Setup and show home screen initially
-        setupHomeScreen()
-        loadHomeScreenData()
+        // Resolve configured cold-start screen without overriding deep-links, notifications, or restored state
+        val hasExplicitLaunchIntent = StartupScreenPolicy.hasExplicitLaunchIntent(
+            action = intent?.action,
+            dataString = intent?.dataString,
+            deepLinkUrl = intent?.getStringExtra(KickDeepLinkParser.EXTRA_DEEP_LINK_URL),
+            openChannelSlug = intent?.getStringExtra(StreamLiveNotificationWorker.EXTRA_OPEN_CHANNEL_SLUG),
+            openMentions = intent?.getBooleanExtra("open_mentions", false) == true,
+            openUpdateCheck = intent?.getBooleanExtra(AppUpdateCheckWorker.EXTRA_OPEN_UPDATE_CHECK, false) == true
+        )
+        val initialStartupScreen = if (savedInstanceState == null) {
+            StartupScreenPolicy.resolveInitialScreen(
+                configuredKey = prefs.startupScreen,
+                hasExplicitLaunchIntent = hasExplicitLaunchIntent,
+                isStreamFeedEnabled = prefs.streamFeedEnabled
+            )
+        } else {
+            null
+        }
+        val startOnHome = initialStartupScreen == null || initialStartupScreen == StartupScreenPolicy.SCREEN_HOME
+
+        // Setup home screen listeners and apply configured cold-start screen without
+        // unnecessarily flashing or starting the Home hero video when opening another tab.
+        setupHomeScreen(showHomeInitially = startOnHome)
+        when (initialStartupScreen) {
+            StartupScreenPolicy.SCREEN_FOLLOWING -> followingManager.showFollowingScreen()
+            StartupScreenPolicy.SCREEN_BROWSE -> browseManager.showBrowseScreen(0)
+            StartupScreenPolicy.SCREEN_BROWSE_CATEGORIES -> browseManager.showBrowseScreen(1)
+            StartupScreenPolicy.SCREEN_BROWSE_CLIPS -> browseManager.showBrowseScreen(2)
+            StartupScreenPolicy.SCREEN_FEED -> streamFeedManager.openFeedFromStartup()
+            else -> loadHomeScreenData()
+        }
         
         // Removed duplicate OnBackPressedCallback. Navigation is handled in setupHomeScreen.
         
         // MiniPlayer Controls
         binding.miniPlayerCloseButton.setOnClickListener {
             miniPlayerManager.closeMiniPlayer()
-            setOrientationLockMode(PlayerOrientationPolicy.OrientationLockMode.FOLLOW_SYSTEM)
-
-            // If profile is visible, keep profile state - user is still on profile page
-            // If profile is NOT visible (e.g. on home screen), reset everything
-            if (!channelProfileManager.isChannelProfileVisible) {
-                returnToProfileSlug = null
-            }
-
-            // Mini player is gone — if home is visible, resume hero video (was held back to avoid
-            // running two IVS decoders simultaneously while mini player was active)
-            if (isHomeScreenVisible) homeScreenManager.onHomeShown()
+            handleMiniPlayerClosedCleanup()
         }
 
         binding.miniPlayerMaximizeArea.setOnClickListener {
@@ -1722,7 +1862,26 @@ class MobilePlayerActivity : FragmentActivity() {
             return state != Player.State.IDLE && state != Player.State.ENDED
         }
 
+    internal fun handleMiniPlayerClosedCleanup() {
+        setOrientationLockMode(PlayerOrientationPolicy.OrientationLockMode.FOLLOW_SYSTEM)
+
+        // If profile is visible, keep profile state - user is still on profile page
+        // If profile is NOT visible (e.g. on home screen), reset everything
+        if (!channelProfileManager.isChannelProfileVisible) {
+            returnToProfileSlug = null
+        }
+
+        // Mini player is gone — if home is visible, resume hero video (was held back to avoid
+        // running two IVS decoders simultaneously while mini player was active)
+        if (isHomeScreenVisible) homeScreenManager.onHomeShown()
+    }
+
     internal fun enterMiniPlayerMode() {
+        if (prefs.noMiniPlayerEnabled) {
+            miniPlayerManager.closeMiniPlayer()
+            handleMiniPlayerClosedCleanup()
+            return
+        }
         miniPlayerManager.enterMiniPlayerMode()
         setOrientationLockMode(PlayerOrientationPolicy.OrientationLockMode.FOLLOW_SYSTEM)
         homeScreenManager.enterThumbnailMode()
@@ -1897,6 +2056,8 @@ class MobilePlayerActivity : FragmentActivity() {
             return
         }
 
+        applyPreferredDisplayRefreshRate()
+
 
         // Use a post to run AFTER the layout pass so any view-dimension checks are accurate.
         // NOTE: We use newConfig.orientation (not binding.root.width/height) for the
@@ -1990,6 +2151,8 @@ class MobilePlayerActivity : FragmentActivity() {
         super.onPause()
         isActivityResumed = false
         syncOrientationEventListener()
+        playerGestureManager.cancelGestureFeedback()
+        playerGestureManager.restoreWindowBrightness()
         homeScreenManager.onPause()
         // Pause feed videos when app goes to background
         if (::clipFeedManager.isInitialized) {
@@ -2028,11 +2191,8 @@ class MobilePlayerActivity : FragmentActivity() {
     internal fun updateSeekBarProgress() = playbackControlManager.updateSeekBarProgress()
 
     internal fun updateChatroomHint(chatroom: dev.xacnio.kciktv.shared.data.model.ChatroomInfo?) {
-        currentChatroom = chatroom
-        // Sync chatroom info to ChatStateManager for ChatUiManager to use
-        if (chatroom != null) {
-            chatStateManager.updateChatroom(chatroom)
-        }
+        // Rendering a hint must never rebind the outgoing room after a channel change.
+        if (chatroom != currentChatroom) return
         updateChatLoginState() // Re-check subscriber mode or ban status
         
         // User state checks
@@ -2202,6 +2362,44 @@ class MobilePlayerActivity : FragmentActivity() {
              
              handleNavigation(item.itemId)
         }
+        binding.mainBottomNavigation.setOnItemReselectedListener { item ->
+            if (!isNavigationProgrammatic && isTabReselectAllowed()) {
+                scrollActiveTabToTop(item.itemId)
+            }
+        }
+    }
+
+    private fun isTabReselectAllowed(): Boolean {
+        val isSearchOpen = binding.searchContainer.visibility == View.VISIBLE
+        val isPlayerFullscreenOrExpanded =
+            binding.playerScreenContainer.visibility == View.VISIBLE &&
+                !miniPlayerManager.isMiniPlayerMode
+        val isProfileOpen = ::channelProfileManager.isInitialized &&
+            channelProfileManager.isChannelProfileVisible
+        return !isSearchOpen &&
+            !isPlayerFullscreenOrExpanded &&
+            !isProfileOpen &&
+            (currentScreen == AppScreen.HOME ||
+                currentScreen == AppScreen.BROWSE ||
+                currentScreen == AppScreen.CATEGORY_DETAILS ||
+                currentScreen == AppScreen.FOLLOWING)
+    }
+
+    internal fun scrollActiveTabToTop(itemId: Int) {
+        when (itemId) {
+            R.id.nav_home -> {
+                binding.homeScreenContainer.homeScrollView.smoothScrollTo(0, 0)
+                showBottomNav()
+            }
+            R.id.nav_browse -> {
+                browseManager.scrollToTop()
+                showBottomNav()
+            }
+            R.id.nav_following -> {
+                binding.followingScreenContainer.followingScrollView.smoothScrollTo(0, 0)
+                showBottomNav()
+            }
+        }
     }
 
     private fun setupClickListeners() {
@@ -2233,6 +2431,10 @@ class MobilePlayerActivity : FragmentActivity() {
         // PiP button on video overlay (Top Right)
         binding.pipButton.setOnClickListener {
             pipManager.enterPipMode()
+        }
+        // Dedicated refresh button on video overlay (Top Right, optional)
+        binding.refreshPlayerButton.setOnClickListener {
+            refreshCurrentPlayback()
         }
         // Video settings button on video overlay (Top Right)
         binding.videoSettingsButton.setOnClickListener {
@@ -2419,7 +2621,18 @@ class MobilePlayerActivity : FragmentActivity() {
         return super.dispatchTouchEvent(ev)
     }
 
-    private fun togglePlayPause() = playerControlsManager.togglePlayPause()
+    private fun togglePlayPause() {
+        if (binding.errorOverlay.visibility == View.VISIBLE) return
+        val wasPlaying = ivsPlayer?.state == Player.State.PLAYING
+        if (wasPlaying) {
+            setUserPaused(true)
+        } else {
+            setUserPaused(false)
+            sleepTimerManager.clearSleepTimerPause()
+            if (resumeDeferredInitialLoad()) return
+        }
+        playerControlsManager.togglePlayPause()
+    }
 
     internal fun showAboutDialog() {
         val dialog = com.google.android.material.bottomsheet.BottomSheetDialog(this, R.style.BottomSheetDialogTheme)
@@ -2496,7 +2709,11 @@ class MobilePlayerActivity : FragmentActivity() {
     internal fun updateContextualChannelInfo(username: String, verified: Boolean, followers: Int, isFollowing: Boolean) =
         channelUiManager.updateContextualChannelInfo(username, verified, followers, isFollowing)
 
-    internal fun playChannel(channel: ChannelItem, originScreen: AppScreen? = null) {
+    internal fun playChannel(
+        channel: ChannelItem,
+        originScreen: AppScreen? = null,
+        prefetch: ChannelPrefetch? = null
+    ) {
         sleepTimerManager.clearSleepTimerPause()
         fullscreenToggleManager.hasAutoEnteredTheatreMode = false
         Log.d(TAG, "playChannel() called: slug=${channel.slug}, originScreen=$originScreen")
@@ -2538,7 +2755,9 @@ class MobilePlayerActivity : FragmentActivity() {
             !fullscreenToggleManager.isTheatreMode
         val preserveSideChatInFullscreen = preserveLandscapeFullscreen && fullscreenToggleManager.isSideChatVisible
 
+        onExplicitPlaybackStarted()
         vodManager.currentPlaybackMode = dev.xacnio.kciktv.mobile.ui.player.VodManager.PlaybackMode.LIVE
+        liveDvrManager.clearDvrState()
         updatePlaybackUI()
         updatePipButtonVisibility()
         
@@ -2708,7 +2927,9 @@ class MobilePlayerActivity : FragmentActivity() {
         // (Split screen logic moved to start of function to prevent flicker)
         
         if (vodManager.currentPlaybackMode == dev.xacnio.kciktv.mobile.ui.player.VodManager.PlaybackMode.LIVE) {
-            connectToChat(channel)
+            sessionManager.startChannelSession(channel, prefetch)
+        } else {
+            prefetch?.cancel()
         }
         fetchCurrentChannelBans(channel.slug)
         fetchChannelFollowStatus(channel.slug)
@@ -2743,8 +2964,25 @@ class MobilePlayerActivity : FragmentActivity() {
     internal fun playCurrentChannel() = channelLoadManager.playCurrentChannel()
 
     internal fun refreshCurrentPlayback() {
+        onExplicitPlaybackStarted()
         if (!vodManager.refreshCurrentPlayback()) {
             playCurrentChannel()
+        }
+    }
+
+    internal fun autoReloadCurrentPlayback(reloadToken: Long) {
+        if (!playerManager.canApplyAsyncReload(reloadToken)) {
+            return
+        }
+        val dvrResult = liveDvrManager.reloadActiveDvrForAutoReload(reloadToken)
+        if (!dev.xacnio.kciktv.mobile.ui.player.LiveDvrAutoReloadPolicy.shouldFallThroughToNextSource(dvrResult)) {
+            return
+        }
+        if (vodManager.autoReloadCurrentPlayback(reloadToken)) {
+            return
+        }
+        currentChannel?.let { channel ->
+            playerManager.loadStreamUrl(channel, isAutoReload = true, autoReloadToken = reloadToken)
         }
     }
 
@@ -2790,6 +3028,7 @@ class MobilePlayerActivity : FragmentActivity() {
         }
 
         dvrPlaybackUrl = null // Reset DVR mode for VOD
+        liveDvrManager.clearDvrState()
         
         var pos = startPositionMs
         // If starting from scratch (or unknown), check history
@@ -2850,6 +3089,7 @@ class MobilePlayerActivity : FragmentActivity() {
         }
 
         dvrPlaybackUrl = null // Reset DVR mode for Clip
+        liveDvrManager.clearDvrState()
         if (::fullscreenToggleManager.isInitialized && fullscreenToggleManager.isTheatreMode) {
             fullscreenToggleManager.exitTheatreMode()
         }
@@ -2895,6 +3135,7 @@ class MobilePlayerActivity : FragmentActivity() {
 
     internal fun stopPlaybackForUiSwitch() {
         isSwitchingToTvUi = true
+        cancelLoadsOnPlayerClose()
         playbackStatusManager.stopUptimeUpdater()
         viewerCountHandler.removeCallbacks(viewerCountRunnable)
         stopBlerpEarnTicker()
@@ -2920,10 +3161,6 @@ class MobilePlayerActivity : FragmentActivity() {
     }
 
     internal val sessionManager = dev.xacnio.kciktv.mobile.ui.session.ChannelSessionManager(this)
-
-    private fun connectToChat(channel: ChannelItem) {
-        sessionManager.startChannelSession(channel)
-    }
 
     internal fun rebindCurrentChannelSession() {
         currentChannel?.let { sessionManager.startChannelSession(it) }
@@ -3218,6 +3455,9 @@ class MobilePlayerActivity : FragmentActivity() {
 
     override fun onStart() {
         super.onStart()
+        hasReachedOnStart = true
+        isActivityStarted = true
+        isPlaybackStoppedByHost = false
         // If we started (came to foreground/fullscreen), reset exit flag
         exitedPipMode = false
         
@@ -3288,6 +3528,7 @@ class MobilePlayerActivity : FragmentActivity() {
 
     override fun onStop() {
         super.onStop()
+        isActivityStarted = false
 
         playbackStatusManager.stopUptimeUpdater()
         viewerCountHandler.removeCallbacks(viewerCountRunnable)
@@ -3300,6 +3541,7 @@ class MobilePlayerActivity : FragmentActivity() {
         }
 
         if (isFinishing) {
+            cancelLoadsOnPlayerClose()
             stopBlerpEarnTicker()
             ivsPlayer?.pause()
             isBackgroundAudioEnabled = false
@@ -3313,6 +3555,7 @@ class MobilePlayerActivity : FragmentActivity() {
         // If we explicitly exited PiP mode (closed the window), stop playback
         if (exitedPipMode) {
             Log.d(TAG, "PiP mode exited explicitely - stopping playback")
+            cancelLoadsOnPlayerClose()
             ivsPlayer?.pause()
             isBackgroundAudioEnabled = false
             hideNotification()
@@ -3346,7 +3589,8 @@ class MobilePlayerActivity : FragmentActivity() {
         // unless explicitly requested or via PiP (which is already handled above)
         val isPlayerVisible = binding.playerScreenContainer.visibility == View.VISIBLE
         
-        val shouldKeepPlaying = (prefs.backgroundAudioEnabled || isBackgroundAudioEnabled) &&
+        val shouldKeepPlaying = !isUserPaused &&
+                               (prefs.backgroundAudioEnabled || isBackgroundAudioEnabled) &&
                                isPlayerActive && isPlayerVisible
 
         // Keep the process alive when chat is connected (even for offline channels), so the OS
@@ -3356,6 +3600,10 @@ class MobilePlayerActivity : FragmentActivity() {
         val shouldKeepChatAlive = !shouldKeepPlaying && currentChannel != null && isChatConnected
 
         if (shouldKeepPlaying) {
+            playbackControlState.onActivityStopped(
+                keepPlayingInBackground = true,
+                isFinishingOrPipClosed = false
+            )
             showNotification()
             // Enforce 360p for background playback
             setForcedQualityLimit("360p")
@@ -3372,6 +3620,12 @@ class MobilePlayerActivity : FragmentActivity() {
             // Data will still be received and buffered.
             chatUiManager.pauseChatUi()
         } else if (shouldKeepChatAlive) {
+            playbackControlState.onActivityStopped(
+                keepPlayingInBackground = false,
+                isFinishingOrPipClosed = false
+            )
+            if (::playerManager.isInitialized) playerManager.cancelPendingAutoReloads()
+            ivsPlayer?.pause()
             // Offline channel or stream not playing — start foreground service as an anchor
             // so Android does not kill background threads holding the chat/viewer WebSockets.
             keepingChatAliveInBackground = true
@@ -3380,6 +3634,11 @@ class MobilePlayerActivity : FragmentActivity() {
         } else {
             // Stop playback and notification if we are not staying in background mode
             if (!isInPip) {
+                playbackControlState.onActivityStopped(
+                    keepPlayingInBackground = false,
+                    isFinishingOrPipClosed = false
+                )
+                if (::playerManager.isInitialized) playerManager.cancelPendingAutoReloads()
                 ivsPlayer?.pause()
                 hideNotification()
             }
@@ -3413,6 +3672,7 @@ class MobilePlayerActivity : FragmentActivity() {
         val channelSlug = targetIntent.getStringExtra(StreamLiveNotificationWorker.EXTRA_OPEN_CHANNEL_SLUG)
         if (!channelSlug.isNullOrBlank()) {
             targetIntent.removeExtra(StreamLiveNotificationWorker.EXTRA_OPEN_CHANNEL_SLUG)
+            val selection = beginContentSelection()
             val isSameActiveChannel = binding.playerScreenContainer.visibility == View.VISIBLE &&
                 currentChannel?.slug?.equals(channelSlug, ignoreCase = true) == true
             if (isSameActiveChannel) {
@@ -3420,7 +3680,7 @@ class MobilePlayerActivity : FragmentActivity() {
             } else {
                 val delay = if (fromNewIntent) 0L else 400L
                 mainHandler.postDelayed({
-                    if (!isFinishing && !isDestroyed) {
+                    if (!isFinishing && !isDestroyed && selection == contentSelectionGeneration) {
                         channelLoadManager.loadChannelBySlug(channelSlug)
                     }
                 }, delay)
@@ -3450,16 +3710,22 @@ class MobilePlayerActivity : FragmentActivity() {
                 }
             }
             val delay = if (fromNewIntent) 0L else 350L
+            val parsed = KickDeepLinkParser.parse(deepLinkUrl)
+            val selection = when {
+                parsed is KickDeepLink.Video || parsed is KickDeepLink.Clip -> beginContentSelection()
+                parsed is KickDeepLink.Channel && parsed.tab == KickDeepLink.ChannelTab.LIVE_OR_PROFILE ->
+                    beginContentSelection()
+                else -> null
+            }
             mainHandler.postDelayed({
-                if (!isFinishing && !isDestroyed) {
-                    handleKickDeepLink(deepLinkUrl)
+                if (!isFinishing && !isDestroyed && (selection == null || selection == contentSelectionGeneration)) {
+                    handleKickDeepLink(parsed)
                 }
             }, delay)
         }
     }
 
-    private fun handleKickDeepLink(rawUrl: String) {
-        val parsed = KickDeepLinkParser.parse(rawUrl)
+    private fun handleKickDeepLink(parsed: KickDeepLink?) {
         if (parsed == null) {
             Toast.makeText(this, getString(R.string.deeplink_unsupported), Toast.LENGTH_SHORT).show()
             return
@@ -3473,8 +3739,9 @@ class MobilePlayerActivity : FragmentActivity() {
         if (::collectiblesManager.isInitialized) collectiblesManager.hide()
         if (::dropsManager.isInitialized) dropsManager.hide()
 
+        val selection = contentSelectionGeneration
         lifecycleScope.launch {
-            if (isFinishing || isDestroyed) return@launch
+            if (isFinishing || isDestroyed || selection != contentSelectionGeneration) return@launch
 
             when (parsed) {
                 is KickDeepLink.Home -> {
@@ -3515,7 +3782,7 @@ class MobilePlayerActivity : FragmentActivity() {
                     if (isHomeScreenVisible) homeScreenManager.onHomeHidden()
                     showLoading()
                     val video = repository.getVideo(parsed.videoId, null, parsed.channelSlug).getOrNull()
-                    if (isFinishing || isDestroyed) return@launch
+                    if (isFinishing || isDestroyed || selection != contentSelectionGeneration) return@launch
 
                     if (video != null) {
                         val effectiveSlug = parsed.channelSlug?.takeIf { it.isNotBlank() }
@@ -3523,7 +3790,7 @@ class MobilePlayerActivity : FragmentActivity() {
                         val channelDetail = effectiveSlug?.let { slug ->
                             repository.getChannelDetails(slug).getOrNull()
                         }
-                        if (isFinishing || isDestroyed) return@launch
+                        if (isFinishing || isDestroyed || selection != contentSelectionGeneration) return@launch
 
                         val vChannel = video.channel
                         val channelItem = channelDetail?.let {
@@ -3562,7 +3829,7 @@ class MobilePlayerActivity : FragmentActivity() {
                             if (isHomeScreenVisible) homeScreenManager.onHomeHidden()
                             showLoading()
                             val result = repository.getChannelDetails(parsed.slug)
-                            if (isFinishing || isDestroyed) return@launch
+                            if (isFinishing || isDestroyed || selection != contentSelectionGeneration) return@launch
 
                             result.onSuccess { channelDetail ->
                                 val baseItem = ChannelItem.fromChannelDetailResponse(channelDetail)
@@ -3639,7 +3906,9 @@ class MobilePlayerActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        isActivityStarted = true
         isActivityResumed = true
+        playbackControlState.onActivityResumed()
         homeScreenManager.onResume()
         sleepTimerManager.reconcileIfExpired()
         if (dev.xacnio.kciktv.mobile.ui.player.SleepTimerPolicy.shouldAbortResumeForSleepTimer(
@@ -3707,6 +3976,7 @@ class MobilePlayerActivity : FragmentActivity() {
                 fullscreenToggleManager.applyDisplayCutoutMode()
                 fullscreenToggleManager.applyEffectiveVideoResizeMode()
             }
+            applyPreferredDisplayRefreshRate()
 
             // Reset exit flag in case onStart wasn't called (e.g. from Paused state)
             exitedPipMode = false
@@ -3763,23 +4033,158 @@ class MobilePlayerActivity : FragmentActivity() {
             }, 200)
         }
         
-        // Only auto-play if the player UI is visible, we have a valid stream, and sleep timer did not pause/close it
-        if (dev.xacnio.kciktv.mobile.ui.player.SleepTimerPolicy.shouldAutoPlayMainPlayerOnResume(
-                isPlayerVisible = binding.playerScreenContainer.visibility == View.VISIBLE,
+        // Only auto-resume if paused by Activity lifecycle stop (NEVER clear manual user pause),
+        // or resume an initial live, VOD or clip load that resolved while backgrounded.
+        val isPlayerVisible = binding.playerScreenContainer.visibility == View.VISIBLE
+        val canResumeMainPlayer = !isUserPaused &&
+            !sleepTimerManager.isPausedBySleepTimer &&
+            !sleepTimerManager.isClosingAppForSleepTimer
+        val resumedDeferredInitialLoad = isPlayerVisible && canResumeMainPlayer && resumeDeferredInitialLoad()
+
+        if (resumedDeferredInitialLoad) {
+            playbackControlState.consumeLifecycleStopResume()
+        } else if (dev.xacnio.kciktv.mobile.ui.player.SleepTimerPolicy.shouldAutoPlayMainPlayerOnResume(
+                isPlayerVisible = isPlayerVisible,
+                hasStreamUrl = currentStreamUrl != null,
+                isPausedBySleepTimer = sleepTimerManager.isPausedBySleepTimer,
+                isClosingAppForSleepTimer = sleepTimerManager.isClosingAppForSleepTimer
+            ) &&
+            playbackControlState.shouldAutoResumeOnResume(
+                isPlayerVisible = isPlayerVisible,
                 hasStreamUrl = currentStreamUrl != null,
                 isPausedBySleepTimer = sleepTimerManager.isPausedBySleepTimer,
                 isClosingAppForSleepTimer = sleepTimerManager.isClosingAppForSleepTimer
             )
         ) {
+            playbackControlState.consumeLifecycleStopResume()
             if (::playerManager.isInitialized) {
                 playerManager.ensurePlayerViewAttached()
             }
             ivsPlayer?.play()
+        } else if (isPlayerVisible && currentStreamUrl != null && !isUserPaused && ::playerManager.isInitialized) {
+            playerManager.ensurePlayerViewAttached()
+        }
+    }
+
+    private var lastAppliedSurfaceRef: java.lang.ref.WeakReference<android.view.Surface>? = null
+    private var lastAppliedSurfaceFrameRateHz: Float = Float.NaN
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            applyPreferredDisplayRefreshRate()
+        }
+    }
+
+    private fun findPlayerSurfaceForRefreshRate(view: View): android.view.Surface? {
+        if (view is android.view.SurfaceView) {
+            val s = view.holder?.surface
+            if (s?.isValid == true) return s
+        }
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                findPlayerSurfaceForRefreshRate(view.getChildAt(i))?.let { return it }
+            }
+        }
+        return null
+    }
+
+    /**
+     * Applies [DisplayRefreshRatePolicy] to the Activity window (`preferredDisplayModeId` and
+     * `preferredRefreshRate`) and the IVS player surface (`Surface.setFrameRate` on API 30+).
+     * Keeps high-refresh panels (90/120/144Hz) running at their highest rate matching the current
+     * physical resolution so live chat scrolling stays fluid even while video plays, and only
+     * caps refresh rate during Low Battery Mode full-screen/portrait playback.
+     */
+    internal fun applyPreferredDisplayRefreshRate(
+        overrideVideoPlaying: Boolean? = null,
+        overrideMiniPlayer: Boolean? = null
+    ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || isFinishing || isDestroyed) return
+        try {
+            val isVideoPlaying = overrideVideoPlaying ?: (
+                ivsPlayer?.state == Player.State.PLAYING ||
+                    ivsPlayer?.state == Player.State.BUFFERING
+            )
+            val isMiniPlayer = overrideMiniPlayer ?: (
+                ::miniPlayerManager.isInitialized && miniPlayerManager.isMiniPlayerMode
+            )
+            val target = DisplayRefreshRatePolicy.resolveStrategy(
+                isTv = isTvDevice(),
+                isInPipMode = isCurrentlyInPipMode(),
+                isVideoPlaying = isVideoPlaying,
+                isMiniPlayer = isMiniPlayer,
+                lowBatteryModeEnabled = ::prefs.isInitialized && prefs.lowBatteryModeEnabled,
+                batterySaverLimitQuality = ::prefs.isInitialized && prefs.batterySaverLimitQuality,
+                streamFps = ivsPlayer?.quality?.framerate ?: 0f
+            )
+
+            val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                runCatching { display }.getOrNull()
+                    ?: @Suppress("DEPRECATION") windowManager.defaultDisplay
+            } else {
+                @Suppress("DEPRECATION") windowManager.defaultDisplay
+            }
+            val currentMode = activeDisplay?.mode
+            val modes = activeDisplay?.supportedModes?.map { mode ->
+                DisplayModeInfo(
+                    modeId = mode.modeId,
+                    physicalWidth = mode.physicalWidth,
+                    physicalHeight = mode.physicalHeight,
+                    refreshRate = mode.refreshRate
+                )
+            } ?: emptyList()
+
+            val params = DisplayRefreshRatePolicy.resolveWindowRefreshParams(
+                target = target,
+                modes = modes,
+                currentWidth = currentMode?.physicalWidth ?: 0,
+                currentHeight = currentMode?.physicalHeight ?: 0
+            ) ?: return
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && ::binding.isInitialized) {
+                val surface = findPlayerSurfaceForRefreshRate(binding.playerView)
+                if (surface != null) {
+                    val alreadyApplied = lastAppliedSurfaceRef?.get() === surface &&
+                        lastAppliedSurfaceFrameRateHz == params.surfaceFrameRateHz
+                    if (!alreadyApplied) {
+                        runCatching {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                surface.setFrameRate(
+                                    params.surfaceFrameRateHz,
+                                    android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                                    android.view.Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS
+                                )
+                            } else {
+                                surface.setFrameRate(
+                                    params.surfaceFrameRateHz,
+                                    android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT
+                                )
+                            }
+                            lastAppliedSurfaceRef = java.lang.ref.WeakReference(surface)
+                            lastAppliedSurfaceFrameRateHz = params.surfaceFrameRateHz
+                        }
+                    }
+                }
+            }
+
+            val lp = window.attributes
+            if (lp.preferredDisplayModeId != params.preferredDisplayModeId ||
+                lp.preferredRefreshRate != params.preferredRefreshRate
+            ) {
+                lp.preferredDisplayModeId = params.preferredDisplayModeId
+                lp.preferredRefreshRate = params.preferredRefreshRate
+                window.attributes = lp
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "applyPreferredDisplayRefreshRate failed: ${e.message}")
         }
     }
 
     override fun onDestroy() {
+        isActivityStarted = false
         isActivityResumed = false
+        isPlaybackStoppedByHost = true
         orientationEventListener?.disable()
         orientationEventListener = null
         systemAutoRotateObserver?.let { observer ->
@@ -3887,18 +4292,6 @@ class MobilePlayerActivity : FragmentActivity() {
         }
     }
 
-    override fun onTrimMemory(level: Int) {
-        super.onTrimMemory(level)
-        if (::webViewManager.isInitialized) {
-            webViewManager.onTrimMemory(level)
-        }
-        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
-            if (::homeScreenManager.isInitialized) {
-                homeScreenManager.onPause()
-            }
-        }
-    }
-
     private fun scrollToBottom() = chatSystemMessageManager.scrollToBottom()
 
     private fun hideInternalSpinners(view: View) {
@@ -3965,11 +4358,12 @@ class MobilePlayerActivity : FragmentActivity() {
 
     // ==================== HOME SCREEN ====================
     
-    private fun setupHomeScreen() {
-        // Initially show home screen, hide player
-        binding.homeScreenContainer.root.visibility = View.VISIBLE
+    private fun setupHomeScreen(showHomeInitially: Boolean = true) {
+        // Show home screen only when starting on Home; otherwise keep it hidden so the
+        // target startup tab renders directly without flashing Home hero content.
+        binding.homeScreenContainer.root.visibility = if (showHomeInitially) View.VISIBLE else View.GONE
         binding.playerScreenContainer.visibility = View.GONE
-        isHomeScreenVisible = true
+        isHomeScreenVisible = showHomeInitially
         setAllowedOrientation()
         
         // Setup back button handling
@@ -4232,18 +4626,28 @@ class MobilePlayerActivity : FragmentActivity() {
             return
         }
 
-        // Enter mini player mode only if the player is actively streaming (playing or buffering)
+        val profileFallbackSlug = returnToProfileSlug ?: currentChannel?.slug
+
+        // Enter mini player mode only if allowed and the player is actively streaming (playing or buffering)
         if (!miniPlayerManager.isMiniPlayerMode) {
-            if (isStreamActive) {
+            val minimizeAction = dev.xacnio.kciktv.mobile.ui.player.MiniPlayerSwipePolicy.resolveMinimizeAction(
+                noMiniPlayerEnabled = prefs.noMiniPlayerEnabled,
+                isStreamActive = isStreamActive,
+                isFeedActive = isStreamFeedActive || isClipFeedActive
+            )
+            if (minimizeAction == dev.xacnio.kciktv.mobile.ui.player.MiniPlayerSwipePolicy.MinimizeAction.ENTER_MINI_PLAYER) {
                 Log.d(TAG, "  entering mini player mode")
                 enterMiniPlayerMode()
             } else {
-                // Definitively offline — fully close the player and stop chat
-                Log.d(TAG, "  stream offline, closing player screen")
+                // Mini-player disabled or definitively offline — fully close the player and stop chat
+                Log.d(TAG, "  closing player screen (noMiniPlayer=${prefs.noMiniPlayerEnabled}, active=$isStreamActive)")
                 binding.playerScreenContainer.visibility = View.GONE
                 setOrientationLockMode(PlayerOrientationPolicy.OrientationLockMode.FOLLOW_SYSTEM)
-                ivsPlayer?.pause()
-                stopChatWebSocket()
+                fullscreenToggleManager.cleanupSideChat(forceReset = true)
+                stopPlayer()
+                chatUiManager.resumeChatUi()
+                chatUiManager.reset()
+                currentChannel = null
                 hideNotification()
                 updatePiPUi()
             }
@@ -4332,7 +4736,7 @@ class MobilePlayerActivity : FragmentActivity() {
             }
             R.id.channelProfileContainer -> {
                 // Return to channel profile (original behavior)
-                val slug = returnToProfileSlug ?: currentChannel?.slug
+                val slug = profileFallbackSlug
                 Log.d(TAG, "  returning to profile, slug=$slug")
                 
                 if (slug.isNullOrEmpty()) {
@@ -4382,6 +4786,7 @@ class MobilePlayerActivity : FragmentActivity() {
         
         // Only pause player if NOT in mini-player mode
         if (!miniPlayerManager.isMiniPlayerMode) {
+            cancelLoadsOnPlayerClose()
             ivsPlayer?.pause()
             homeScreenManager.exitThumbnailMode()
         }
@@ -4490,12 +4895,21 @@ class MobilePlayerActivity : FragmentActivity() {
             pipManager.enterPipMode()
         }
     }
+
+    fun enterPiPForChatLink() {
+        if (prefs.chatLinkPipEnabled && isStreamActive) {
+            pipManager.enterPipMode()
+        }
+    }
     
     private fun toggleFullscreen() = fullscreenToggleManager.toggleFullscreen()
 
     private fun updateFullscreenButtonState() = fullscreenToggleManager.updateFullscreenButtonState()
 
-    internal fun stopPlayer() = playerControlsManager.stopPlayer()
+    internal fun stopPlayer() {
+        beginContentSelection()
+        playerControlsManager.stopPlayer()
+    }
     
     private fun closeChatWebSocket() {
         chatConnectionManager.disconnect()

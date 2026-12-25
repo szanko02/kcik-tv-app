@@ -115,7 +115,9 @@ class OverlayManager(
     fun resetForNewChannel() {
         stopPollTimer()
         stopPredictionTimer()
+        trackedPinnedMessage = null
         lastPinnedSender = null
+        clearPinnedEmotes()
         predictionBottomSheet?.dismiss()
         predictionBottomSheet = null
         pinnedGifts.clear()
@@ -422,9 +424,14 @@ class OverlayManager(
     }
 
     fun restorePinnedMessageManually() {
+        val tracked = trackedPinnedMessage
+        if (tracked == null || activity.chatUiManager.isPinnedMessageBlocked(tracked.pinnedMessage, tracked.pinnedByUsername)) {
+            hidePinnedMessage(animate = false, clearTracked = tracked == null)
+            return
+        }
         activity.chatStateManager.isPinnedMessageHiddenByManual = false
         binding.restorePinnedMessage.visibility = View.GONE
-        updateChatOverlayState()
+        renderTrackedPinnedMessage(tracked, promoteToPrimary = false)
     }
 
     fun showUnpinConfirmationDialog() {
@@ -446,6 +453,8 @@ class OverlayManager(
             repository.unpinMessage(slug, token).onSuccess {
                 activity.runOnUiThread {
                     Toast.makeText(activity, activity.getString(R.string.message_unpinned), Toast.LENGTH_SHORT).show()
+                    trackedPinnedMessage = null
+                    lastPinnedSender = null
                     activity.chatStateManager.isPinnedMessageActive = false
                     hideOverlayView(binding.pinnedMessageContainer)
                 }
@@ -2074,6 +2083,8 @@ class OverlayManager(
                         }
                         "App\\Events\\PinnedMessageDeleted" -> {
                              activity.runOnUiThread {
+                                 trackedPinnedMessage = null
+                                 lastPinnedSender = null
                                  activity.chatStateManager.isPinnedMessageActive = false
                                  hideOverlayView(binding.pinnedMessageContainer)
                                  
@@ -2225,29 +2236,111 @@ class OverlayManager(
     }
 
     // Pinned Message Logic
+    private data class TrackedPinnedMessage(
+        val pinnedMessage: PinnedMessage,
+        val pinnedByUsername: String?,
+        val dateLabel: String
+    )
+
     private var currentPinnedMessageId = 0
+    private var trackedPinnedMessage: TrackedPinnedMessage? = null
     private val pinnedEmoteTargets = mutableListOf<com.bumptech.glide.request.target.Target<*>>()
+
+    internal fun clearTrackedPinnedMessage() {
+        trackedPinnedMessage = null
+        lastPinnedSender = null
+    }
+
+    fun hidePinnedMessage(animate: Boolean = false, clearTracked: Boolean = false) {
+        if (clearTracked) {
+            trackedPinnedMessage = null
+        }
+        activity.chatStateManager.isPinnedMessageActive = false
+        activity.chatStateManager.isPinnedMessageHiddenByManual = false
+        lastPinnedSender = null
+        clearPinnedEmotes()
+        binding.pinnedSenderName.text = ""
+        binding.pinnedByText.text = ""
+        binding.pinnedDateText.text = ""
+        binding.pinnedBadgesContainer.removeAllViews()
+        binding.restorePinnedMessage.visibility = View.GONE
+        if (animate) {
+            hideOverlayView(binding.pinnedMessageContainer)
+        } else {
+            binding.pinnedMessageContainer.animate().cancel()
+            binding.pinnedMessageContainer.visibility = View.GONE
+            updateChatOverlayState()
+        }
+    }
+
+    private fun renderTrackedPinnedMessage(tracked: TrackedPinnedMessage, promoteToPrimary: Boolean) {
+        val pinnedMessage = tracked.pinnedMessage
+        activity.chatStateManager.isPinnedMessageActive = true
+        if (promoteToPrimary) {
+            activity.chatStateManager.primaryOverlayItem = "pinned"
+            activity.chatStateManager.isPinnedMessageHiddenByManual = false
+            binding.restorePinnedMessage.visibility = View.GONE
+        }
+        android.transition.TransitionManager.beginDelayedTransition(binding.chatContainer)
+
+        if (!activity.chatStateManager.isPinnedMessageHiddenByManual) {
+            updateChatOverlayState()
+            processPinnedMessageEmotes(pinnedMessage.content)
+            renderPinnedSender(pinnedMessage.sender)
+            binding.pinnedByText.text = activity.getString(
+                R.string.pinned_by_format,
+                tracked.pinnedByUsername ?: pinnedMessage.sender.username
+            )
+            binding.pinnedDateText.text = tracked.dateLabel
+            updatePinnedMessageUIState()
+        } else {
+            binding.restorePinnedMessage.visibility = View.VISIBLE
+        }
+    }
 
     fun handlePinnedMessageFromHistory(pinnedMessage: PinnedMessage?) {
         if (pinnedMessage != null) {
-            activity.chatStateManager.isPinnedMessageActive = true
-            android.transition.TransitionManager.beginDelayedTransition(binding.chatContainer)
-            
-            if (!activity.chatStateManager.isPinnedMessageHiddenByManual) {
-                updateChatOverlayState()
-                processPinnedMessageEmotes(pinnedMessage.content)
-                renderPinnedSender(pinnedMessage.sender)
-                binding.pinnedByText.text = activity.getString(R.string.pinned_by_format, pinnedMessage.sender.username)
-                val sdf = java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale.getDefault())
-                val dateStr = sdf.format(java.util.Date(pinnedMessage.createdAt))
-                binding.pinnedDateText.text = activity.getString(R.string.date_label_format, dateStr)
-                updatePinnedMessageUIState()
-            } else {
-                binding.restorePinnedMessage.visibility = View.VISIBLE
+            val sdf = java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale.getDefault())
+            val dateStr = sdf.format(java.util.Date(pinnedMessage.createdAt))
+            val dateLabel = activity.getString(R.string.date_label_format, dateStr)
+            val tracked = TrackedPinnedMessage(
+                pinnedMessage = pinnedMessage,
+                pinnedByUsername = null,
+                dateLabel = dateLabel
+            )
+            trackedPinnedMessage = tracked
+            if (activity.chatUiManager.isPinnedMessageBlocked(pinnedMessage, pinnedByUsername = null)) {
+                hidePinnedMessage(animate = false, clearTracked = false)
+                return
             }
+            renderTrackedPinnedMessage(tracked, promoteToPrimary = false)
         } else {
-            activity.chatStateManager.isPinnedMessageActive = false
-            updateChatOverlayState()
+            hidePinnedMessage(animate = false, clearTracked = true)
+        }
+    }
+
+    fun handleLivePinnedMessage(pinnedMessage: PinnedMessage, pinnedByUsername: String?) {
+        val dateStr = java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
+        val dateLabel = activity.getString(R.string.date_format_label, dateStr)
+        val tracked = TrackedPinnedMessage(
+            pinnedMessage = pinnedMessage,
+            pinnedByUsername = pinnedByUsername,
+            dateLabel = dateLabel
+        )
+        trackedPinnedMessage = tracked
+        if (activity.chatUiManager.isPinnedMessageBlocked(pinnedMessage, pinnedByUsername = pinnedByUsername)) {
+            hidePinnedMessage(animate = false, clearTracked = false)
+            return
+        }
+        renderTrackedPinnedMessage(tracked, promoteToPrimary = true)
+    }
+
+    fun refreshPinnedMessageFilter() {
+        val tracked = trackedPinnedMessage ?: return
+        if (activity.chatUiManager.isPinnedMessageBlocked(tracked.pinnedMessage, tracked.pinnedByUsername)) {
+            hidePinnedMessage(animate = false, clearTracked = false)
+        } else if (!activity.chatStateManager.isPinnedMessageActive) {
+            renderTrackedPinnedMessage(tracked, promoteToPrimary = false)
         }
     }
 

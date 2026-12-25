@@ -37,6 +37,8 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import com.bumptech.glide.Glide
 import dev.xacnio.kciktv.shared.ui.theme.MaterialYouPalette
 import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
+import dev.xacnio.kciktv.shared.util.KickDeepLink
+import dev.xacnio.kciktv.shared.util.KickDeepLinkParser
 import org.json.JSONObject
 
 object DialogUtils {
@@ -55,19 +57,57 @@ object DialogUtils {
         return null
     }
 
-    private fun getKickSlug(url: String): String? {
-        // Kick link detection logic
-        val kickRegex = Regex("https?://(?:www\\.)?kick\\.com/([a-zA-Z0-9_.-]+)(?:/.*)?", RegexOption.IGNORE_CASE)
-        val matchResult = kickRegex.find(url)
-        val slug = matchResult?.groupValues?.get(1)
-        
-        // Exclude common non-channel paths
-        val excludedPaths = listOf("categories", "video", "clip", "search", "about", "privacy", "terms", "mobile", "help", "api")
-        return if (slug != null && !excludedPaths.contains(slug.lowercase())) slug else null
+    private fun openKickActionInActivity(activity: MobilePlayerActivity, action: KickLinkAction): Boolean {
+        return when (action) {
+            is KickLinkAction.OpenChannel -> {
+                when (action.tab) {
+                    KickDeepLink.ChannelTab.LIVE_OR_PROFILE ->
+                        activity.channelLoadManager.loadChannelBySlug(action.slug)
+                    KickDeepLink.ChannelTab.HOME -> {
+                        if (activity.isHomeScreenVisible) activity.homeScreenManager.onHomeHidden()
+                        activity.channelProfileManager.openChannelProfile(action.slug, initialTab = 0)
+                    }
+                    KickDeepLink.ChannelTab.ABOUT -> {
+                        if (activity.isHomeScreenVisible) activity.homeScreenManager.onHomeHidden()
+                        activity.channelProfileManager.openChannelProfile(action.slug, initialTab = 1)
+                    }
+                    KickDeepLink.ChannelTab.VIDEOS -> {
+                        if (activity.isHomeScreenVisible) activity.homeScreenManager.onHomeHidden()
+                        activity.channelProfileManager.openChannelProfile(action.slug, initialTab = 2)
+                    }
+                    KickDeepLink.ChannelTab.CLIPS -> {
+                        if (activity.isHomeScreenVisible) activity.homeScreenManager.onHomeHidden()
+                        activity.channelProfileManager.openChannelProfile(action.slug, initialTab = 3)
+                    }
+                }
+                true
+            }
+            is KickLinkAction.OpenDeepLink -> {
+                val intent = Intent(activity, MobilePlayerActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    putExtra(KickDeepLinkParser.EXTRA_DEEP_LINK_URL, action.url)
+                }
+                activity.startActivity(intent)
+                true
+            }
+            is KickLinkAction.OpenExternal -> false
+        }
+    }
+
+    internal fun isSafeHttpUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val scheme = try {
+            Uri.parse(url.trim()).scheme?.lowercase(java.util.Locale.ROOT)
+        } catch (_: Exception) {
+            null
+        }
+        return scheme == "http" || scheme == "https"
     }
 
     fun getExternalAppIntent(context: Context, url: String): Triple<Intent, Any?, String>? {
-        val uri = Uri.parse(url)
+        val trimmedUrl = url.trim()
+        if (!isSafeHttpUrl(trimmedUrl)) return null
+        val uri = Uri.parse(trimmedUrl)
         val viewIntent = Intent(Intent.ACTION_VIEW, uri)
         viewIntent.addCategory(Intent.CATEGORY_BROWSABLE)
         
@@ -150,21 +190,30 @@ object DialogUtils {
         }
     }
 
-    internal fun openInBrowser(context: Context, url: String) {
+    internal fun openInBrowser(
+        context: Context,
+        url: String,
+        enterPipBeforeLaunch: Boolean = false
+    ): Boolean {
+        val trimmedUrl = url.trim()
+        if (!isSafeHttpUrl(trimmedUrl)) {
+            android.util.Log.w("LinkDetection", "Blocked non-http(s) URL in openInBrowser")
+            return false
+        }
         try {
-            val uri = Uri.parse(url)
+            val uri = Uri.parse(trimmedUrl)
             val intent = Intent(Intent.ACTION_VIEW, uri)
             intent.addCategory(Intent.CATEGORY_BROWSABLE)
-            
+
             val packageManager = context.packageManager
 
             // 1. Try to find the system default browser
             val browserTestIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com"))
             browserTestIntent.addCategory(Intent.CATEGORY_BROWSABLE)
             val resolveInfo = packageManager.resolveActivity(browserTestIntent, PackageManager.MATCH_DEFAULT_ONLY)
-            
+
             var targetPackage: String? = null
-            
+
             if (resolveInfo != null && resolveInfo.activityInfo.packageName != "android" && !resolveInfo.activityInfo.packageName.contains("resolver")) {
                 targetPackage = resolveInfo.activityInfo.packageName
                 android.util.Log.d("LinkDetection", "Default browser found: $targetPackage")
@@ -186,12 +235,12 @@ object DialogUtils {
             // 3. Fallback: Request only browsers that handle generic https
             if (targetPackage == null) {
                 val handlers = packageManager.queryIntentActivities(browserTestIntent, PackageManager.MATCH_ALL)
-                val browserPkg = handlers.firstOrNull { 
-                    it.activityInfo.packageName != context.packageName && 
-                    it.activityInfo.packageName != "android" && 
-                    !it.activityInfo.packageName.contains("resolver") 
+                val browserPkg = handlers.firstOrNull {
+                    it.activityInfo.packageName != context.packageName &&
+                    it.activityInfo.packageName != "android" &&
+                    !it.activityInfo.packageName.contains("resolver")
                 }?.activityInfo?.packageName
-                
+
                 if (browserPkg != null) {
                     targetPackage = browserPkg
                     android.util.Log.d("LinkDetection", "Query-based browser found: $targetPackage")
@@ -201,16 +250,38 @@ object DialogUtils {
             if (targetPackage != null) {
                 intent.setPackage(targetPackage)
             }
-            
+
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (intent.resolveActivity(packageManager) == null && targetPackage != null) {
+                intent.setPackage(null)
+            }
+            if (intent.resolveActivity(packageManager) == null) {
+                android.util.Log.w("LinkDetection", "No activity found to handle browser URL")
+                return false
+            }
+            if (enterPipBeforeLaunch) {
+                findMobilePlayerActivity(context)?.enterPiPForChatLink()
+            }
             context.startActivity(intent)
+            return true
         } catch (e: Exception) {
             android.util.Log.e("LinkDetection", "Failed to force browser, using generic view", e)
-            try {
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(intent)
-            } catch (_: Exception) {}
+            return try {
+                val fallbackIntent = Intent(Intent.ACTION_VIEW, Uri.parse(trimmedUrl))
+                fallbackIntent.addCategory(Intent.CATEGORY_BROWSABLE)
+                fallbackIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (fallbackIntent.resolveActivity(context.packageManager) == null) {
+                    false
+                } else {
+                    if (enterPipBeforeLaunch) {
+                        findMobilePlayerActivity(context)?.enterPiPForChatLink()
+                    }
+                    context.startActivity(fallbackIntent)
+                    true
+                }
+            } catch (_: Exception) {
+                false
+            }
         }
     }
 
@@ -249,12 +320,48 @@ object DialogUtils {
         button.text = builder
     }
     
+    internal fun openLinkDirectly(context: Context, url: String) {
+        val trimmedUrl = url.trim()
+        if (!isSafeHttpUrl(trimmedUrl)) {
+            android.util.Log.w("LinkDetection", "Blocked non-http(s) URL in openLinkDirectly")
+            return
+        }
+        val kickAction = KickLinkRoutingHelper.resolveKickLinkAction(trimmedUrl)
+        val activity = findMobilePlayerActivity(context)
+        if (activity != null && openKickActionInActivity(activity, kickAction)) {
+            return
+        }
+        val targetUrl = if (kickAction is KickLinkAction.OpenExternal) kickAction.url else trimmedUrl
+        try {
+            val externalAppData = getExternalAppIntent(context, targetUrl)
+            if (externalAppData != null && externalAppData.first.resolveActivity(context.packageManager) != null) {
+                activity?.enterPiPForChatLink()
+                context.startActivity(externalAppData.first)
+            } else if (!openInBrowser(context, targetUrl, enterPipBeforeLaunch = true)) {
+                Toast.makeText(
+                    context,
+                    context.getString(dev.xacnio.kciktv.R.string.link_open_error, "No browser available"),
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("LinkDetection", "Failed to open link directly, falling back to browser", e)
+            if (!openInBrowser(context, targetUrl, enterPipBeforeLaunch = true)) {
+                Toast.makeText(
+                    context,
+                    context.getString(dev.xacnio.kciktv.R.string.link_open_error, e.message ?: ""),
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
     fun showLinkConfirmationDialog(context: Context, url: String) {
+        val prefs = dev.xacnio.kciktv.shared.data.prefs.AppPreferences(context)
         // Intercept Blerp Logic
         if (isBlerpExtensionUrl(url)) {
              val activity = findMobilePlayerActivity(context)
              if (activity != null) {
-                 val prefs = dev.xacnio.kciktv.shared.data.prefs.AppPreferences(context)
                  if (prefs.blerpEnabled) {
                      activity.cachedBlerpFragment = dev.xacnio.kciktv.mobile.BlerpBottomSheetFragment.newInstance(url)
                      activity.cachedBlerpFragment?.show(activity.supportFragmentManager, "blerp_sheet")
@@ -271,8 +378,12 @@ object DialogUtils {
                                  activity.cachedBlerpFragment?.show(activity.supportFragmentManager, "blerp_sheet")
                              }
                              .setNegativeButton(context.getString(R.string.no)) { _, _ ->
-                                 // Fallback to normal flow (show link confirmation)
-                                 showLinkConfirmationDialogInternal(context, url)
+                                 // Fallback to normal flow
+                                 if (prefs.chatNoLinkDisclaimerEnabled) {
+                                     openLinkDirectly(context, url)
+                                 } else {
+                                     showLinkConfirmationDialogInternal(context, url)
+                                 }
                              }
                              .setCancelable(true)
                              .create()
@@ -281,6 +392,10 @@ object DialogUtils {
                       } catch (e: Exception) {}
                  }
              }
+        }
+        if (prefs.chatNoLinkDisclaimerEnabled) {
+            openLinkDirectly(context, url)
+            return
         }
         showLinkConfirmationDialogInternal(context, url)
     }
@@ -543,10 +658,10 @@ object DialogUtils {
                 }
             }
 
-            val slug = getKickSlug(url)
+            val kickAction = KickLinkRoutingHelper.resolveKickLinkAction(url)
             val externalAppData = getExternalAppIntent(context, url)
 
-            if (slug != null) {
+            if (kickAction !is KickLinkAction.OpenExternal) {
                 btnOpenInApp.visibility = android.view.View.VISIBLE
                 
                 // Set multiline text with app name inside
@@ -565,7 +680,7 @@ object DialogUtils {
                 
                 btnOpenInApp.setOnClickListener {
                     findMobilePlayerActivity(context)?.let { activity ->
-                        activity.channelLoadManager.loadChannelBySlug(slug)
+                        openKickActionInActivity(activity, kickAction)
                     }
                     dialog.dismiss()
                 }
@@ -591,8 +706,12 @@ object DialogUtils {
 
                 btnOpenInApp.setOnClickListener {
                     try {
-                        findMobilePlayerActivity(context)?.enterPiPNow()
-                        context.startActivity(externalAppData.first)
+                        if (isSafeHttpUrl(url) && externalAppData.first.resolveActivity(context.packageManager) != null) {
+                            findMobilePlayerActivity(context)?.enterPiPForChatLink()
+                            context.startActivity(externalAppData.first)
+                        } else {
+                            Toast.makeText(context, context.getString(dev.xacnio.kciktv.R.string.link_open_error, "Unsupported link"), Toast.LENGTH_SHORT).show()
+                        }
                     } catch (e: Exception) {
                         android.util.Log.e("LinkDetection", "Failed to launch app", e)
                         Toast.makeText(context, context.getString(dev.xacnio.kciktv.R.string.link_open_error, e.message), Toast.LENGTH_SHORT).show()
@@ -622,8 +741,9 @@ object DialogUtils {
 
             btnVisit.setOnClickListener {
                 try {
-                    findMobilePlayerActivity(context)?.enterPiPNow()
-                    openInBrowser(context, url)
+                    if (!openInBrowser(context, url, enterPipBeforeLaunch = true)) {
+                        Toast.makeText(context, context.getString(dev.xacnio.kciktv.R.string.link_open_error, "Unsupported link"), Toast.LENGTH_SHORT).show()
+                    }
                 } catch (e: Exception) {
                     Toast.makeText(context, context.getString(dev.xacnio.kciktv.R.string.link_open_error, e.message), Toast.LENGTH_SHORT).show()
                 }
@@ -678,7 +798,7 @@ object DialogUtils {
 
         val prefs = dev.xacnio.kciktv.shared.data.prefs.AppPreferences(context)
         val isTrusted = prefs.trustedDomains.any { url.contains(it, ignoreCase = true) }
-        val slug = getKickSlug(url)
+        val slug = KickLinkRoutingHelper.extractKickChannelSlug(url)
         val btnTrustDomain = view.findViewById<android.view.View>(dev.xacnio.kciktv.R.id.btnTrustDomain)
 
         var sheetPreviewJob: kotlinx.coroutines.Job? = null
@@ -824,7 +944,7 @@ object DialogUtils {
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
             val clip = android.content.ClipData.newPlainText("URL", url)
             clipboard.setPrimaryClip(clip)
-            if (android.os.Build.VERSION.SDK_INT <= android.os.Build.VERSION_CODES.S_V2) {
+            if (!prefs.chatNoCopyToastEnabled && android.os.Build.VERSION.SDK_INT <= android.os.Build.VERSION_CODES.S_V2) {
                 Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
             }
             bottomSheetDialog.dismiss()
@@ -893,8 +1013,12 @@ object DialogUtils {
             
             btnOpenInApp.setOnClickListener {
                 try {
-                    findMobilePlayerActivity(context)?.enterPiPNow()
-                    context.startActivity(intent)
+                    if (isSafeHttpUrl(url) && intent.resolveActivity(context.packageManager) != null) {
+                        findMobilePlayerActivity(context)?.enterPiPForChatLink()
+                        context.startActivity(intent)
+                    } else {
+                        Toast.makeText(context, "Failed to open app", Toast.LENGTH_SHORT).show()
+                    }
                 } catch (e: Exception) {
                     Toast.makeText(context, "Failed to open app: ${e.message}", Toast.LENGTH_SHORT).show()
                 }
@@ -921,25 +1045,8 @@ object DialogUtils {
         } catch (e: Exception) {}
 
         btnExternal?.setOnClickListener {
-            try {
-                findMobilePlayerActivity(context)?.enterPiPNow()
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                intent.addCategory(Intent.CATEGORY_BROWSABLE)
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                // Force open in the detected browser package to avoid app interception loops
-                if (resolveInfo != null) {
-                    intent.setPackage(resolveInfo.activityInfo.packageName)
-                }
-                context.startActivity(intent)
-            } catch (e: Exception) {
-                // If specific package fails, try generic intent
-                try {
-                    val fallbackIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                    fallbackIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    context.startActivity(fallbackIntent)
-                } catch (e2: Exception) {
-                    Toast.makeText(context, "Failed to open browser", Toast.LENGTH_SHORT).show()
-                }
+            if (!openInBrowser(context, url, enterPipBeforeLaunch = true)) {
+                Toast.makeText(context, "Failed to open browser", Toast.LENGTH_SHORT).show()
             }
             bottomSheetDialog.dismiss()
         }
@@ -1092,7 +1199,16 @@ object DialogUtils {
             if (System.currentTimeMillis() - lastLinkLongPressTime < 500) return
             
             DialogUtils.lastLinkClickTime = System.currentTimeMillis()
-            DialogUtils.showLinkOptionsBottomSheet(context, url)
+            val prefs = dev.xacnio.kciktv.shared.data.prefs.AppPreferences(context)
+            if (prefs.chatNoLinkDisclaimerEnabled) {
+                if (isBlerpExtensionUrl(url)) {
+                    DialogUtils.showLinkConfirmationDialog(context, url)
+                } else {
+                    DialogUtils.openLinkDirectly(context, url)
+                }
+            } else {
+                DialogUtils.showLinkOptionsBottomSheet(context, url)
+            }
         }
         
         override fun updateDrawState(ds: android.text.TextPaint) {
@@ -1100,6 +1216,29 @@ object DialogUtils {
             ds.isUnderlineText = false
             ds.color = ThemeEngine.resolve(context).accent
         }
+    }
+}
+
+internal sealed class KickLinkAction {
+    data class OpenChannel(val slug: String, val tab: KickDeepLink.ChannelTab) : KickLinkAction()
+    data class OpenDeepLink(val deepLink: KickDeepLink, val url: String) : KickLinkAction()
+    data class OpenExternal(val url: String) : KickLinkAction()
+}
+
+internal object KickLinkRoutingHelper {
+    fun resolveKickLinkAction(url: String): KickLinkAction {
+        val trimmed = url.trim()
+        val parsed = KickDeepLinkParser.parse(trimmed) ?: return KickLinkAction.OpenExternal(trimmed)
+        return when (parsed) {
+            is KickDeepLink.Channel -> KickLinkAction.OpenChannel(parsed.slug, parsed.tab)
+            is KickDeepLink.WebFallback -> KickLinkAction.OpenExternal(parsed.url)
+            else -> KickLinkAction.OpenDeepLink(parsed, trimmed)
+        }
+    }
+
+    fun extractKickChannelSlug(url: String): String? {
+        val action = resolveKickLinkAction(url)
+        return if (action is KickLinkAction.OpenChannel) action.slug else null
     }
 }
 

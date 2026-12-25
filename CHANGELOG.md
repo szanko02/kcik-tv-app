@@ -6,6 +6,41 @@
 
 ## [Unreleased]
 
+## [2.7.0] - 2026-12-25
+
+### Добавлено
+- **Восстановление зависшего потока и выключение экрана (`PlayerStallPolicy`, `PlayerManager`, `LiveDvrManager`, `VodManager`, `tv/PlayerActivity`):**
+  - Автоперезапуск при длительной буферизации (`10 / 20 / 30 / 60 с`) с экспоненциальным backoff и лимитом попыток, сохранением позиции DVR и состояния мини-плеера (включая асинхронные клипы через `autoReloadSessionId`) и поддержкой на Android TV.
+  - Опция «Выключать экран при зависании/окончании» (`SCREEN_OFF_STALLED`) на телефоне и ТВ.
+- **Жесты плеера, качество по сети и HUD-индикаторы (`PlayerBrightnessVolumeGesturePolicy`, `NetworkQualityPolicy`, `BatteryLevelDrawable`, `PlaybackStatusManager`, `ViewerCountManager`, `MiniPlayerSwipePolicy`):**
+  - Жесты яркости (слева) и громкости (справа) в полноэкранном и вертикальном режимах с восстановлением `BRIGHTNESS_OVERRIDE_NONE` и защитой от мультитач-скачков.
+  - Раздельное стартовое качество для Wi-Fi и мобильной сети (`defaultQualityWifi` / `defaultQualityCellular`) с единым расчётом по короткой стороне (`effectiveResolution`) для портретных и альбомных потоков.
+  - Режим обычной задержки (`NORMAL_LATENCY`), кнопка быстрого обновления потока на оверлее, прозрачные HUD-индикаторы задержки (обновление в реальном времени каждую `1 с`) и батареи в полноэкранном режиме (миниатюрная иконка `BatteryLevelDrawable` с пропорциональным заполнением и `%`), счётчик активных чаттеров рядом со зрителями.
+  - Отключение мини-плеера (`NO_MINI_PLAYER`) и свайп для закрытия мини-плеера (`MINI_PLAYER_SWIPE_CLOSE`).
+- **Начальный экран, избранные каналы и навигация (`StartupScreenPolicy`, `FavoriteChannelsPolicy`, `FollowingManager`, `MobilePlayerActivity`):**
+  - Выбор начального экрана при запуске приложения (Главная, Подписки, Обзор, Категории, Клипы, Лента).
+  - Избранные каналы со звёздочкой, закрепляемые вверху «Подписок» (переключение из меню `⋮` канала для отслеживаемых каналов).
+  - Прокрутка наверх при повторном нажатии на активную вкладку нижней навигации (`LIVE_TAB_TO_TOP`).
+- **Чат: фильтры, подсветка, блэклист и QoL (`ChatBlacklistPolicy`, `ChatNoiseFilterPolicy`, `ChatAdapter`, `ChatUiManager`, `OverlayManager`, `DialogUtils`, `tv/PlayerActivity`, `TvVodChatReplayController`):**
+  - Чёрный список слов и пользователей с мгновенной очисткой ленты, фильтрацией цитат и закреплённых сообщений, синхронизацией на Android TV (live, история и повтор чата VOD) и D-pad редактором.
+  - Фильтры шума чата (скрытие ботов, уведомлений о подписках, наград за баллы, служебных сообщений), пользовательские слова подсветки (`chatHighlightWords`), чередование фона строк и цветной `/me` на телефоне и ТВ.
+  - «Копировать и отправить» (с блокировкой выполнения `/`-команд и сохранением черновика/ответа/поздравления), отключение предупреждения для ссылок (`KickDeepLinkParser`-маршрутизация), авто-PiP при открытии ссылок из чата (`CHAT_LINK_PIP`) и отключение тоста копирования (`NO_COPY_TOAST`).
+- **Быстрые фоновые уведомления о стримах (`LiveNotificationAlarmReceiver`, `NotificationWorkScheduler`, `StreamLiveNotificationWorker`, `LiveStreamNotificationPolicy`):**
+  - Гибридный энергоэффективный цикл (`AlarmManager.setAndAllowWhileIdle` + `OneTimeWorkRequest(NetworkType.CONNECTED)` + 15-мин `PeriodicWorkRequest`), интервалы `5 / 10 / 15 / 30 / 60 мин`, автоматическое замедление в Battery Saver, экспоненциальный backoff до 120 мин, один запрос к API вместо N, сброс состояния по владельцу аккаунта и fallback `v1 401 -> v2` с подтверждением сессии перед отменой.
+- **Переработка настроек в стиле ReTwitch, поиск и бейджи `NEW` (`SettingsPanelManager`, `SettingsSearchPolicy`, `SettingsNewBadgePolicy`, `SettingsNewBadgeViewHelper`):**
+  - 4 группы (**Просмотр**, **Общение**, **Приложение**, **Сервис**) → 7 категорий + 3 подстраницы внутри «Плеера» с секциями и разделителями; мгновенный поиск по всем настройкам и значки `NEW` для новых разделов/пунктов.
+
+### Исправлено
+- **Клипы Kick `API error: 404` (`ChannelRepository`, `LiveStreamsApiService`, `ClipPlayResponse`, `VodManager`, `ChatAdapter`, `KickDeepLinkParser`):** переход на `web.kick.com/api/v1/clips/{clipId}` с fallback на v2 для превью клипов в чате и воспроизведения.
+- **120 Гц в чате (`DisplayRefreshRatePolicy`, `PlayerManager`, `MobilePlayerActivity`, `ChatUiManager`):** убрана принудительная фиксация окна и `SurfaceView` на 60 Гц в обычном режиме, запрашивается максимальная частота экрана для текущего разрешения; убраны лишние `requestLayout()` при прокрутке чата, батчинг выровнен по `Choreographer` vsync.
+- **Material You: скругления как в стандартной теме (`ThemeEngine`):** убрано двойное масштабирование плотности (`cs.newDrawable(res)` → `cs.newDrawable()`) для программных `GradientDrawable` и сохранены нативные скругления диалогов; тема меняет только палитру.
+- **Бесконечный кружок загрузки из `v2.6.9` (`WebViewManager`, `MobilePlayerActivity`, `KcikApplication`, `PreloadCache`, `CustomAppGlideModule`, `AppStorageOptimizer`):** выделен отдельный `wakeTimeoutHandler`, исправлено зависание `authWebView` на `about:blank`, убран агрессивный сброс кэшей по `TRIM_MEMORY_UI_HIDDEN` и процессные `WebView.clearCache(true)`, возвращены прежние размеры кэшей Glide и RecyclerView.
+- **Приватность диагностики, изоляция аккаунтов и гонки плеера/чата/ленты:** личные списки (блэклист, подсветка, избранное) заменены счётчиками в диагностических логах (`DiagnosticSettingsRedactor`); кэши подписок и «Главной» привязаны к владельцу аккаунта; исправлены гонки DVR/клипов/MediaSession-паузы/ленты стримов/переключения каналов в чате.
+
+### Сборка и тесты
+- В `gradle.properties` добавлены `org.gradle.daemon=false` и `kotlin.compiler.execution.strategy=in-process` (0 зависших процессов `java.exe` в ОЗУ после сборки).
+- Добавлены и расширены модульные тесты: **78** наборов / **619** юнит-тестов (против 45 / 367 в v2.6.12).
+
 ## [2.6.12] - 2026-12-17
 
 ### Исправлено

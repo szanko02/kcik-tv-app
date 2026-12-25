@@ -18,9 +18,9 @@
 
 | Статус | Количество |
 | --- | :---: |
-| `[Сделано]` | 33 |
-| `[Уже есть в KCIKTV]` | 33 |
-| `[Kick OK]` | 76 |
+| `[Сделано]` | 64 |
+| `[Уже есть в KCIKTV]` | 29 |
+| `[Kick OK]` | 49 |
 | `[Сложно / адаптация под Kick]` | 15 |
 | `[Только Twitch]` | 23 |
 | **Всего каталогизировано пунктов** | **180** |
@@ -42,39 +42,39 @@
 - [x] `[Сделано]` **Таймер сна** (`TimerSettings`, `TimerController`, `TimerHook`) — пресеты `15–120` мин, ввод часов/минут, продление `+15 мин` и отмена, живой обратный отсчёт, опция «Пауза вместо закрытия приложения» (`sleepTimerActionMode`), плашка таймера на оверлее плеера и доступ из параметров видео и настроек плеера (`SleepTimerPolicy.kt`, `SleepTimerManager.kt`, `dialog_sleep_timer.xml`, `VideoSettingsDialogManager.kt`, `SettingsPanelManager.kt`, `MobilePlayerActivity.kt`).
 
 ### Уже есть в KCIKTV (с отличиями)
-- [ ] `[Уже есть в KCIKTV]` **Качество видео при запуске отдельно для Wi-Fi и мобильной сети** (`defaultQualityWifi`, `defaultQualityCellular`: Авто / Максимум / 1080p..160p) — в KCIKTV (`AppPreferences.kt`, `SettingsPanelManager.kt`, `PlayerManager.kt`) есть `mobileQualityLimit`, `qualityLimit` и `dynamicQualityEnabled`, но нет выбора отдельного стартового качества для Wi-Fi и мобильной сети.
-- [ ] `[Уже есть в KCIKTV]` **Переключатель «Обычная задержка»** (`NORMAL_LATENCY`: стабильнее на слабой сети, отключает low-latency) — в мобильном плеере KCIKTV (`PlayerManager.kt`, `StreamFeedManager.kt`) принудительно вызывается `setLiveLowLatencyEnabled(true)`; в режиме Android TV (`TvPlaybackAbrPolicy.kt`, `tv/PlayerActivity.kt`, `v2.6.10`) при лимитной точке доступа или повторных буферизациях автоматически включается стабильный буфер (`liveLowLatencyEnabled = false`), но отдельного ручного тумблера для мобильного плеера пока нет.
+- [x] `[Сделано]` **Качество видео при запуске отдельно для Wi-Fi и мобильной сети** (`defaultQualityWifi`, `defaultQualityCellular`: Авто / Максимум / 1080p..160p) — `NetworkQualityPolicy.kt`, `AppPreferences.kt`, однократное применение при старте воспроизведения в `PlayerManager.kt` с учётом лимита экономии заряда и ручного выбора в `VideoSettingsDialogManager.kt`, а также селекторы для Wi-Fi и мобильной сети в `SettingsPanelManager.kt`.
+- [x] `[Сделано]` **Переключатель «Обычная задержка»** (`NORMAL_LATENCY`: стабильнее на слабой сети, отключает low-latency) — `AppPreferences.normalLatencyEnabled`, `PlayerManager.kt` (`setLiveLowLatencyEnabled(!prefs.normalLatencyEnabled)` и `applyNormalLatencySetting()`) и переключатель в `SettingsPanelManager.kt`.
 - [ ] `[Уже есть в KCIKTV]` **Фильтры звука (Android 9+): усиление, басы, верхние частоты, разборчивость голоса, лимитер** (`AUDIO_FILTERS`, `AudioCompressor` boost/bass/treble/voice/limit) — в KCIKTV (`CustomEqDialogManager.kt`, `PlayerManager.kt`, `AudioNrTap.kt`) есть 5 полос EQ (`60/230/910/4000/14000 Hz`) + отдельный слайдер `PreAmp`, жёстко зашитый `Limiter` (`-0.1 dB`) и 6 пресетов RNNoise (включая «Voice Focus»), но нет настраиваемого пользователем порога лимитера и упрощённых тематических ползунков (в ReTwitch `0.5.48-beta` все 5 ползунков имеют шаг `1` дБ/% и диалог точного ввода `SettingsScreen.editLevel`).
-- [ ] `[Уже есть в KCIKTV]` **Перезагрузка плеера вручную** (`RefreshSettings`: кнопка на плеере и действие в меню) — в KCIKTV есть «Обновить» (`refreshCurrentPlayback`) внутри шторки параметров видео (`VideoSettingsDialogManager.kt`), но нет отдельной кнопки прямо на оверлее плеера.
+- [x] `[Сделано]` **Перезагрузка плеера вручную** (`RefreshSettings`: кнопка на плеере и действие в меню) — действие «Обновить» (`refreshCurrentPlayback`) в шторке видео (`VideoSettingsDialogManager.kt`) + опциональная отдельная кнопка `refreshPlayerButton` прямо на верхней панели плеера (`activity_mobile_player.xml`, `OverlayControlManager.kt`, `MobilePlayerActivity.kt`, `SettingsPanelManager.kt`).
 - [x] `[Сделано]` **Статистика плеера** (`STATS_BUTTON`: качество, битрейт, fps, задержка, буфер, сеть, дропы кадров) — в мобильном плеере KCIKTV (`PlayerStatsSheetManager.kt`, `PlayerStatsOverlayPolicy.kt`, `overlay_player_stats.xml`) реализована компактная перетаскиваемая полупрозрачная плавающая карточка поверх плеера в стиле ReTwitch с кнопкой закрытия `✕`, живым обновлением метрик раз в 1 с (включая теги авто-качества `auto`, низкой задержки `low` и оценку пропускной способности сети `bandwidthEstimate`), сохранением видимости при автоскрытии HUD и учётом безопасных границ для бокового чата (`SIDE_BY_SIDE`), режима театра, PiP и мини-плеера.
 - [ ] `[Уже есть в KCIKTV]` **Перемотка в плеере VOD и уведомлении** (`SeekBack`/`SeekForward`, `NOTIFICATION_SEEK`, `NotificationSeekBack`/`Forward`) — в `PlaybackControlManager.kt` есть перемотка ±10 с (шаг жёстко фиксирован), а в `MediaSessionHelper.kt` и `PlaybackNotificationManager.kt` есть только Play/Pause/Mute/Stop — перемотки из уведомления в KCIKTV пока нет.
-- [ ] `[Уже есть в KCIKTV]` **Экран гаснет на паузе и по окончании эфира** (`SCREEN_OFF_STALLED` / `SCREEN_OFF_PAUSED`) — в `PlayerManager.kt` флаг `FLAG_KEEP_SCREEN_ON` включается при `PLAYING` и снимается при `IDLE`, `onError` и `onDestroy()`, но не снимается при `Player.State.ENDED` и при зависании буфера в `BUFFERING`.
+- [x] `[Сделано]` **Экран гаснет на паузе и по окончании эфира** (`SCREEN_OFF_STALLED` / `SCREEN_OFF_PAUSED`) — `PlayerManager.kt` и `PlayerStallPolicy.kt` снимают `FLAG_KEEP_SCREEN_ON` при `IDLE`, `ENDED`, `onError`, `onDestroy()` и при зависании буфера в `BUFFERING` дольше 30 с (`screenOffWhenStalledEnabled`).
 - [ ] `[Уже есть в KCIKTV]` **Автозапуск и экран «Далее» в конце VOD** (`NO_AUTOPLAY`, `SKIP_UP_NEXT`) — в `VodManager.kt` на Kick нет автозапуска следующего VOD и карточки «Далее» (есть только автопереход в ленте клипов `ClipFeedManager.kt`).
 - [ ] `[Уже есть в KCIKTV]` **Звук в режиме «Только звук»** (`AUDIO_ONLY_UNMUTE` — автоснятие беззвучного режима при переходе в Audio-Only) — сам режим Audio-Only уже есть в `VideoSettingsDialogManager.kt` и `PipManager.kt`, можно добавить только авто-анмьют при переключении.
 - [ ] `[Уже есть в KCIKTV]` **Всегда свежий поток без кэша манифеста** (`NO_MANIFEST_CACHE`) — KCIKTV каждый раз запрашивает свежий `playback_url` канала при открытии.
 
 ### Реализуемо для Kick
-- [ ] `[Kick OK]` **Жесты яркости (слева) и громкости (справа) в полном экране** (`PLAYER_GESTURES`) — вертикальный свайп по боковым зонам (35% ширины) с оверлей-бейджем.
-- [ ] `[Kick OK]` **Жесты яркости и громкости в вертикальном полноэкранном режиме** (`PLAYER_GESTURES_VERTICAL`).
-- [ ] `[Kick OK]` **Автоперезапуск потока при длительном зависании + выбор таймаута** (`AUTO_RELOAD`, `stall_seconds`) — сейчас KCIKTV перезапускает только на `onError`, но не при вечной буферизации.
-- [ ] `[Kick OK]` **Гасить экран при зависании загрузки дольше 30 секунд (и по окончании VOD)** (`SCREEN_OFF_STALLED`).
+- [x] `[Сделано]` **Жесты яркости (слева) и громкости (справа) в полном экране** (`PLAYER_GESTURES`) — `PlayerBrightnessVolumeGesturePolicy.kt`, `PlayerGestureManager.kt`, центральный оверлей-бейдж `gestureFeedbackBadge` (`ic_brightness` / `ic_volume_on` / `ic_volume_off`, автоскрытие ~800 мс) в `activity_mobile_player.xml` и настройка `playerGesturesEnabled` в `SettingsPanelManager.kt`.
+- [x] `[Сделано]` **Жесты яркости и громкости в вертикальном полноэкранном режиме** (`PLAYER_GESTURES_VERTICAL`) — поддержка вертикальных свайпов яркости/громкости в портретном fullscreen и режиме театра (`PlayerBrightnessVolumeGesturePolicy.kt`, `PlayerGestureManager.kt`, `playerVerticalGesturesEnabled` в `SettingsPanelManager.kt`).
+- [x] `[Сделано]` **Автоперезапуск потока при длительном зависании + выбор таймаута** (`AUTO_RELOAD`, `stall_seconds`) — `PlayerStallPolicy.kt`, `PlayerManager.kt` (экспоненциальный бэкофф, лимит 4 попыток подряд, кулдаун 10 с, сброс после 15 с стабильного `PLAYING`), `AppPreferences.kt` и `SettingsPanelManager.kt` (`10 / 20 / 30 / 60` с).
+- [x] `[Сделано]` **Гасить экран при зависании загрузки дольше 30 секунд (и по окончании VOD)** (`SCREEN_OFF_STALLED`) — `PlayerStallPolicy.kt`, `PlayerManager.kt` (`screenOffWhenStalledEnabled`, дефолт вкл.), немедленное снятие `FLAG_KEEP_SCREEN_ON` при `ENDED`/`IDLE` и через 30 с в `BUFFERING`.
 - [ ] `[Kick OK]` **Режим Ambilight + кнопка в плеере** (`AMBILIGHT`) — мягкая подсветка чёрных полос вокруг видео его текущими цветами.
 - [ ] `[Kick OK]` **Отражение видео по горизонтали (зеркало)** (`MIRROR_BUTTON`) — кнопка зеркалирования картинки.
 - [ ] `[Kick OK]` **Кнопка аудиокомпрессора в плеере (Android 9+)** (`COMPRESSOR_BUTTON`, `AudioCompressor`) — выравнивание тихой речи и громких криков/алертов в одно нажатие.
-- [ ] `[Kick OK]` **Индикатор задержки (latency) прямо на оверлее плеера** (`LATENCY_LABEL`).
-- [ ] `[Kick OK]` **Процент заряда батареи на оверлее в полном экране** (`BATTERY_LABEL`).
-- [ ] `[Kick OK]` **Число активных зрителей в чате рядом со счётчиком зрителей** (`SHOW_CHATTERS_COUNT`) — в KCIKTV уже есть `ActiveChattersStore`, можно выводить в скобках.
+- [x] `[Сделано]` **Индикатор задержки (latency) прямо на оверлее плеера** (`LATENCY_LABEL`) — плашка `latencyLabel` рядом с `batteryLabel` в `activity_mobile_player.xml`, ежесекундное обновление из `player.liveLatency` в `PlaybackStatusManager.kt`, немедленный показ в `OverlayControlManager.kt` и переключатель `latencyLabelEnabled` в `SettingsPanelManager.kt`.
+- [x] `[Сделано]` **Процент заряда батареи на оверлее в полном экране** (`BATTERY_LABEL`) — `batteryLabel` в `activity_mobile_player.xml`, системный `BroadcastReceiver` (`ACTION_BATTERY_CHANGED`) в `MobilePlayerBroadcastManager.kt`, показ в fullscreen вне театрального режима (`OverlayControlManager.kt`, `FullscreenToggleManager.kt`, `SettingsPanelManager.kt`).
+- [x] `[Сделано]` **Число активных зрителей в чате рядом со счётчиком зрителей** (`SHOW_CHATTERS_COUNT`) — `ActiveChattersStore.count()`, `ViewerCountManager.kt`, `ChannelUiManager.kt`, `ChatUiManager.kt` и настройка `showChattersCountEnabled` в `SettingsPanelManager.kt` (выводится в скобках только для LIVE).
 - [ ] `[Kick OK]` **Отображение задержки потока в подсказке поля ввода чата** (`LATENCY_HINT`).
 - [ ] `[Kick OK]` **Настройка произвольного шага перемотки в VOD, уведомлении и PiP (в секундах)** (`seek_back_seconds`, `seek_forward_seconds`, `notification_seek_back_seconds`, `notification_seek_forward_seconds`, `pip_seek_back_seconds`, `pip_seek_forward_seconds` — независимый шаг `1–999` с для PiP в `PlayerSettings.java`).
-- [ ] `[Kick OK]` **Отключение мини-плеера («Свернуть» = закрыть плеер)** (`NO_MINI_PLAYER`).
-- [ ] `[Kick OK]` **Закрытие мини-плеера смахиванием за край экрана** (`MINI_PLAYER_SWIPE_CLOSE`) — в `MiniPlayerManager.kt` сейчас есть только перетаскивание и кнопка `✕`.
+- [x] `[Сделано]` **Отключение мини-плеера («Свернуть» = закрыть плеер)** (`NO_MINI_PLAYER`) — `MiniPlayerSwipePolicy.kt`, `MobilePlayerActivity.kt`, `DragToMiniPlayerManager.kt`, `ChannelProfileManager.kt`, `PipStateManager.kt` и переключатель `noMiniPlayerEnabled` в `SettingsPanelManager.kt`.
+- [x] `[Сделано]` **Закрытие мини-плеера смахиванием за край экрана** (`MINI_PLAYER_SWIPE_CLOSE`) — `MiniPlayerSwipePolicy.kt` (35% вылет за край, быстрый флинг `750 dp/s`, плавное затухание альфы), `MiniPlayerManager.kt` (`VelocityTracker` + анимация ухода) и переключатель `miniPlayerSwipeToCloseEnabled` в `SettingsPanelManager.kt`.
 - [ ] `[Kick OK]` **Кнопки перемотки назад/вперёд в окне PiP для VOD** (`PIP_SEEK`).
 - [ ] `[Kick OK]` **Кнопка «Повторить» в окне PiP по окончании VOD** (`PIP_REPLAY`, `PipReplay`) — заменяет кнопку Play/Pause в `RemoteAction` на перезапуск записи с начала.
-- [ ] `[Kick OK]` **Автоматический вход в PiP перед открытием ссылки из чата** (`CHAT_LINK_PIP`, `PipGuard.beforeBrowserLaunch`) — переводит плеер в PiP до `startActivity(ACTION_VIEW)`, чтобы внешний браузер не перекрывал стрим.
+- [x] `[Сделано]` **Автоматический вход в PiP перед открытием ссылки из чата** (`CHAT_LINK_PIP`, `PipGuard.beforeBrowserLaunch`) — `AppPreferences.chatLinkPipEnabled`, `MobilePlayerActivity.enterPiPForChatLink()`, перехват всех внешних запусков ссылок в `DialogUtils.kt` и переключатели в `SettingsPanelManager.kt` / `ChatSettingsSheetManager.kt`.
 - [ ] `[Kick OK]` **Скрытие индикатора задержки в мини-плеере** (`HIDE_MINI_LATENCY`) — скрывает бейдж задержки в свёрнутом мини-плеере, оставляя его в развёрнутом.
 - [ ] `[Kick OK]` **Панель метаданных VOD поверх верхней части чата в портрете** (`VOD_DETAILS_OVER_CHAT`, `VodMetadataPanel`) — плавное появление описания и названия VOD поверх чата без сдвига ленты.
 - [ ] `[Kick OK]` **Горизонтально прокручиваемая панель дополнительных кнопок в плеере VOD** (`VodStrip` в `ReloadHook.java`) — сохраняет кнопку поворота экрана видимой при большом числе кнопок.
-- [ ] `[Kick OK]` **Отдельная кнопка «Перезагрузить» прямо на оверлее плеера** (`RefreshSettings.button`).
+- [x] `[Сделано]` **Отдельная кнопка «Перезагрузить» прямо на оверлее плеера** (`RefreshSettings.button`) — кнопка `refreshPlayerButton` (`ic_refresh`) в `videoTopBar` (`activity_mobile_player.xml`), управление видимостью в `OverlayControlManager.kt`, перезагрузка через `refreshCurrentPlayback()` в `MobilePlayerActivity.kt` и тумблер `playerRefreshButtonEnabled` в `SettingsPanelManager.kt`.
 - [ ] `[Kick OK]` **Точные дата и время в списках VOD вместо относительных («1 нед. назад»)** (`VOD_ABSOLUTE_DATES`).
 - [ ] `[Kick OK]` **Фильтр VOD по категории/игре на странице канала** (`VOD_CATEGORY_FILTER`).
 
@@ -132,27 +132,27 @@
 - [ ] `[Уже есть в KCIKTV]` **Превью ссылок (OG-карточка и доверенные домены)** (`LinkPreviewSettings`) — `DialogUtils.kt` загружает OG-превью и предпросмотр каналов Kick в модальном окне при тапе; в ReTwitch превью рисуются инлайн прямо в чате.
 
 ### Реализуемо для Kick
-- [ ] `[Kick OK]` **Чередование фона строк чата (через одну темнее)** (`CHAT_ALTERNATING`).
-- [ ] `[Kick OK]` **Цветные `/me`-сообщения (весь текст цветом ника)** (`COLORED_ME`).
+- [x] `[Сделано]` **Чередование фона строк чата (через одну темнее)** (`CHAT_ALTERNATING`) — `ChatAdapter.kt` (`alternatingRowBackgroundEnabled`, сохранение чётности при триме/удалении/истории и оверлее), `ChatUiManager.kt`, `ChatSettingsSheetManager.kt` и `ChatSettingsDefaults`.
+- [x] `[Сделано]` **Цветные `/me`-сообщения (весь текст цветом ника)** (`COLORED_ME`) — `ChatAdapter.kt` (`coloredMeEnabled`, формат `<ник> <текст>` без `: ` в цвете ника с сохранением смещений эмоутов), `ChatUiManager.kt`, `ChatSettingsSheetManager.kt` и `ChatSettingsDefaults`.
 - [ ] `[Kick OK]` **Подсветка первого сообщения зрителя на канале** (`FIRST_MESSAGE`).
 - [ ] `[Kick OK]` **Полное отключение отрисовки чата для слабых устройств** (`CHAT_OFF`) — сейчас в KCIKTV чат ставится на паузу только в PiP (`batterySaverPauseChatInPip`).
 - [ ] `[Kick OK]` **Расширенные режимы удалённых сообщений и их фон** (`DeletedMode`: скрывать / по тапу / текст / зачёркнутый / серый + `DELETED_BACKGROUND` с выбором цвета и `deleted_bg_percent` `0–100%` через `numericSlider`).
 - [ ] `[Kick OK]` **Режим полного игнорирования `/clear` без скрытия ленты** (`PREVENT_MOD_CLEAR` — сразу оставлять сообщения и показывать строку уведомления).
 - [ ] `[Kick OK]` **Инлайн мод-логи строкой в общем чате** (`MOD_LOGS` — баны, таймауты и удаления прямо в потоке сообщений).
 - [ ] `[Kick OK]` **Окно полной ветки ответов по тапу на «В ответ ...»** (`REPLY_THREADS`).
-- [ ] `[Kick OK]` **Пункт «Копировать и отправить» в меню долгого нажатия на сообщение** (`COPY_SEND`).
-- [ ] `[Kick OK]` **Отключение тоста «Сообщение скопировано»** (`NO_COPY_TOAST`).
-- [ ] `[Kick OK]` **Открытие ссылок без окна предупреждения** (`NO_LINK_DISCLAIMER`).
+- [x] `[Сделано]` **Пункт «Копировать и отправить» в меню долгого нажатия на сообщение** (`COPY_SEND`) — `actionCopySend` в `bottom_sheet_message_actions.xml` и `MessageActionsSheetManager.kt` (доступно при авторизации, копирует текст и отправляет через `sendChatMessage(overrideMessage = ...)`).
+- [x] `[Сделано]` **Отключение тоста «Сообщение скопировано»** (`NO_COPY_TOAST`) — `AppPreferences.chatNoCopyToastEnabled`, проверки в `MessageActionsSheetManager.kt`, `ChatUiManager.kt` и `DialogUtils.kt`, переключатель в `ChatSettingsSheetManager.kt` и `SettingsPanelManager.kt`.
+- [x] `[Сделано]` **Открытие ссылок без окна предупреждения** (`NO_LINK_DISCLAIMER`) — `AppPreferences.chatNoLinkDisclaimerEnabled`, прямой переход через `DialogUtils.openLinkDirectly()` по тапу на ссылку (при сохранении долгого нажатия для шторки опций) и переключатель в `ChatSettingsSheetManager.kt` / `SettingsPanelManager.kt`.
 - [ ] `[Kick OK]` **Инлайн-превью медиа-ссылок прямо в ленте чата** (`LinkPreviewSettings`: режимы — только ссылка / скрывать / только превью / превью+ссылка; макс. ширина/высота dp; размытие до тапа `linkPreviewBlur`; увеличение по тапу `linkPreviewZoom`; загрузка через прокси).
-- [ ] `[Kick OK]` **Фильтр: скрывать сообщения ботов** (`HIDE_BOTS` — BotRix, KickBot, Nightbot, StreamElements и др.).
+- [x] `[Сделано]` **Фильтр: скрывать сообщения ботов** (`HIDE_BOTS` — BotRix, KickBot, Nightbot, StreamElements и др.) — `ChatNoiseFilterPolicy.kt`, живая фильтрация и очистка буфера/ленты в `ChatUiManager.kt`, настройки в `ChatSettingsSheetManager.kt` и `SettingsPanelManager.kt`, сброс в `ChatSettingsDefaults`.
 - [ ] `[Kick OK]` **Фильтр: скрывать объявления / выделенные анонсы** (`HIDE_ANNOUNCEMENTS`).
-- [ ] `[Kick OK]` **Фильтр: скрывать уведомления о подписках, подарках и целях подписок в чате** (`HIDE_SUB_NOTICES`, включая `CreatorGoalNotice` в ReTwitch `0.5.50-beta`).
-- [ ] `[Kick OK]` **Фильтр: скрывать сообщения о наградах за баллы канала** (`HIDE_REDEMPTIONS`).
+- [x] `[Сделано]` **Фильтр: скрывать уведомления о подписках, подарках и целях подписок в чате** (`HIDE_SUB_NOTICES`, включая `CreatorGoalNotice` в ReTwitch `0.5.50-beta`) — `ChatNoiseFilterPolicy.kt`, живая фильтрация `CELEBRATION`/`GIFT` и системных событий подписок/подарков в `ChatUiManager.kt`, `ChatEventHandler.kt`, `ChatSettingsSheetManager.kt` и `SettingsPanelManager.kt`.
+- [x] `[Сделано]` **Фильтр: скрывать сообщения о наградах за баллы канала** (`HIDE_REDEMPTIONS`) — `ChatNoiseFilterPolicy.kt`, живая фильтрация `MessageType.REWARD` в `ChatUiManager.kt`, `ChatSettingsSheetManager.kt` и `SettingsPanelManager.kt`.
 - [ ] `[Kick OK]` **Фильтр: скрывать сообщения о сериях просмотров** (`HIDE_MILESTONES`).
 - [ ] `[Kick OK]` **Скрытие цветной вертикальной полоски слева у уведомлений и наград чата** (`HIDE_NOTICE_STRIPE` — в KCIKTV соответствует `R.id.accentStripe` на карточках наград/событий в `ChatAdapter.kt`).
-- [ ] `[Kick OK]` **Фильтр: скрывать служебные сообщения чата** (`HIDE_SERVICE_MESSAGES` — подключение, смена режима).
-- [ ] `[Kick OK]` **Чёрный список слов и фраз в чате** (`ChatBlacklist.KEY_WORDS` — построчный редактор).
-- [ ] `[Kick OK]` **Чёрный список пользователей (локальный игнор-лист по логину)** (`ChatBlacklist.KEY_USERS`).
+- [x] `[Сделано]` **Фильтр: скрывать служебные сообщения чата** (`HIDE_SERVICE_MESSAGES` — подключение, смена режима) — `ChatNoiseFilterPolicy.kt`, живая фильтрация `SYSTEM`/`INFO` в `ChatUiManager.kt`, `ChatSettingsSheetManager.kt` и `SettingsPanelManager.kt`.
+- [x] `[Сделано]` **Чёрный список слов и фраз в чате** (`ChatBlacklist.KEY_WORDS` — построчный редактор) — `ChatBlacklistPolicy.kt`, кэшированная фильтрация в `ChatUiManager.kt` (live + история + reconnect), `ChatEventHandler.kt` и `VodManager.kt`, диалог редактирования в `ChatSettingsSheetManager.kt` и сброс в `ChatSettingsDefaults`.
+- [x] `[Сделано]` **Чёрный список пользователей (локальный игнор-лист по логину)** (`ChatBlacklist.KEY_USERS`) — `ChatBlacklistPolicy.kt` (точное регистронезависимое сравнение без `@`), кэшированная фильтрация в `ChatUiManager.kt`, `ChatEventHandler.kt` и `VodManager.kt`, диалог редактирования в `ChatSettingsSheetManager.kt` и сброс в `ChatSettingsDefaults`.
 - [ ] `[Kick OK]` **Формат отображения ников / логинов** (`NameFormat`: ник и логин / только ник / только логин).
 - [ ] `[Kick OK]` **Синхронизация Live-чата с задержкой видеопотока** (`CHAT_SYNC`).
 - [ ] `[Kick OK]` **Подсказки эмоутов без двоеточия и картинки эмоутов в поле ввода** (`EmoteSettings.autocompleteNoColon`, `EMOTE_INPUT_IMAGES`).
@@ -187,7 +187,7 @@
 - [ ] `[Уже есть в KCIKTV]` **Внутричатовые алерты на ответы вам** (`REPLY_ALERTS`) — уже работают через `isReplyToMe` в `ChatUiManager.kt`, `MentionsManager.kt` (бейдж, вибрация, звук, push) и `ChatAdapter.kt` (подсветка строки); отличие от ReTwitch: нет отдельного тумблера независимо от Mentions, а в `ChatAdapter.kt` сравнение ника регистрозависимое (`==`).
 
 ### Реализуемо для Kick
-- [ ] `[Kick OK]` **Свои слова-триггеры и `@ники` для подсветки + отдельный цвет для своих слов** (`highlightWords`, `wordsColorIndex`).
+- [x] `[Сделано]` **Свои слова-триггеры и `@ники` для подсветки + отдельный цвет для своих слов** (`highlightWords`, `wordsColorIndex`) — `ChatNoiseFilterPolicy.parseHighlightWords` / `matchesHighlightWords`, живая янтарная подсветка в `ChatAdapter.kt`, многострочный редактор в `ChatSettingsSheetManager.kt` и `SettingsPanelManager.kt`, сброс в `ChatSettingsDefaults`.
 - [ ] `[Kick OK]` **Выбор палитры цвета упоминаний, длительности вибрации (30–400 мс и точный ввод `1–5000` мс через `numericSlider`), мелодии и громкости (25–100%)** (`mentionColorIndex`, `mentionVibrateMs`, `SoundPicker`, `mentionSoundVolume`).
 
 ---
@@ -217,10 +217,10 @@
 
 ### Реализуемо для Kick
 - [ ] `[Kick OK]` **Управление ориентацией главной и экранов вне плеера** (`HomeOrientation`: всегда портрет / по системному автоповороту / не сбрасывать ландшафт после выхода из стрима).
-- [ ] `[Kick OK]` **Выбор стартовой вкладки при запуске приложения** (`LandingSettings.launchTab` / `launch_tab` `0..5` для выбора любой из 6 вкладок, сохраняя совместимость с `followingDefaultTab`).
+- [x] `[Сделано]` **Выбор стартовой вкладки при запуске приложения** (`LandingSettings.launchTab` / `launch_tab`) — `StartupScreenPolicy.kt`, `AppPreferences.startupScreen` (с экспортом/импортом конфига), применение при холодном старте в `MobilePlayerActivity.kt` без лишней загрузки/вспышки hero-видео на Главной и без перехвата deep-link/уведомлений (`home`, `following`, `browse`, `browse_categories`, `browse_clips`, а также `feed` при включённой вертикальной ленте) и диалог выбора «Начальный экран» в **Настройки -> Внешний вид** (`SettingsPanelManager.kt`).
 - [ ] `[Kick OK]` **Настройка порядка вкладок нижней панели навигации** (`BottomTabs`, `bottom_order` — перетаскивание за маркер `≡`, выбор позиции из меню для accessibility и кнопка сброса).
-- [ ] `[Kick OK]` **Прокрутка ленты к началу при повторном тапе по активной вкладке нижней панели** (`LIVE_TAB_TO_TOP`) — в `MobilePlayerActivity.kt` (`setupBottomNavigation()`) сейчас используется только `setOnItemSelectedListener` без `setOnItemReselectedListener`, прокрутки вверх при повторном тапе нет.
-- [ ] `[Kick OK]` **Избранные каналы** (`FAVORITE_CHANNELS`) — закреплённый раздел любимых стримеров над общим списком «В эфире».
+- [x] `[Сделано]` **Прокрутка ленты к началу при повторном тапе по активной вкладке нижней панели** (`LIVE_TAB_TO_TOP`) — `MobilePlayerActivity.scrollActiveTabToTop()` (для Главной, Обзора, Категории и Подписок) на повторном тапе `btnNavHome`/`btnNavBrowse`/`btnNavFollowing` и `setOnItemReselectedListener`, а также `BrowseManager.scrollToTop()`.
+- [x] `[Сделано]` **Избранные каналы** (`FAVORITE_CHANNELS`) — `FavoriteChannelsPolicy.kt`, `AppPreferences.favoriteChannelSlugs`, приоритетный вывод со значком `@drawable/ic_star` в `FollowingManager.kt` (`item_following_channel_card.xml`) и `OfflineChannelAdapter.kt` (`item_offline_channel.xml`), переключение из меню `⋮` профиля канала (`ChannelProfileManager.kt`, `bottom_sheet_channel_profile_options.xml`).
 - [ ] `[Kick OK]` **Компактный список каналов в «В эфире»** (`COMPACT_LIVE_TAB`: превью слева, ник и название справа).
 - [ ] `[Kick OK]` **Настройка размера превью каналов в «Отслеживаемом»** (`followingPreviewSize`: обычные / средние / крупные).
 - [ ] `[Kick OK]` **Алфавитная сортировка отслеживаемых категорий и раздельная сортировка боковой панели (планшеты)** (`SORT_FOLLOWED_CATEGORIES`, `SEPARATE_DRAWER_SORT`).
@@ -230,7 +230,7 @@
 - [ ] `[Kick OK]` **Гибкий конструктор скрытия элементов UI плеера, шторки параметров, шапки, профиля и поля ввода чата**: кнопки плеера (`HIDE_PLAYER_CAST`, `HIDE_PLAYER_SHARE`, `HIDE_PLAYER_CLIP`, `HIDE_PLAYER_FULLSCREEN`, `HIDE_PLAYER_ROTATE`, `HIDE_PLAYER_MUTE`, `HIDE_PLAYER_MINIMIZE`, `HIDE_PLAYER_SETTINGS`), кнопки подписки/отслеживания (`HIDE_FOLLOW_SUB`, `HIDE_UNFOLLOW`), предупреждение 18+ (`HIDE_MATURE_WARNING` — для режима Android TV уже добавлено через `hideMatureWarning` в `v2.6.10`), пункты шторки параметров (`HIDE_OPTIONS_QUALITY`, `HIDE_OPTIONS_VIEWING`, `HIDE_OPTIONS_SPEED`, `HIDE_OPTIONS_EXTERNAL`, `HIDE_OPTIONS_BROADCASTER`), шапка чата и карточки VOD (`ChatHeaderSetting`, `HIDE_CHAT_TITLE`, `HIDE_HEADER_BUTTONS`, `HIDE_GIFT_BUTTON`, `HIDE_VOD_CHAT_HEADER`, `HIDE_VOD_ROW_MENU`, `HIDE_VIDEO_CARD_MENU`), мини-плеер (`HIDE_MINI_CLOSE`, `HIDE_MINI_EXPAND`), скрытие поля ввода в портрете/ландшафте/оверлее и полосы ограничений чата (`HIDE_PORTRAIT_CHAT_INPUT`, `HIDE_LANDSCAPE_CHAT_INPUT`, `HIDE_ONE_CHAT_INPUT`, `HIDE_CHAT_RESTRICTIONS`, `HIDE_CHAT_SETTINGS_BUTTON`, `IDLE_INPUT_CURSOR`, `LANDSCAPE_INPUT_VISIBLE`), кнопки и полки профиля (`HIDE_PROFILE_FOLLOW`, `HIDE_PROFILE_EDIT`, `HIDE_PROFILE_SUBSCRIBE`, `HIDE_PROFILE_GIFT`, `HIDE_PROFILE_RECAPS`, `HIDE_PROFILE_FEATURED_CLIPS`, `HIDE_PROFILE_USER_CLIPS`, `HIDE_PROFILE_CATEGORIES`, `HIDE_PROFILE_STREAMERS`).
 - [ ] `[Kick OK]` **Скрытие элементов оверлея в ленте клипов (`CLIP_BUTTONS`)** — 8 переключателей (`HIDE_CLIP_AVATAR`, `HIDE_CLIP_REACTIONS`, `HIDE_CLIP_COMMENTS`, `HIDE_CLIP_SHARE`, `HIDE_CLIP_MUTE`, `HIDE_CLIP_ASPECT`, `HIDE_CLIP_MORE`, `HIDE_CLIP_FOLLOW`) для настройки оверлей-кнопок в `ClipFeedManager.kt` (`HIDE_CLIP_ASPECT` актуален только при наличии двойного формата клипа).
 - [ ] `[Kick OK]` **Мастер быстрой настройки при первом запуске** (`QuickSetup`: обновлён до 11 шагов с отдельными экранами для плеера, чата, главной и клипов и учётом текущих настроек).
-- [ ] `[Kick OK]` **Поиск, история поиска и точный числовой ввод в настройках** (`SettingsScreen` search, `SEARCH_HISTORY` / `SettingsSearchHistory` до 20 запросов, `numericSlider`, `editRange`, `goToOnLongPress` — переход по долгому тапу на результат поиска и составные запросы вроде «скрыть Cast»).
+- [x] `[Сделано]` **Поиск, история поиска и точный числовой ввод в настройках** (`SettingsScreen` search) — мгновенный регистронезависимый поиск по всем категориям настроек с ранжированием и поддержкой составных EN/RU запросов (`SettingsSearchPolicy.kt`, строка поиска в `bottom_sheet_settings_categories.xml`, индекс и переход по категориям в `SettingsPanelManager.kt`; история поиска и `numericSlider` — опционально далее).
 - [ ] `[Kick OK]` **Фоновая автозагрузка обновлений, выбор зеркала и возобновляемая докачка** (`UPDATE_AUTO_DOWNLOAD`, `ModUpdate`, `github_first`, HTTP `Range`, проверка SHA-256, `UpdateDownloadJob` + копирование версии по долгому тапу в `AboutPage`).
 - [ ] `[Kick OK]` **Проксирование видеопотоков (LIVE/VOD HLS) и WebSocket чата** (`StreamProxy`, `CHAT_PROXY` — сам чекер `ProxyHealth` уже реализован).
 - [ ] `[Kick OK]` **Блокировка баннеров/рекламы в ленте и UI-переключатель аналитики** (`BLOCK_DISPLAY_ADS` + вывод тумблера в `SettingsPanelManager.kt` для существующего `prefs.analyticsEnabled` в `AnalyticsManager.kt`).

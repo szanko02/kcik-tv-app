@@ -33,6 +33,10 @@ object KickDeepLinkParser {
     private val CHANNEL_SLUG_REGEX = Regex("^[a-zA-Z0-9_-]{2,40}$")
     private val PLAIN_SECONDS_REGEX = Regex("^\\d+$")
     private val HMS_REGEX = Regex("^(?:(\\d+)h)?(?:(\\d+)m)?(?:(\\d+)s)?$")
+    private val KICK_URL_CANDIDATE_REGEX = Regex(
+        "(?:https?://)?(?:(?:www|m)\\.)?kick\\.com/\\S+",
+        RegexOption.IGNORE_CASE
+    )
 
     private val RESERVED_FIRST_SEGMENTS = setOf(
         "login",
@@ -120,6 +124,10 @@ object KickDeepLinkParser {
         }
 
         if (segments.isEmpty()) {
+            val clipId = sanitizeClipId(queryParams["clip"])
+            if (clipId != null) {
+                return KickDeepLink.Clip(clipId = clipId, channelSlug = null)
+            }
             return KickDeepLink.Home
         }
 
@@ -198,17 +206,33 @@ object KickDeepLinkParser {
             }
 
             "clip" -> {
-                if (segments.size == 2 && segments[1].isNotBlank()) {
-                    return KickDeepLink.Clip(clipId = segments[1], channelSlug = null)
+                if (segments.size == 2) {
+                    val clipId = sanitizeClipId(segments[1])
+                    if (clipId != null) {
+                        return KickDeepLink.Clip(clipId = clipId, channelSlug = null)
+                    }
                 }
                 return fallbackOrNull()
             }
 
             "clips" -> {
                 return when {
-                    segments.size == 1 -> KickDeepLink.Browse(2)
-                    segments.size == 2 && segments[1].isNotBlank() ->
-                        KickDeepLink.Clip(clipId = segments[1], channelSlug = null)
+                    segments.size == 1 -> {
+                        val clipId = sanitizeClipId(queryParams["clip"])
+                        if (clipId != null) {
+                            KickDeepLink.Clip(clipId = clipId, channelSlug = null)
+                        } else {
+                            KickDeepLink.Browse(2)
+                        }
+                    }
+                    segments.size == 2 -> {
+                        val clipId = sanitizeClipId(segments[1])
+                        if (clipId != null) {
+                            KickDeepLink.Clip(clipId = clipId, channelSlug = null)
+                        } else {
+                            fallbackOrNull()
+                        }
+                    }
                     else -> fallbackOrNull()
                 }
             }
@@ -243,7 +267,7 @@ object KickDeepLinkParser {
         }
 
         if (segments.size == 1) {
-            val clipId = queryParams["clip"]?.trim()?.takeIf { it.isNotEmpty() }
+            val clipId = sanitizeClipId(queryParams["clip"])
             if (clipId != null) {
                 return KickDeepLink.Clip(clipId = clipId, channelSlug = channelSlug)
             }
@@ -255,8 +279,16 @@ object KickDeepLinkParser {
                 "home" -> KickDeepLink.Channel(channelSlug, KickDeepLink.ChannelTab.HOME)
                 "about" -> KickDeepLink.Channel(channelSlug, KickDeepLink.ChannelTab.ABOUT)
                 "videos" -> KickDeepLink.Channel(channelSlug, KickDeepLink.ChannelTab.VIDEOS)
+                "clip" -> {
+                    val clipId = sanitizeClipId(queryParams["clip"])
+                    if (clipId != null) {
+                        KickDeepLink.Clip(clipId = clipId, channelSlug = channelSlug)
+                    } else {
+                        fallbackOrNull()
+                    }
+                }
                 "clips" -> {
-                    val clipId = queryParams["clip"]?.trim()?.takeIf { it.isNotEmpty() }
+                    val clipId = sanitizeClipId(queryParams["clip"])
                     if (clipId != null) {
                         KickDeepLink.Clip(clipId = clipId, channelSlug = channelSlug)
                     } else {
@@ -270,9 +302,10 @@ object KickDeepLinkParser {
 
         if (segments.size == 3) {
             when (lower[1]) {
-                "clips" -> {
-                    if (segments[2].isNotBlank()) {
-                        return KickDeepLink.Clip(clipId = segments[2], channelSlug = channelSlug)
+                "clip", "clips" -> {
+                    val clipId = sanitizeClipId(segments[2])
+                    if (clipId != null) {
+                        return KickDeepLink.Clip(clipId = clipId, channelSlug = channelSlug)
                     }
                 }
                 "videos" -> {
@@ -335,6 +368,42 @@ object KickDeepLinkParser {
     private fun safeSecondsToMs(seconds: Long): Long {
         if (seconds <= 0L) return 0L
         return if (seconds > Long.MAX_VALUE / 1000L) Long.MAX_VALUE else seconds * 1000L
+    }
+
+    fun extractClipIdFromText(text: String?): String? {
+        if (text.isNullOrBlank() || !text.contains("kick.com", ignoreCase = true)) {
+            return null
+        }
+        for (match in KICK_URL_CANDIDATE_REGEX.findAll(text)) {
+            val matchStart = match.range.first
+            if (matchStart > 0) {
+                val prev = text[matchStart - 1]
+                if (prev.isLetterOrDigit() || prev == '.' || prev == '-' || prev == '_') {
+                    continue
+                }
+            }
+            val token = match.value
+                .trim()
+                .trimEnd('.', ',', '!', '?', ')', ']', '}', ';', ':', '"', '\'')
+            val candidateUrl = if (token.startsWith("http://", ignoreCase = true) ||
+                token.startsWith("https://", ignoreCase = true)
+            ) {
+                token
+            } else {
+                "https://$token"
+            }
+            val parsed = parse(candidateUrl)
+            if (parsed is KickDeepLink.Clip) {
+                return parsed.clipId
+            }
+        }
+        return null
+    }
+
+    private fun sanitizeClipId(raw: String?): String? {
+        return raw?.trim()
+            ?.trimEnd('.', ',', '!', '?', ')', ']', '}', ';', ':')
+            ?.takeIf { it.isNotEmpty() }
     }
 
     private fun isValidChannelSlug(slug: String): Boolean {

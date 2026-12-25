@@ -584,6 +584,8 @@ class VideoSettingsDialogManager(
                 holder.checkmark.visibility = if (isSelected) View.VISIBLE else View.GONE
                 holder.checkmark.imageTintList = android.content.res.ColorStateList.valueOf(rowPalette.accent)
                 holder.itemView.setOnClickListener {
+                    activity.playerManager.hasManualSessionQualitySelection = (q != null || isAudioOnlyItem)
+                    activity.playerManager.clearStartupQualityLimit()
                     when {
                         isAudioOnlyItem -> {
                             activity.playerManager.updateAudioOnlyVisual(true)

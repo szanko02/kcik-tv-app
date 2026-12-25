@@ -190,4 +190,14 @@ interface LiveStreamsApiService {
         @Path("videoId") videoId: String
     ): Response<WebChannelVideoDetailResponse>
 
+    /**
+     * Returns clip metadata and HLS playback_url from web.kick.com.
+     * Supports newer and mature clips where legacy kick.com/api/v2/clips/{clipId}/play returns 404.
+     */
+    @retrofit2.http.Headers("Accept: application/json")
+    @GET("api/v1/clips/{clipId}")
+    suspend fun getClipV1(
+        @Path("clipId") clipId: String
+    ): Response<dev.xacnio.kciktv.shared.data.model.WebClipDetailResponse>
+
 }

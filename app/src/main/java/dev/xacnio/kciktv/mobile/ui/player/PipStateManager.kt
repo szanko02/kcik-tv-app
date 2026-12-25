@@ -168,6 +168,8 @@ class PipStateManager(private val activity: MobilePlayerActivity) {
         val binding = activity.binding
 
         // Cancel any in-flight mini-player delayed tasks, overlay auto-hide, or slide-in animations
+        activity.playerGestureManager.cancelGestureFeedback()
+        activity.playerGestureManager.restoreWindowBrightness()
         activity.miniPlayerManager.cancelPendingRunnables()
         activity.mainHandler.removeCallbacks(activity.getHideOverlayRunnable())
         binding.playerScreenContainer.animate().cancel()
@@ -336,7 +338,12 @@ class PipStateManager(private val activity: MobilePlayerActivity) {
         pendingPipUiRestore = false
         if (!isCurrentlyInPipMode) {
             if (wasMiniPlayerModeBeforePip && !activity.miniPlayerManager.isMiniPlayerMode) {
-                activity.enterMiniPlayerMode()
+                if (activity.prefs.noMiniPlayerEnabled) {
+                    activity.miniPlayerManager.closeMiniPlayer()
+                    activity.handleMiniPlayerClosedCleanup()
+                } else {
+                    activity.enterMiniPlayerMode()
+                }
             }
             activity.playerStatsSheetManager.setHostSuppressed(
                 PlayerStatsOverlayPolicy.HostSuppressionReason.PIP,
@@ -495,21 +502,31 @@ class PipStateManager(private val activity: MobilePlayerActivity) {
                 )
             }
             PipTransitionPolicy.PipRestoreMode.MINI_PLAYER -> {
-                activity.miniPlayerTranslationX = 0f
-                activity.miniPlayerTranslationY = 0f
-                binding.videoContainer.translationX = 0f
-                binding.videoContainer.translationY = 0f
-                activity.miniPlayerManager.isMiniPlayerMode = false
-                activity.enterMiniPlayerMode()
-                activity.playerStatsSheetManager.setHostSuppressed(
-                    PlayerStatsOverlayPolicy.HostSuppressionReason.PIP,
-                    false
-                )
-                binding.root.postDelayed({
-                    if (activity.miniPlayerManager.isMiniPlayerMode) {
-                        activity.miniPlayerManager.refreshInteractions()
-                    }
-                }, 100)
+                if (activity.prefs.noMiniPlayerEnabled) {
+                    activity.miniPlayerManager.closeMiniPlayer()
+                    activity.handleMiniPlayerClosedCleanup()
+                    activity.playerStatsSheetManager.dismissPlayerStatsOverlay()
+                    activity.playerStatsSheetManager.setHostSuppressed(
+                        PlayerStatsOverlayPolicy.HostSuppressionReason.PIP,
+                        false
+                    )
+                } else {
+                    activity.miniPlayerTranslationX = 0f
+                    activity.miniPlayerTranslationY = 0f
+                    binding.videoContainer.translationX = 0f
+                    binding.videoContainer.translationY = 0f
+                    activity.miniPlayerManager.isMiniPlayerMode = false
+                    activity.enterMiniPlayerMode()
+                    activity.playerStatsSheetManager.setHostSuppressed(
+                        PlayerStatsOverlayPolicy.HostSuppressionReason.PIP,
+                        false
+                    )
+                    binding.root.postDelayed({
+                        if (activity.miniPlayerManager.isMiniPlayerMode) {
+                            activity.miniPlayerManager.refreshInteractions()
+                        }
+                    }, 100)
+                }
             }
             PipTransitionPolicy.PipRestoreMode.BACKGROUND_SCREEN_ONLY -> {
                 activity.playerStatsSheetManager.dismissPlayerStatsOverlay()

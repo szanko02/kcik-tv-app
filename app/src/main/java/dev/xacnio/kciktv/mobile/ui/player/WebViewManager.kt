@@ -18,6 +18,8 @@ import androidx.lifecycle.lifecycleScope
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
+import dev.xacnio.kciktv.shared.data.util.PreloadCache
+import dev.xacnio.kciktv.shared.ui.following.FavoriteChannelsPolicy
 import kotlinx.coroutines.launch
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -103,7 +105,10 @@ class WebViewManager(
     private val deepSuspendHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val deepSuspendRunnable = Runnable { deepSuspendAuthWebView() }
 
-    // Watchdogs for wake-up and viewer token fetches so UI spinners never hang indefinitely
+    // Watchdogs for wake-up and viewer token fetches so UI spinners never hang indefinitely.
+    // Keep wakeTimeoutHandler separate from kpsdkPollHandler so pollKpsdkAndExecute()
+    // clearing poll callbacks never wipes out the wake watchdog.
+    private val wakeTimeoutHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var wakeTimeoutRunnable: Runnable? = null
     private val tokenTimeoutHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var tokenTimeoutRunnable: Runnable? = null
@@ -123,7 +128,7 @@ class WebViewManager(
             clipFinalizeCallback != null
 
     private fun clearWakeTimeout() {
-        wakeTimeoutRunnable?.let { kpsdkPollHandler.removeCallbacks(it) }
+        wakeTimeoutRunnable?.let { wakeTimeoutHandler.removeCallbacks(it) }
         wakeTimeoutRunnable = null
     }
 
@@ -232,9 +237,6 @@ class WebViewManager(
                     if (url == "about:blank" && !isWakingFromDeepSuspend && isDeepSuspended) {
                         try {
                             view?.clearHistory()
-                            val clearDisk = dev.xacnio.kciktv.shared.util.AppStorageOptimizer
-                                .consumePendingWebViewCacheClear()
-                            view?.clearCache(clearDisk)
                             view?.onPause()
                         } catch (_: Exception) {}
                     }
@@ -252,18 +254,119 @@ class WebViewManager(
     }
 
     /**
-     * Reacts to app backgrounding by deep-suspending the hidden authWebView when idle.
-     * Never triggers on foreground RUNNING_LOW/RUNNING_CRITICAL so active stream/token
-     * operations on mobile networks are never interrupted.
+     * Loads KICK_TOKEN_URL into authWebView, waits for KPSDK readiness, injects AppBridge,
+     * and drains any queued wake callbacks.
+     *
+     * Uses dedicated [wakeTimeoutHandler] so [pollKpsdkAndExecute] never cancels the watchdog,
+     * and resets back to [isDeepSuspended] = true on error/timeout so the WebView never gets
+     * stuck in a zombie about:blank state.
      */
-    fun onTrimMemory(level: Int) {
-        if (isDeepSuspended || hasInFlightBridgeWork()) return
-        if (level < android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) return
-        activity.runOnUiThread {
-            if (!isDeepSuspended && !hasInFlightBridgeWork()) {
-                deepSuspendAuthWebView()
+    private fun loadAuthWebViewAndInjectBridge(suspendAfterIfIdle: Boolean) {
+        deepSuspendHandler.removeCallbacks(deepSuspendRunnable)
+        clearWakeTimeout()
+        kpsdkPollHandler.removeCallbacksAndMessages(null)
+
+        isDeepSuspended = false
+        isWakingFromDeepSuspend = true
+        isAuthWebViewSuspended = false
+        isAuthWebViewReady = false
+        isBridgeInjected = false
+
+        val webView = activity.binding.authWebView
+        if (webView.visibility != View.VISIBLE) {
+            webView.visibility = View.VISIBLE
+            webView.alpha = 0.01f
+        }
+        try { webView.onResume() } catch (_: Exception) {}
+        restoreSavedCookies()
+
+        var pageFinishedHandled = false
+        fun drainWakeCallbacks() {
+            clearWakeTimeout()
+            isWakingFromDeepSuspend = false
+            val callbacks = pendingWakeCallbacks.toList()
+            pendingWakeCallbacks.clear()
+            callbacks.forEach { it() }
+        }
+
+        // Watchdog in case kick.com stalls or drops on slow mobile data
+        val watchdog = Runnable {
+            if (!isWakingFromDeepSuspend) return@Runnable
+            Log.w(TAG, "authWebView wake watchdog timed out after ${WAKE_TIMEOUT_MS}ms")
+            pageFinishedHandled = true
+            kpsdkPollHandler.removeCallbacksAndMessages(null)
+            isDeepSuspended = true
+            isAuthWebViewReady = false
+            isBridgeInjected = false
+            drainWakeCallbacks()
+        }
+        wakeTimeoutRunnable = watchdog
+        wakeTimeoutHandler.postDelayed(watchdog, WAKE_TIMEOUT_MS)
+
+        webView.webViewClient = object : android.webkit.WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: android.webkit.WebView?,
+                request: android.webkit.WebResourceRequest?
+            ): android.webkit.WebResourceResponse? = interceptFollowRequest(request)
+
+            override fun onReceivedError(
+                view: android.webkit.WebView?,
+                request: android.webkit.WebResourceRequest?,
+                error: android.webkit.WebResourceError?
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame == true && isWakingFromDeepSuspend && !pageFinishedHandled) {
+                    Log.w(TAG, "authWebView main-frame error while loading: ${error?.description}")
+                    pageFinishedHandled = true
+                    kpsdkPollHandler.removeCallbacksAndMessages(null)
+                    isDeepSuspended = true
+                    isAuthWebViewReady = false
+                    isBridgeInjected = false
+                    drainWakeCallbacks()
+                }
+            }
+
+            override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                if (url.isNullOrEmpty() || url == "about:blank") return
+                if (pageFinishedHandled) return
+                pageFinishedHandled = true
+                Log.d(TAG, "WebView loaded: $url")
+
+                pollKpsdkAndExecute(view) {
+                    if (!isWakingFromDeepSuspend || activity.isFinishing || activity.isDestroyed) {
+                        return@pollKpsdkAndExecute
+                    }
+                    try {
+                        if (view != null) {
+                            // Wait for bridgeScript evaluation to finish before firing queued bridge calls
+                            view.evaluateJavascript(bridgeScript) {
+                                if (!isWakingFromDeepSuspend || activity.isFinishing || activity.isDestroyed) {
+                                    return@evaluateJavascript
+                                }
+                                isBridgeInjected = true
+                                isAuthWebViewReady = true
+                                Log.d(TAG, "AppBridge injected - WebView fully ready")
+                                cookieManager.flush()
+                                drainWakeCallbacks()
+                                if (suspendAfterIfIdle) {
+                                    suspendAuthWebView()
+                                }
+                            }
+                            return@pollKpsdkAndExecute
+                        }
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Failed to inject bridge", e)
+                    }
+                    isDeepSuspended = true
+                    isAuthWebViewReady = false
+                    isBridgeInjected = false
+                    cookieManager.flush()
+                    drainWakeCallbacks()
+                }
             }
         }
+        webView.loadUrl(KICK_TOKEN_URL)
     }
 
     /**
@@ -285,94 +388,8 @@ class WebViewManager(
         if (isDeepSuspended) {
             // Deep suspended — need full reload
             Log.d(TAG, "Waking from deep suspend — reloading WebView")
-            isDeepSuspended = false
-            isWakingFromDeepSuspend = true
             pendingWakeCallbacks.add(onReady)
-            isAuthWebViewSuspended = false
-            isAuthWebViewReady = false
-            isBridgeInjected = false
-
-            val webView = activity.binding.authWebView
-            if (webView.visibility != View.VISIBLE) {
-                webView.visibility = View.VISIBLE
-                webView.alpha = 0.01f
-            }
-            webView.onResume()
-            restoreSavedCookies()
-
-            var pageFinishedHandled = false
-            fun drainWakeCallbacks() {
-                clearWakeTimeout()
-                isWakingFromDeepSuspend = false
-                val callbacks = pendingWakeCallbacks.toList()
-                pendingWakeCallbacks.clear()
-                callbacks.forEach { it() }
-            }
-
-            // Watchdog in case kick.com stalls or drops on slow mobile data
-            clearWakeTimeout()
-            val watchdog = Runnable {
-                if (!isWakingFromDeepSuspend) return@Runnable
-                Log.w(TAG, "authWebView wake watchdog timed out after ${WAKE_TIMEOUT_MS}ms")
-                pageFinishedHandled = true
-                isAuthWebViewReady = true
-                drainWakeCallbacks()
-            }
-            wakeTimeoutRunnable = watchdog
-            kpsdkPollHandler.postDelayed(watchdog, WAKE_TIMEOUT_MS)
-
-            webView.webViewClient = object : android.webkit.WebViewClient() {
-                override fun shouldInterceptRequest(
-                    view: android.webkit.WebView?,
-                    request: android.webkit.WebResourceRequest?
-                ): android.webkit.WebResourceResponse? = interceptFollowRequest(request)
-
-                override fun onReceivedError(
-                    view: android.webkit.WebView?,
-                    request: android.webkit.WebResourceRequest?,
-                    error: android.webkit.WebResourceError?
-                ) {
-                    super.onReceivedError(view, request, error)
-                    if (request?.isForMainFrame == true && isWakingFromDeepSuspend && !pageFinishedHandled) {
-                        Log.w(TAG, "authWebView main-frame error while waking: ${error?.description}")
-                        pageFinishedHandled = true
-                        isAuthWebViewReady = false
-                        isDeepSuspended = true
-                        drainWakeCallbacks()
-                    }
-                }
-
-                override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
-                    super.onPageFinished(view, url)
-                    if (url.isNullOrEmpty() || url == "about:blank") return
-                    if (pageFinishedHandled) return
-                    pageFinishedHandled = true
-                    Log.d(TAG, "WebView reloaded after deep suspend: $url")
-
-                    pollKpsdkAndExecute(view) {
-                        if (!isWakingFromDeepSuspend) return@pollKpsdkAndExecute
-                        try {
-                            if (view != null) {
-                                // Wait for bridgeScript evaluation to finish before firing queued bridge calls
-                                view.evaluateJavascript(bridgeScript) {
-                                    isBridgeInjected = true
-                                    isAuthWebViewReady = true
-                                    Log.d(TAG, "AppBridge re-injected after deep suspend")
-                                    cookieManager.flush()
-                                    drainWakeCallbacks()
-                                }
-                                return@pollKpsdkAndExecute
-                            }
-                        } catch (e: Exception) {
-                            Log.e(TAG, "Failed to re-inject bridge", e)
-                        }
-                        isAuthWebViewReady = true
-                        cookieManager.flush()
-                        drainWakeCallbacks()
-                    }
-                }
-            }
-            webView.loadUrl(KICK_TOKEN_URL)
+            loadAuthWebViewAndInjectBridge(suspendAfterIfIdle = false)
             return
         }
 
@@ -571,17 +588,8 @@ class WebViewManager(
             }
         }, "AndroidBridge")
 
-        // Stay lazy / deep-suspended on cold startup so we don't spawn a ~300MB Chromium
-        // renderer on Home before any bridge operation (token/follow/history/clip) is needed.
-        // ensureAuthWebViewReady() wakes and loads KICK_TOKEN_URL on demand.
-        isDeepSuspended = true
-        isAuthWebViewSuspended = true
-        isAuthWebViewReady = false
-        isBridgeInjected = false
-        try {
-            webView.onPause()
-        } catch (_: Exception) {}
-        Log.d(TAG, "authWebView configured lazily (deferred load until first bridge use)")
+        // Load KICK_TOKEN_URL eagerly to initialize KPSDK + AppBridge, then light-suspend when idle
+        loadAuthWebViewAndInjectBridge(suspendAfterIfIdle = true)
     }
 
     /**
@@ -756,8 +764,14 @@ class WebViewManager(
         @android.webkit.JavascriptInterface
         fun onFollowSuccess(isFollow: Boolean) {
             activity.runOnUiThread {
+                val slug = activity.currentChannel?.slug
                 activity.currentIsFollowing = isFollow
-                activity.updateFollowButtonState()
+                if (!slug.isNullOrBlank()) {
+                    activity.infoPanelManager.updateFollowButtonState(
+                        channelSlug = slug,
+                        isFollowing = isFollow
+                    )
+                }
                 val msg = if (isFollow) activity.getString(R.string.followed) else activity.getString(R.string.unfollowed)
                 Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
             }
@@ -840,6 +854,10 @@ class WebViewManager(
                     currentCallback(Result.failure(IllegalStateException("Activity is finishing or destroyed")))
                     return@ensureAuthWebViewReady
                 }
+                if (isDeepSuspended) {
+                    currentCallback(Result.failure(IllegalStateException("Auth WebView failed to load")))
+                    return@ensureAuthWebViewReady
+                }
                 restoreSavedCookies()
                 try {
                     val quotedUrl = jsQuote(url)
@@ -889,6 +907,11 @@ class WebViewManager(
         onSuccess: ((Boolean) -> Unit)? = null, 
         onError: ((String) -> Unit)? = null
     ) {
+        val requestOwnerKey = if (prefs.isLoggedIn && !token.isBlank()) {
+            PreloadCache.accountOwnerKey(prefs.userId, prefs.username, token)
+        } else {
+            null
+        }
         activity.runOnUiThread {
             ensureAuthWebViewReady {
                 // Ensure all saved cookies are restored so KPSDK has the complete session state
@@ -904,7 +927,7 @@ class WebViewManager(
                 followResultCallback = { json ->
                     activity.runOnUiThread {
                         followResultCallback = null
-                        handleFollowResult(json, isFollow, slug, token, onSuccess, onError)
+                        handleFollowResult(json, isFollow, slug, token, requestOwnerKey, onSuccess, onError)
                     }
                 }
 
@@ -969,6 +992,7 @@ class WebViewManager(
      */
     private fun handleFollowResult(
         json: String, isFollow: Boolean, slug: String, token: String,
+        requestOwnerKey: String?,
         onSuccess: ((Boolean) -> Unit)?, onError: ((String) -> Unit)?
     ) {
         try {
@@ -980,37 +1004,96 @@ class WebViewManager(
             Log.d(TAG, "Follow result: ok=$success, code=$code, body=$body")
 
             val isCustomCallback = onSuccess != null || onError != null
+            val currentOwnerKey = if (prefs.isLoggedIn && !prefs.authToken.isNullOrBlank()) {
+                PreloadCache.accountOwnerKey(prefs.userId, prefs.username, prefs.authToken)
+            } else {
+                null
+            }
+            val sameAccount = prefs.isLoggedIn &&
+                prefs.authToken == token &&
+                !requestOwnerKey.isNullOrBlank() &&
+                requestOwnerKey == currentOwnerKey
 
             if (success) {
-                activity.currentIsFollowing = isFollow
-                activity.chatStateManager.isFollowingCurrentChannel = isFollow
+                if (sameAccount) {
+                    val isCurrentPlayingChannel = activity.currentChannel?.slug.equals(slug, ignoreCase = true)
+                    if (isCurrentPlayingChannel) {
+                        activity.currentIsFollowing = isFollow
+                        activity.chatStateManager.isFollowingCurrentChannel = isFollow
+                    }
+                    if (!isFollow) {
+                        if (FavoriteChannelsPolicy.isFavorite(prefs.favoriteChannelSlugs, slug)) {
+                            prefs.favoriteChannelSlugs = FavoriteChannelsPolicy.toggleFavorite(
+                                prefs.favoriteChannelSlugs,
+                                slug
+                            )
+                            activity.followingManager.refreshFavoriteOrdering()
+                        }
+                        activity.followingManager.onChannelUnfollowed(slug, requestOwnerKey)
+                    } else {
+                        activity.followingManager.onChannelFollowed(slug, requestOwnerKey)
+                    }
 
-                if (isCustomCallback) {
+                    if (isCustomCallback) {
+                        onSuccess?.invoke(isFollow)
+                        activity.channelProfileManager.updateChannelProfileFollowButton(
+                            isFollowing = isFollow,
+                            channelSlug = slug,
+                            ownerKey = requestOwnerKey
+                        )
+                    } else {
+                        if (isCurrentPlayingChannel) {
+                            activity.infoPanelManager.updateFollowButtonState(
+                                channelSlug = slug,
+                                isFollowing = isFollow,
+                                ownerKey = requestOwnerKey
+                            )
+                        }
+                        Toast.makeText(activity, if (isFollow) activity.getString(R.string.followed) else activity.getString(R.string.unfollowed), Toast.LENGTH_SHORT).show()
+                        activity.channelProfileManager.updateChannelProfileFollowButton(
+                            isFollowing = isFollow,
+                            channelSlug = slug,
+                            ownerKey = requestOwnerKey
+                        )
+                    }
+                } else if (isCustomCallback) {
                     onSuccess?.invoke(isFollow)
-                    activity.channelProfileManager.updateChannelProfileFollowButton(activity.currentIsFollowing)
                 } else {
-                    activity.updateFollowButtonState()
-                    Toast.makeText(activity, if (isFollow) activity.getString(R.string.followed) else activity.getString(R.string.unfollowed), Toast.LENGTH_SHORT).show()
-                    activity.channelProfileManager.updateChannelProfileFollowButton(activity.currentIsFollowing)
+                    activity.channelProfileManager.restoreChannelProfileFollowButton(
+                        channelSlug = slug,
+                        ownerKey = requestOwnerKey
+                    )
                 }
 
                 suspendAuthWebView()
 
-                // Fetch updated user info from API to get real followingSince
-                activity.lifecycleScope.launch {
-                    activity.repository.getChannelUserMe(slug, token).onSuccess { me ->
-                        activity.chatStateManager.isFollowingCurrentChannel = me.isFollowing == true
-                        activity.chatStateManager.followingSince = me.followingSince
-                        if (!isCustomCallback) {
-                            activity.runOnUiThread {
-                                activity.updateChatroomHint(activity.currentChatroom)
+                if (sameAccount) {
+                    // Fetch updated user info from API to get real followingSince
+                    activity.lifecycleScope.launch {
+                        activity.repository.getChannelUserMe(slug, token).onSuccess { me ->
+                            if (prefs.authToken != token ||
+                                !activity.currentChannel?.slug.equals(slug, ignoreCase = true)
+                            ) {
+                                return@onSuccess
                             }
-                        }
-                    }.onFailure {
-                        if (!isFollow) activity.chatStateManager.followingSince = null
-                        if (!isCustomCallback) {
-                            activity.runOnUiThread {
-                                activity.updateChatroomHint(activity.currentChatroom)
+                            activity.chatStateManager.isFollowingCurrentChannel = me.isFollowing == true
+                            activity.chatStateManager.followingSince = me.followingSince
+                            if (!isCustomCallback) {
+                                activity.runOnUiThread {
+                                    activity.updateChatroomHint(activity.currentChatroom)
+                                }
+                            }
+                        }.onFailure {
+                            if (prefs.authToken != token ||
+                                !activity.currentChannel?.slug.equals(slug, ignoreCase = true)
+                            ) {
+                                return@onFailure
+                            }
+                            if (!isFollow) activity.chatStateManager.followingSince = null
+                            if (!isCustomCallback) {
+                                activity.runOnUiThread {
+                                    activity.updateChatroomHint(activity.currentChatroom)
+                                }
                             }
                         }
                     }
@@ -1025,7 +1108,10 @@ class WebViewManager(
                         activity.getString(R.string.operation_failed_code, code)
                     }
                     Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
-                    activity.channelProfileManager.updateChannelProfileFollowButton(activity.currentIsFollowing)
+                    activity.channelProfileManager.restoreChannelProfileFollowButton(
+                        channelSlug = slug,
+                        ownerKey = requestOwnerKey
+                    )
                 }
                 suspendAuthWebView()
             }
@@ -1034,7 +1120,10 @@ class WebViewManager(
             val isCustomCallback = onSuccess != null || onError != null
             if (!isCustomCallback) {
                 Toast.makeText(activity, activity.getString(R.string.error_format, e.message), Toast.LENGTH_SHORT).show()
-                activity.channelProfileManager.updateChannelProfileFollowButton(activity.currentIsFollowing)
+                activity.channelProfileManager.restoreChannelProfileFollowButton(
+                    channelSlug = slug,
+                    ownerKey = requestOwnerKey
+                )
             } else {
                 onError?.invoke(e.message ?: "Unknown Error")
             }
@@ -1163,7 +1252,7 @@ class WebViewManager(
                 }
 
                 ensureAuthWebViewReady {
-                    if (activity.isFinishing || activity.isDestroyed) {
+                    if (activity.isFinishing || activity.isDestroyed || isDeepSuspended) {
                         completeOnce(null)
                         return@ensureAuthWebViewReady
                     }
@@ -1421,7 +1510,9 @@ class WebViewManager(
         viewerSocketGeneration++
         deepSuspendHandler.removeCallbacksAndMessages(null)
         clearWakeTimeout()
+        wakeTimeoutHandler.removeCallbacksAndMessages(null)
         clearTokenTimeout()
+        tokenTimeoutHandler.removeCallbacksAndMessages(null)
         kpsdkPollHandler.removeCallbacksAndMessages(null)
         isWakingFromDeepSuspend = false
         pendingWakeCallbacks.clear()

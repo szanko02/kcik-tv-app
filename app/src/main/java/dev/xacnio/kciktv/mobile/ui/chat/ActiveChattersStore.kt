@@ -34,6 +34,9 @@ class ActiveChattersStore {
     }
 
     @Synchronized
+    fun count(): Int = entries.size
+
+    @Synchronized
     fun clear() {
         entries.clear()
         countedMessageIds.clear()

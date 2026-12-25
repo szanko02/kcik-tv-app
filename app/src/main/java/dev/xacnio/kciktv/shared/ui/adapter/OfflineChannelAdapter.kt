@@ -20,6 +20,7 @@ import com.bumptech.glide.Glide
 import com.bumptech.glide.load.resource.bitmap.CircleCrop
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.model.ChannelItem
+import dev.xacnio.kciktv.shared.ui.following.FavoriteChannelsPolicy
 
 class OfflineChannelAdapter(
     private val onChannelClick: (ChannelItem) -> Unit,
@@ -29,9 +30,17 @@ class OfflineChannelAdapter(
 ) : RecyclerView.Adapter<OfflineChannelAdapter.ViewHolder>() {
 
     private var items: List<ChannelItem> = ArrayList()
+    private var favoriteSlugs: Set<String> = emptySet()
 
     fun updateThemeColor(color: Int) {
         themeColor = color
+        notifyDataSetChanged()
+    }
+
+    fun updateFavorites(slugs: Set<String>) {
+        val normalized = FavoriteChannelsPolicy.normalizeSet(slugs)
+        if (favoriteSlugs == normalized) return
+        favoriteSlugs = normalized
         notifyDataSetChanged()
     }
     
@@ -67,7 +76,7 @@ class OfflineChannelAdapter(
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
         val channel = items[position]
-        holder.bind(channel, themeColor)
+        holder.bind(channel, themeColor, FavoriteChannelsPolicy.isFavorite(favoriteSlugs, channel.slug))
         holder.itemView.setOnClickListener {
             onChannelClick(channel)
         }
@@ -87,11 +96,13 @@ class OfflineChannelAdapter(
 
     class ViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
         val username: TextView = itemView.findViewById(R.id.offlineChannelUsername)
+        val favoriteStar: ImageView? = itemView.findViewById(R.id.offlineChannelFavoriteStar)
         val profilePic: ImageView = itemView.findViewById(R.id.offlineChannelProfilePic)
         val heartIcon: ImageView = itemView.findViewById(R.id.offlineChannelHeartIcon)
 
-        fun bind(channel: ChannelItem, themeColor: Int) {
+        fun bind(channel: ChannelItem, themeColor: Int, isFavorite: Boolean = false) {
             username.text = channel.username
+            favoriteStar?.visibility = if (isFavorite) View.VISIBLE else View.GONE
 
             // Load Profile Picture.
             // Avatar slot is fixed 56dp (~168 px @ 3x). Without an .override() hint Glide

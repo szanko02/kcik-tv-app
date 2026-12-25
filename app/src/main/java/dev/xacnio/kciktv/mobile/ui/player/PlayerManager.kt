@@ -18,9 +18,8 @@ import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
-import android.view.Surface
-import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -36,12 +35,205 @@ import java.nio.ByteBuffer
 import dev.xacnio.kciktv.shared.data.model.ChannelItem
 import androidx.core.net.toUri
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import com.bumptech.glide.Glide
 import dev.xacnio.kciktv.shared.data.repository.ChannelRepository
 import androidx.lifecycle.LifecycleCoroutineScope
 import dev.xacnio.kciktv.mobile.BlerpBottomSheetFragment
 import android.net.Uri
+
+/**
+ * Pure-Kotlin guards deciding whether an async reload result or playback start is permitted
+ * given current lifecycle, PiP, background-audio, sleep-timer, and explicit pause/stop state.
+ */
+internal object PlaybackAutoReloadPolicy {
+
+    fun canStartPlaybackNow(
+        isFinishingOrDestroyed: Boolean,
+        isPausedBySleepTimer: Boolean,
+        isClosingAppForSleepTimer: Boolean,
+        isPlaybackStoppedByHost: Boolean,
+        isUserPaused: Boolean,
+        isActivityStarted: Boolean,
+        isInPipMode: Boolean,
+        isBackgroundAudioPermitted: Boolean
+    ): Boolean {
+        if (isFinishingOrDestroyed) return false
+        if (isPausedBySleepTimer || isClosingAppForSleepTimer) return false
+        if (isPlaybackStoppedByHost || isUserPaused) return false
+        return isActivityStarted || isInPipMode || isBackgroundAudioPermitted
+    }
+
+    fun canApplyAsyncReload(
+        isAutoReloadSessionValid: Boolean,
+        isFinishingOrDestroyed: Boolean,
+        isPausedBySleepTimer: Boolean,
+        isClosingAppForSleepTimer: Boolean,
+        isPlaybackStoppedByHost: Boolean,
+        isUserPaused: Boolean,
+        isActivityStarted: Boolean,
+        isInPipMode: Boolean,
+        isBackgroundAudioPermitted: Boolean
+    ): Boolean {
+        if (!isAutoReloadSessionValid) return false
+        return canStartPlaybackNow(
+            isFinishingOrDestroyed = isFinishingOrDestroyed,
+            isPausedBySleepTimer = isPausedBySleepTimer,
+            isClosingAppForSleepTimer = isClosingAppForSleepTimer,
+            isPlaybackStoppedByHost = isPlaybackStoppedByHost,
+            isUserPaused = isUserPaused,
+            isActivityStarted = isActivityStarted,
+            isInPipMode = isInPipMode,
+            isBackgroundAudioPermitted = isBackgroundAudioPermitted
+        )
+    }
+
+    fun shouldAutoResumeOnActivityResume(
+        isPlayerVisible: Boolean,
+        hasStreamUrl: Boolean,
+        isPausedBySleepTimer: Boolean,
+        isClosingAppForSleepTimer: Boolean,
+        isUserPaused: Boolean,
+        isPausedByLifecycleStop: Boolean
+    ): Boolean {
+        if (!isPlayerVisible || !hasStreamUrl) return false
+        if (isPausedBySleepTimer || isClosingAppForSleepTimer) return false
+        if (isUserPaused) return false
+        return isPausedByLifecycleStop
+    }
+}
+
+/**
+ * Single shared pause/stop/auto-reload state used by on-screen controls, MediaSession,
+ * PiP controls, notification controls, and Activity lifecycle transitions.
+ */
+internal class PlaybackControlState {
+    @Volatile
+    var isUserPaused: Boolean = false
+        private set
+
+    @Volatile
+    var isPlaybackStoppedByHost: Boolean = false
+
+    @Volatile
+    var isPausedByLifecycleStop: Boolean = false
+        private set
+
+    @Volatile
+    var autoReloadSessionId: Long = 0L
+        private set
+
+    @Synchronized
+    fun beginAutoReloadSession(): Long {
+        autoReloadSessionId++
+        return autoReloadSessionId
+    }
+
+    @Synchronized
+    fun invalidateAutoReloadSession(): Long {
+        autoReloadSessionId++
+        return autoReloadSessionId
+    }
+
+    fun isAutoReloadSessionValid(token: Long?): Boolean =
+        token != null && token == autoReloadSessionId
+
+    @Synchronized
+    fun setUserPaused(paused: Boolean) {
+        isUserPaused = paused
+        if (paused) {
+            autoReloadSessionId++
+        } else {
+            isPlaybackStoppedByHost = false
+            isPausedByLifecycleStop = false
+        }
+    }
+
+    @Synchronized
+    fun onExplicitPlaybackStarted() {
+        isUserPaused = false
+        isPlaybackStoppedByHost = false
+        isPausedByLifecycleStop = false
+    }
+
+    @Synchronized
+    fun onActivityStopped(
+        keepPlayingInBackground: Boolean,
+        isFinishingOrPipClosed: Boolean
+    ) {
+        if (keepPlayingInBackground && !isUserPaused && !isFinishingOrPipClosed) {
+            isPlaybackStoppedByHost = false
+            isPausedByLifecycleStop = false
+        } else {
+            isPlaybackStoppedByHost = true
+            isPausedByLifecycleStop = !isFinishingOrPipClosed && !isUserPaused
+            autoReloadSessionId++
+        }
+    }
+
+    @Synchronized
+    fun onActivityResumed() {
+        isPlaybackStoppedByHost = false
+    }
+
+    @Synchronized
+    fun consumeLifecycleStopResume() {
+        isPausedByLifecycleStop = false
+    }
+
+    fun shouldAutoResumeOnResume(
+        isPlayerVisible: Boolean,
+        hasStreamUrl: Boolean,
+        isPausedBySleepTimer: Boolean,
+        isClosingAppForSleepTimer: Boolean
+    ): Boolean = PlaybackAutoReloadPolicy.shouldAutoResumeOnActivityResume(
+        isPlayerVisible = isPlayerVisible,
+        hasStreamUrl = hasStreamUrl,
+        isPausedBySleepTimer = isPausedBySleepTimer,
+        isClosingAppForSleepTimer = isClosingAppForSleepTimer,
+        isUserPaused = isUserPaused,
+        isPausedByLifecycleStop = isPausedByLifecycleStop
+    )
+
+    fun canStartPlaybackNow(
+        isFinishingOrDestroyed: Boolean,
+        isPausedBySleepTimer: Boolean,
+        isClosingAppForSleepTimer: Boolean,
+        isActivityStarted: Boolean,
+        isInPipMode: Boolean,
+        isBackgroundAudioPermitted: Boolean
+    ): Boolean = PlaybackAutoReloadPolicy.canStartPlaybackNow(
+        isFinishingOrDestroyed = isFinishingOrDestroyed,
+        isPausedBySleepTimer = isPausedBySleepTimer,
+        isClosingAppForSleepTimer = isClosingAppForSleepTimer,
+        isPlaybackStoppedByHost = isPlaybackStoppedByHost,
+        isUserPaused = isUserPaused,
+        isActivityStarted = isActivityStarted,
+        isInPipMode = isInPipMode,
+        isBackgroundAudioPermitted = isBackgroundAudioPermitted
+    )
+
+    fun canApplyAsyncReload(
+        token: Long?,
+        isFinishingOrDestroyed: Boolean,
+        isPausedBySleepTimer: Boolean,
+        isClosingAppForSleepTimer: Boolean,
+        isActivityStarted: Boolean,
+        isInPipMode: Boolean,
+        isBackgroundAudioPermitted: Boolean
+    ): Boolean = PlaybackAutoReloadPolicy.canApplyAsyncReload(
+        isAutoReloadSessionValid = isAutoReloadSessionValid(token),
+        isFinishingOrDestroyed = isFinishingOrDestroyed,
+        isPausedBySleepTimer = isPausedBySleepTimer,
+        isClosingAppForSleepTimer = isClosingAppForSleepTimer,
+        isPlaybackStoppedByHost = isPlaybackStoppedByHost,
+        isUserPaused = isUserPaused,
+        isActivityStarted = isActivityStarted,
+        isInPipMode = isInPipMode,
+        isBackgroundAudioPermitted = isBackgroundAudioPermitted
+    )
+}
 
 class PlayerManager(
     private val activity: MobilePlayerActivity,
@@ -57,7 +249,6 @@ class PlayerManager(
     var manualMaxQuality: Quality? = null
     var userSelectedQualityLimit: Quality? = null
     var forcedQualityLimit: String? = null
-    var shouldSeekToLiveEdge = false
     var externalListener: Player.Listener? = null
     // Audio Processing - Only EQ works with IVS Player
     private var audioProcessor: DynamicsProcessing? = null
@@ -65,12 +256,250 @@ class PlayerManager(
     
     // Track loading operations so they can be cancelled
     private var loadStreamJob: Job? = null
+    private var isLoadStreamJobAutoReload: Boolean = false
 
     // True from resetPlayer() until PLAYING. Re-attaching the listener replays a stale IDLE from
     // the pause() just before it — this guard stops that from clearing the loading cover early.
     private var isLoadingNewChannel = false
 
+    // Auto-reload & screen-off-on-stall settings (wired from AppPreferences in MobilePlayerActivity).
+    var autoReloadOnStallEnabled: Boolean = false
+    var stallTimeoutSeconds: Int = PlayerStallPolicy.DEFAULT_STALL_TIMEOUT_SEC
+    var screenOffWhenStalledEnabled: Boolean = true
+    var onAutoReloadRequested: ((reloadToken: Long) -> Unit)? = null
+
+    private var bufferingStartedElapsedMs: Long? = null
+    private var consecutiveAutoReloads: Int = 0
+    private var lastAutoReloadElapsedMs: Long? = null
+    // Monotonic playback session generation incremented on every player reset / content switch.
+    var playbackSessionId: Long = 0L
+        private set
+    private val initialLiveLoad = InitialPlaybackLoadTracker<String>()
+    private var stallReloadRunnable: Runnable? = null
+    private var screenOffStallRunnable: Runnable? = null
+    private var stablePlaybackResetRunnable: Runnable? = null
+
     private var bufferingSpinnerAnimator: ObjectAnimator? = null
+
+    fun advancePlaybackSession(): Long {
+        activity.cancelPendingPlaybackRecovery()
+        initialLiveLoad.clear()
+        playbackSessionId++
+        return playbackSessionId
+    }
+
+    /** Consume a deferred first load once, only for the stream the user still has open. */
+    fun resumeDeferredLiveLoad(): Boolean {
+        val pending = initialLiveLoad.consumeForResume(
+            currentMode = activity.vodManager.currentPlaybackMode,
+            currentSourceId = activity.currentChannel?.slug,
+            currentPlaybackSessionId = playbackSessionId,
+            canStartPlaybackNow = ivsPlayer != null && canStartPlaybackNow()
+        ) ?: return false
+        applyLiveUrl(pending.payload)
+        return true
+    }
+
+    private fun applyLiveUrl(url: String) {
+        val player = ivsPlayer ?: return
+        try {
+            activity.currentStreamUrl = url
+            player.load(url.toUri())
+            if (canStartPlaybackNow()) player.play()
+        } catch (e: Exception) {
+            activity.currentStreamUrl = null
+            Log.e(TAG, "Failed to load live stream", e)
+            activity.showError(activity.getString(R.string.error_occurred))
+        }
+    }
+
+    fun beginAutoReloadSession(): Long =
+        activity.playbackControlState.beginAutoReloadSession()
+
+    fun isAutoReloadSessionValid(token: Long?): Boolean =
+        activity.playbackControlState.isAutoReloadSessionValid(token)
+
+    fun setUserPaused(paused: Boolean) {
+        activity.setUserPaused(paused)
+    }
+
+    fun canStartPlaybackNow(): Boolean = activity.playbackControlState.canStartPlaybackNow(
+        isFinishingOrDestroyed = activity.isFinishing || activity.isDestroyed,
+        isPausedBySleepTimer = activity.sleepTimerManager.isPausedBySleepTimer,
+        isClosingAppForSleepTimer = activity.sleepTimerManager.isClosingAppForSleepTimer,
+        isActivityStarted = activity.isActivityStartedForPlayback(),
+        isInPipMode = activity.isCurrentlyInPipMode(),
+        isBackgroundAudioPermitted = activity.isBackgroundAudioPermittedNow()
+    )
+
+    fun canApplyAsyncReload(token: Long?): Boolean = activity.playbackControlState.canApplyAsyncReload(
+        token = token,
+        isFinishingOrDestroyed = activity.isFinishing || activity.isDestroyed,
+        isPausedBySleepTimer = activity.sleepTimerManager.isPausedBySleepTimer,
+        isClosingAppForSleepTimer = activity.sleepTimerManager.isClosingAppForSleepTimer,
+        isActivityStarted = activity.isActivityStartedForPlayback(),
+        isInPipMode = activity.isCurrentlyInPipMode(),
+        isBackgroundAudioPermitted = activity.isBackgroundAudioPermittedNow()
+    )
+
+    fun onStallSettingsChanged() {
+        if (ivsPlayer?.state == Player.State.BUFFERING) {
+            scheduleStallWatchdog()
+        } else {
+            cancelStallWatchdogRunnablesOnly()
+        }
+    }
+
+    fun resetStallState() {
+        cancelStablePlaybackReset()
+        cancelStallWatchdog()
+        resetAutoReloadBackoff()
+        activity.playbackControlState.invalidateAutoReloadSession()
+    }
+
+    fun cancelPendingAutoReloads() {
+        cancelStallWatchdogs(invalidateAutoReload = true)
+    }
+
+    fun cancelStallWatchdogs(invalidateAutoReload: Boolean = true) {
+        cancelStablePlaybackReset()
+        cancelStallWatchdog()
+        if (invalidateAutoReload) {
+            activity.playbackControlState.invalidateAutoReloadSession()
+            activity.cancelPendingPlaybackRecovery()
+            if (isLoadStreamJobAutoReload) {
+                loadStreamJob?.cancel()
+                loadStreamJob = null
+                isLoadStreamJobAutoReload = false
+            }
+            activity.cancelAutoReloadVodLoadIfInitialized()
+        }
+    }
+
+    private fun resetAutoReloadBackoff() {
+        consecutiveAutoReloads = 0
+        lastAutoReloadElapsedMs = null
+    }
+
+    private fun cancelStallWatchdogRunnablesOnly() {
+        stallReloadRunnable?.let { mainHandler.removeCallbacks(it) }
+        stallReloadRunnable = null
+        screenOffStallRunnable?.let { mainHandler.removeCallbacks(it) }
+        screenOffStallRunnable = null
+    }
+
+    private fun cancelStallWatchdog() {
+        cancelStallWatchdogRunnablesOnly()
+        bufferingStartedElapsedMs = null
+    }
+
+    private fun cancelStablePlaybackReset() {
+        stablePlaybackResetRunnable?.let { mainHandler.removeCallbacks(it) }
+        stablePlaybackResetRunnable = null
+    }
+
+    private fun scheduleStablePlaybackReset() {
+        cancelStablePlaybackReset()
+        if (consecutiveAutoReloads == 0 && lastAutoReloadElapsedMs == null) return
+        val playingSinceMs = SystemClock.elapsedRealtime()
+        val runnable = Runnable {
+            stablePlaybackResetRunnable = null
+            if (activity.isFinishing || activity.isDestroyed) return@Runnable
+            val policyState = toPolicyState(ivsPlayer?.state) ?: return@Runnable
+            val playingDurationMs = (SystemClock.elapsedRealtime() - playingSinceMs).coerceAtLeast(0L)
+            if (PlayerStallPolicy.shouldResetReloadBackoff(policyState, playingDurationMs)) {
+                resetAutoReloadBackoff()
+            }
+        }
+        stablePlaybackResetRunnable = runnable
+        mainHandler.postDelayed(runnable, PlayerStallPolicy.STABLE_PLAYBACK_RESET_MS)
+    }
+
+    private fun scheduleStallWatchdog() {
+        cancelStallWatchdogRunnablesOnly()
+        val now = SystemClock.elapsedRealtime()
+        val started = bufferingStartedElapsedMs ?: now.also { bufferingStartedElapsedMs = it }
+        val stalledMs = (now - started).coerceAtLeast(0L)
+
+        PlayerStallPolicy.remainingMsUntilScreenOff(
+            state = PlayerStallPolicy.PlaybackState.BUFFERING,
+            stalledDurationMs = stalledMs,
+            screenOffWhenStalledEnabled = screenOffWhenStalledEnabled
+        )?.let { remainingMs ->
+            val runnable = Runnable {
+                screenOffStallRunnable = null
+                if (activity.isFinishing || activity.isDestroyed) return@Runnable
+                val currentStarted = bufferingStartedElapsedMs ?: return@Runnable
+                val elapsed = (SystemClock.elapsedRealtime() - currentStarted).coerceAtLeast(0L)
+                val policyState = toPolicyState(ivsPlayer?.state) ?: return@Runnable
+                if (PlayerStallPolicy.shouldClearKeepScreenOn(policyState, elapsed, screenOffWhenStalledEnabled)) {
+                    Log.d(TAG, "Clearing FLAG_KEEP_SCREEN_ON after stall (${elapsed}ms, state=$policyState)")
+                    activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
+            screenOffStallRunnable = runnable
+            mainHandler.postDelayed(runnable, remainingMs)
+        }
+
+        val decision = PlayerStallPolicy.evaluateAutoReload(
+            autoReloadEnabled = autoReloadOnStallEnabled,
+            state = PlayerStallPolicy.PlaybackState.BUFFERING,
+            stallTimeoutSec = stallTimeoutSeconds,
+            consecutiveReloads = consecutiveAutoReloads,
+            lastReloadElapsedMs = lastAutoReloadElapsedMs,
+            nowElapsedMs = now,
+            isPausedBySleepTimer = activity.sleepTimerManager.isPausedBySleepTimer,
+            isErrorStateActive = activity.isErrorStateActive
+        )
+        if (decision.shouldReload) {
+            val backoffMs = PlayerStallPolicy.computeReloadDelayMs(stallTimeoutSeconds, consecutiveAutoReloads)
+            val remainingCooldownMs = PlayerStallPolicy.computeRemainingCooldownMs(lastAutoReloadElapsedMs, now)
+            val effectiveDelayMs = if (backoffMs != null) {
+                maxOf((backoffMs - stalledMs).coerceAtLeast(0L), remainingCooldownMs)
+            } else {
+                return
+            }
+            val runnable = Runnable {
+                stallReloadRunnable = null
+                if (activity.isFinishing || activity.isDestroyed) return@Runnable
+                if (!canStartPlaybackNow()) return@Runnable
+                val callback = onAutoReloadRequested ?: return@Runnable
+                val currentStarted = bufferingStartedElapsedMs ?: return@Runnable
+                val fireNow = SystemClock.elapsedRealtime()
+                val elapsed = (fireNow - currentStarted).coerceAtLeast(0L)
+                val policyState = toPolicyState(ivsPlayer?.state) ?: return@Runnable
+                if (PlayerStallPolicy.shouldTriggerAutoReloadNow(
+                        autoReloadEnabled = autoReloadOnStallEnabled,
+                        state = policyState,
+                        stalledDurationMs = elapsed,
+                        stallTimeoutSec = stallTimeoutSeconds,
+                        consecutiveReloads = consecutiveAutoReloads,
+                        lastReloadElapsedMs = lastAutoReloadElapsedMs,
+                        nowElapsedMs = fireNow,
+                        isPausedBySleepTimer = activity.sleepTimerManager.isPausedBySleepTimer,
+                        isErrorStateActive = activity.isErrorStateActive
+                    )
+                ) {
+                    consecutiveAutoReloads++
+                    lastAutoReloadElapsedMs = fireNow
+                    val reloadToken = beginAutoReloadSession()
+                    Log.w(TAG, "Auto-reloading stalled stream (attempt=$consecutiveAutoReloads, stalled=${elapsed}ms)")
+                    callback.invoke(reloadToken)
+                }
+            }
+            stallReloadRunnable = runnable
+            mainHandler.postDelayed(runnable, effectiveDelayMs)
+        }
+    }
+
+    private fun toPolicyState(state: Player.State?): PlayerStallPolicy.PlaybackState? = when (state) {
+        Player.State.IDLE -> PlayerStallPolicy.PlaybackState.IDLE
+        Player.State.READY -> PlayerStallPolicy.PlaybackState.READY
+        Player.State.BUFFERING -> PlayerStallPolicy.PlaybackState.BUFFERING
+        Player.State.PLAYING -> PlayerStallPolicy.PlaybackState.PLAYING
+        Player.State.ENDED -> PlayerStallPolicy.PlaybackState.ENDED
+        null -> null
+    }
 
     fun startBufferingSpinner() {
         if (bufferingSpinnerAnimator != null) return
@@ -104,8 +533,6 @@ class PlayerManager(
         override fun onStateChanged(state: Player.State) {
             if (state == Player.State.PLAYING) {
                 mainHandler.postDelayed({ updateAudioProcessing() }, 500)
-                // Handle DVR seek if pending
-                activity.liveDvrManager.onPlayerPlaying()
 
                 // Start progress updater to refresh UI (seekbar, timers)
                 activity.playbackControlManager.startProgressUpdater()
@@ -127,6 +554,8 @@ class PlayerManager(
                 when (state) {
                     Player.State.PLAYING -> {
                         isLoadingNewChannel = false
+                        cancelStallWatchdog()
+                        scheduleStablePlaybackReset()
                         activity.hideLoading()
                         stopBufferingSpinner()
                         activity.isErrorStateActive = false
@@ -142,9 +571,8 @@ class PlayerManager(
                         // Keep screen on while playing
                         activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-                        // Cap the display refresh to the stream's frame rate (full player only;
-                        // released in mini-player mode). fps may not be known yet here —
-                        // onQualityChanged re-applies once it is.
+                        // Apply display refresh rate policy (keeps max Hz in normal mode so chat
+                        // stays 120Hz; only caps to stream fps in Low Battery Mode).
                         applyPlaybackRefreshForCurrentState()
 
                         // Check mobile data quality limit
@@ -154,6 +582,7 @@ class PlayerManager(
                         // best-effort pin issued in resetPlayer() may have referenced a quality
                         // name that doesn't exist on this channel's manifest.
                         reapplyAudioOnlyIfNeeded()
+                        applyStartupQualityIfNeeded()
 
                         // Update background audio & MediaSession
                         activity.playbackNotificationManager.setBackgroundAudioEnabled(true)
@@ -164,32 +593,26 @@ class PlayerManager(
                             updateAudioProcessing()
                         }
 
-                        // If we just loaded DVR, seek to live edge
-                        if (shouldSeekToLiveEdge) {
-                            ivsPlayer?.let { player ->
-                                val duration = player.duration
-                                if (duration > 0) {
-                                    val targetPosition = (duration - 10000).coerceAtLeast(0)
-                                    Log.d(TAG, "Seeking to 10s before live edge: $targetPosition ms")
-                                    player.seekTo(targetPosition)
-                                    shouldSeekToLiveEdge = false
-
-                                    mainHandler.postDelayed({
-                                        activity.updateSeekBarProgress()
-                                    }, 200)
-                                }
-                            }
-                        }
+                        // Apply scoped pending DVR / live-edge seek (only when mode, URL, and session match)
+                        activity.liveDvrManager.onPlayerPlaying()
+                    }
+                    Player.State.READY -> {
+                        cancelStablePlaybackReset()
+                        cancelStallWatchdog()
                     }
                     Player.State.BUFFERING -> {
+                        cancelStablePlaybackReset()
                         hideInternalSpinners(binding.playerView)
                         binding.playerView.visibility = View.VISIBLE
                         binding.loadingIndicator.visibility = View.GONE
                         // loadingOverlay is owned by showLoading()/hideLoading() only — clearing it
                         // here exposed the previous channel's last frame during a fresh switch.
                         startBufferingSpinner()
+                        scheduleStallWatchdog()
                     }
                     Player.State.IDLE -> {
+                        cancelStablePlaybackReset()
+                        cancelStallWatchdog()
                         // Ignore a stale IDLE replayed by re-attaching the listener in resetPlayer().
                         if (!isLoadingNewChannel) {
                             activity.hideLoading()
@@ -197,15 +620,19 @@ class PlayerManager(
                         }
                         binding.playPauseButton.setImageResource(R.drawable.ic_play_arrow)
                         activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                        // Drop the frame rate hint so the system can return to its
-                        // normal refresh policy for UI (scroll feels smoother at high Hz).
-                        applyDisplayFrameRate(0f)
+                        // Release any Low Battery Mode playback cap so UI/chat stays at max Hz.
+                        activity.applyPreferredDisplayRefreshRate(overrideVideoPlaying = false)
                     }
                     Player.State.ENDED -> {
+                        cancelStablePlaybackReset()
+                        cancelStallWatchdog()
                         activity.hideLoading()
                         stopBufferingSpinner()
                         binding.playPauseButton.setImageResource(R.drawable.ic_play_arrow)
-                        applyDisplayFrameRate(0f)
+                        if (PlayerStallPolicy.shouldClearKeepScreenOn(PlayerStallPolicy.PlaybackState.ENDED, 0L)) {
+                            activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        }
+                        activity.applyPreferredDisplayRefreshRate(overrideVideoPlaying = false)
                     }
                     else -> {}
                 }
@@ -218,6 +645,8 @@ class PlayerManager(
         override fun onError(exception: com.amazonaws.ivs.player.PlayerException) {
             activity.runOnUiThread {
                 isLoadingNewChannel = false
+                cancelStablePlaybackReset()
+                cancelStallWatchdog()
                 Log.e(TAG, "Player Error: ${exception.message} (${exception.code})")
 
                 // Log analytics event (anonymous - just error type/code)
@@ -262,7 +691,15 @@ class PlayerManager(
             }
         }
         override fun onCue(cue: com.amazonaws.ivs.player.Cue) {}
-        override fun onDurationChanged(duration: Long) {}
+        override fun onDurationChanged(duration: Long) {
+            if (duration > 0L) {
+                activity.runOnUiThread {
+                    if (ivsPlayer?.state == Player.State.PLAYING) {
+                        activity.liveDvrManager.onDurationKnown(duration)
+                    }
+                }
+            }
+        }
         override fun onMetadata(type: String, data: ByteBuffer) {}
         override fun onRebuffering() {}
         override fun onSeekCompleted(position: Long) {}
@@ -292,153 +729,53 @@ class PlayerManager(
     }
 
     /**
-     * Walks the IVS PlayerView (a FrameLayout) for its inner SurfaceView so we can hint
-     * the display compositor about the expected frame rate. This lets 120 Hz panels drop
-     * to 60 Hz during video playback — the panel itself draws ~30–40 % less power and the
-     * GPU compositor work scales down proportionally. Hint is only valid from Android S
-     * (API 31); on older platforms the call is a no-op.
-     *
-     * Pass 0f to clear the hint when leaving playback so the display can return to its
-     * normal refresh policy (UI/scroll benefits from the higher rate).
+     * Release any Low Battery Mode playback refresh cap — e.g. in mini-player mode or when
+     * leaving playback, so UI and chat run at the panel's highest refresh rate.
      */
-    private fun findPlayerSurface(view: View): Surface? {
-        if (view is SurfaceView) {
-            val s = view.holder?.surface
-            if (s?.isValid == true) return s
-        }
-        if (view is ViewGroup) {
-            for (i in 0 until view.childCount) {
-                findPlayerSurface(view.getChildAt(i))?.let { return it }
-            }
-        }
-        return null
+    fun releasePlaybackRefreshCap() {
+        activity.applyPreferredDisplayRefreshRate(overrideVideoPlaying = false)
     }
 
-    /**
-     * Picks the display refresh cap for a stream running at [fps]. Never below the content
-     * rate — capping a 60 fps stream to 30 Hz judders. Battery saver may use 30 Hz only for
-     * genuinely <=30 fps content, where it costs nothing. 0/unknown defaults to 60 Hz.
-     */
-    /**
-     * Release the playback refresh-rate cap — e.g. in mini-player mode, where the high-refresh
-     * home feed scroll is what's on screen, so the panel should run at its full rate again.
-     */
-    fun releasePlaybackRefreshCap() = applyDisplayFrameRate(0f)
-
-    /** Re-apply the content-matched refresh cap for the current stream (e.g. back to full player). */
+    /** Re-apply [DisplayRefreshRatePolicy] for the current playback & battery state. */
     fun reapplyPlaybackRefreshCap() {
-        val state = ivsPlayer?.state
-        if (state == Player.State.PLAYING || state == Player.State.BUFFERING) {
-            applyPlaybackRefreshForCurrentState()
-        }
-    }
-
-    private fun isInPipModeSafe(): Boolean {
-        val sysPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity.isInPictureInPictureMode
-        val statePip = try {
-            activity.pipStateManager.isInPipMode
-        } catch (_: Exception) {
-            false
-        }
-        return sysPip || statePip
+        activity.applyPreferredDisplayRefreshRate()
     }
 
     /**
-     * Applies the refresh policy for the current state: released (system default, high Hz) while
-     * in mini-player mode — the home feed is what's on screen there — otherwise capped to the
-     * stream's frame rate. Centralised so a quality change in mini-player mode can't re-pin the cap.
-     * Skipped completely while in PiP so 360p ABR never mutates Surface.setFrameRate or
-     * window.attributes.preferredDisplayModeId inside PiP.
+     * Applies [DisplayRefreshRatePolicy] for the current playback state:
+     * keeps the panel's highest refresh rate matching current resolution during normal usage
+     * (so live chat stays 120Hz even while video plays on OxygenOS/ColorOS/OneUI), and only
+     * caps to the stream's frame rate when Low Battery Mode is enabled.
+     * Skipped completely while in PiP or on TV devices.
      */
     private fun applyPlaybackRefreshForCurrentState() {
-        if (isInPipModeSafe()) return
-        val mini = try { activity.miniPlayerManager.isMiniPlayerMode } catch (e: Exception) { false }
-        applyDisplayFrameRate(if (mini) 0f else refreshRateForFps(ivsPlayer?.quality?.framerate ?: 0f))
+        activity.applyPreferredDisplayRefreshRate()
     }
 
-    private fun refreshRateForFps(fps: Float): Float = when {
-        fps >= 50f -> 60f
-        fps >= 1f -> if (prefs.lowBatteryModeEnabled && prefs.batterySaverLimitQuality) 30f else 60f
-        else -> 60f
-    }
-
-    private fun applyDisplayFrameRate(rate: Float) {
-        if (isInPipModeSafe()) return
-        // 1) Surface-level hint (API 31+): tells the compositor the video's content rate so a
-        // 120 Hz panel can seamlessly drop to a matching mode. ONLY_IF_SEAMLESS avoids a black
-        // flicker, but is silently ignored by panels that can't switch seamlessly.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            try {
-                findPlayerSurface(binding.playerView)?.setFrameRate(
-                    rate,
-                    Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
-                    Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS
-                )
-            } catch (e: Exception) {
-                Log.w(TAG, "setFrameRate hint failed: ${e.message}")
-            }
-        }
-
-        // 2) Window-level cap: the surface hint above is ignored by many adaptive displays
-        // (notably Samsung's 120 Hz panels, which stay high to keep UI smooth). Pinning the
-        // window to a real ~`rate` Hz display mode of the current resolution is the
-        // authoritative path that actually drops the screen refresh while watching.
-        applyWindowRefreshCap(rate)
-    }
-
-    /**
-     * Pins (rate > 0) or releases (rate <= 0) the activity window to a display mode at the
-     * current resolution whose refresh rate is closest to, but not above, [rate]. This forces
-     * the screen refresh down on devices that ignore the surface frame-rate hint.
-     */
-    private fun applyWindowRefreshCap(rate: Float) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
-        if (isInPipModeSafe()) return
+    fun resetPlayer(isAutoReload: Boolean = false) {
         try {
-            val window = activity.window
-            val lp = window.attributes
-            if (rate <= 0f) {
-                if (lp.preferredDisplayModeId == 0 && lp.preferredRefreshRate == 0f) return
-                lp.preferredDisplayModeId = 0
-                lp.preferredRefreshRate = 0f
-                window.attributes = lp
-                return
+            cancelStablePlaybackReset()
+            cancelStallWatchdog()
+            advancePlaybackSession()
+            activity.liveDvrManager.clearDvrState()
+            activity.playbackStatusManager.resetMetadataTimeSource()
+            val preserveBackgroundAudio = isAutoReload &&
+                !activity.isActivityStartedForPlayback() &&
+                activity.isBackgroundAudioPermittedNow()
+            if (!isAutoReload) {
+                activity.playbackControlState.invalidateAutoReloadSession()
+                resetAutoReloadBackoff()
+                hasManualSessionQualitySelection = false
             }
-            val display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) activity.display
-                else @Suppress("DEPRECATION") activity.windowManager.defaultDisplay
-            val current = display?.mode
-            val modes = display?.supportedModes
-            var modeId = 0
-            if (current != null && modes != null) {
-                val sameRes = modes.filter {
-                    it.physicalWidth == current.physicalWidth &&
-                        it.physicalHeight == current.physicalHeight
-                }
-                val target = sameRes.filter { it.refreshRate <= rate + 1f }
-                    .maxByOrNull { it.refreshRate }
-                    ?: sameRes.minByOrNull { it.refreshRate }
-                modeId = target?.modeId ?: 0
-            }
-            if (lp.preferredDisplayModeId == modeId && lp.preferredRefreshRate == rate) return
-            lp.preferredDisplayModeId = modeId
-            lp.preferredRefreshRate = rate
-            window.attributes = lp
-        } catch (e: Exception) {
-            Log.w(TAG, "applyWindowRefreshCap failed: ${e.message}")
-        }
-    }
-
-    fun resetPlayer() {
-        try {
             forcedQualityLimit = null
             manualMaxQuality = null
+            activeStartupQualityHeight = null
+            hasAppliedStartupQuality = false
             isLoadingNewChannel = true
             // Not stopping the buffering spinner here — showLoading() already started it.
 
-            // Drop the display refresh-rate hint before tearing down — listener removal
-            // below means the IDLE state callback that would normally clear it won't
-            // fire, and we don't want a stale 60 Hz hint persisting across teardown.
-            applyDisplayFrameRate(0f)
+            // Release any Low Battery Mode refresh-rate cap before tearing down.
+            activity.applyPreferredDisplayRefreshRate(overrideVideoPlaying = false)
 
             ivsPlayer?.removeListener(playerListener)
             externalListener?.let { ivsPlayer?.removeListener(it) }
@@ -447,8 +784,10 @@ class PlayerManager(
             AudioNrTap.drainReleasedRenderers()
 
             // Safe access - may not be initialized during onCreate
-            activity.isBackgroundAudioEnabled = false
-            androidx.core.app.NotificationManagerCompat.from(activity).cancel(101)
+            if (!preserveBackgroundAudio) {
+                activity.isBackgroundAudioEnabled = false
+                androidx.core.app.NotificationManagerCompat.from(activity).cancel(101)
+            }
 
             // Detach + re-add PlayerView on every reset — the old decoder keeps compositing to its
             // Surface until something actually tears it down, which View.GONE alone doesn't do.
@@ -483,13 +822,12 @@ class PlayerManager(
             updateAudioOnlyVisual(isAudioOnlyActive)
 
             // Default buffer strategy: Low Latency for Live, High Buffer for VOD/Clip/DVR
-            val isLiveMode = activity.vodManager.currentPlaybackMode == dev.xacnio.kciktv.mobile.ui.player.VodManager.PlaybackMode.LIVE && activity.dvrPlaybackUrl == null
+            val isLiveMode = isTrueLivePlayback()
             ivsPlayer?.setRebufferToLive(isLiveMode)
             // IVS low-latency mode tightens the buffer and lets the decode pipeline run
-            // closer to wall-clock for live streams. The feed previews already enable
-            // this (StreamFeedManager.kt:361-375); enabling it on the main player too
-            // keeps the live experience consistent and slightly trims CPU work.
-            if (isLiveMode) ivsPlayer?.setLiveLowLatencyEnabled(true)
+            // closer to wall-clock for live streams. Respect the Normal Latency toggle
+            // when users prefer a larger, more stable buffer on weak connections.
+            if (isLiveMode) ivsPlayer?.setLiveLowLatencyEnabled(!prefs.normalLatencyEnabled)
             ivsPlayer?.setLooping(false)
             
             if (!isLiveMode) {
@@ -508,6 +846,111 @@ class PlayerManager(
         }
     }
 
+    private var hasAppliedStartupQuality = false
+    private var activeStartupQualityHeight: Int? = null
+    var hasManualSessionQualitySelection = false
+
+    fun clearStartupQualityLimit() {
+        activeStartupQualityHeight = null
+    }
+
+    fun isTrueLivePlayback(): Boolean {
+        val isLiveMode = activity.vodManager.currentPlaybackMode ==
+            dev.xacnio.kciktv.mobile.ui.player.VodManager.PlaybackMode.LIVE
+        val isDvrActive = activity.dvrPlaybackUrl != null &&
+            activity.currentStreamUrl == activity.dvrPlaybackUrl
+        return isLiveMode && !isDvrActive
+    }
+
+    fun applyNormalLatencySetting() {
+        if (isTrueLivePlayback()) {
+            ivsPlayer?.setLiveLowLatencyEnabled(!prefs.normalLatencyEnabled)
+        }
+    }
+
+    fun applyStartupQualityIfNeeded(forceReapply: Boolean = false) {
+        if (forceReapply) {
+            hasAppliedStartupQuality = false
+            hasManualSessionQualitySelection = false
+            activeStartupQualityHeight = null
+        }
+        if (hasAppliedStartupQuality) return
+        if (isAudioOnlyActive || forcedQualityLimit != null || hasManualSessionQualitySelection || userSelectedQualityLimit != null) {
+            hasAppliedStartupQuality = true
+            return
+        }
+        val availableQualities = ivsPlayer?.qualities
+            ?.filter { NetworkQualityPolicy.effectiveResolution(it.width, it.height) > 0 }
+            .orEmpty()
+        if (availableQualities.isEmpty()) return
+
+        hasAppliedStartupQuality = true
+
+        val isCellular = isUsingMobileData()
+        val targetHeight = NetworkQualityPolicy.resolveTargetHeight(
+            isCellular = isCellular,
+            wifiPref = prefs.defaultQualityWifi,
+            cellularPref = prefs.defaultQualityCellular
+        )
+        if (targetHeight == null) {
+            activeStartupQualityHeight = null
+            if (forceReapply) {
+                ivsPlayer?.isAutoQualityMode = true
+                checkAndApplyQualityLimit()
+            }
+            return
+        }
+
+        val mobileLimitCap = if (isCellular) {
+            TvPlaybackAbrPolicy.parseQualityLimitHeight(prefs.mobileQualityLimit)
+        } else {
+            null
+        }
+        val batterySaverCap = if (prefs.lowBatteryModeEnabled && prefs.batterySaverLimitQuality) 720 else null
+        val systemCap = listOfNotNull(mobileLimitCap, batterySaverCap).minOrNull()
+        val effectiveTarget = if (systemCap != null) minOf(targetHeight, systemCap) else targetHeight
+
+        val picked = if (effectiveTarget == Int.MAX_VALUE) {
+            availableQualities.maxWithOrNull(
+                compareBy<Quality>(
+                    { NetworkQualityPolicy.effectiveResolution(it.width, it.height) },
+                    { it.bitrate }
+                )
+            )
+        } else {
+            availableQualities
+                .filter { NetworkQualityPolicy.effectiveResolution(it.width, it.height) <= effectiveTarget }
+                .maxWithOrNull(
+                    compareBy<Quality>(
+                        { NetworkQualityPolicy.effectiveResolution(it.width, it.height) },
+                        { it.bitrate }
+                    )
+                )
+                ?: availableQualities.minWithOrNull(
+                    compareBy<Quality>(
+                        { NetworkQualityPolicy.effectiveResolution(it.width, it.height) },
+                        { it.bitrate }
+                    )
+                )
+        } ?: return
+
+        activeStartupQualityHeight = if (effectiveTarget == Int.MAX_VALUE) {
+            null
+        } else {
+            NetworkQualityPolicy.effectiveResolution(picked.width, picked.height)
+        }
+
+        if (prefs.dynamicQualityEnabled) {
+            manualMaxQuality = picked
+            ivsPlayer?.isAutoQualityMode = true
+            ivsPlayer?.setAutoMaxQuality(picked)
+        } else {
+            ivsPlayer?.isAutoQualityMode = false
+            ivsPlayer?.quality = picked
+        }
+        Log.d(TAG, "Applied startup network quality: ${picked.name} (target=$effectiveTarget, cellular=$isCellular)")
+    }
+
     fun checkAndApplyQualityLimit() {
          val forced = forcedQualityLimit
          val mobileLimitPref = prefs.mobileQualityLimit
@@ -522,19 +965,20 @@ class PlayerManager(
          // stream pulls ~5-8 Mbps, while 720p halves that and drops decode CPU notably.
          val batterySaverCap = if (prefs.lowBatteryModeEnabled && prefs.batterySaverLimitQuality) 720 else null
 
-         val userLimitHeight = userSelectedQualityLimit?.height
-         val combinedSystemLimit = when {
-             systemLimitHeight != null && batterySaverCap != null -> Math.min(systemLimitHeight, batterySaverCap)
-             systemLimitHeight != null -> systemLimitHeight
-             batterySaverCap != null -> batterySaverCap
-             else -> null
+         val userLimitHeight = userSelectedQualityLimit?.let {
+             NetworkQualityPolicy.effectiveResolution(it.width, it.height).takeIf { res -> res > 0 }
          }
-         val effectiveLimitHeight = when {
-             combinedSystemLimit != null && userLimitHeight != null -> Math.min(combinedSystemLimit, userLimitHeight)
-             combinedSystemLimit != null -> combinedSystemLimit
-             userLimitHeight != null -> userLimitHeight
-             else -> null
+         val startupLimitHeight = if (!hasManualSessionQualitySelection && userLimitHeight == null) {
+             activeStartupQualityHeight
+         } else {
+             null
          }
+         val effectiveLimitHeight = listOfNotNull(
+             systemLimitHeight,
+             batterySaverCap,
+             userLimitHeight,
+             startupLimitHeight
+         ).minOrNull()
 
          if (effectiveLimitHeight == null) {
              manualMaxQuality = null
@@ -543,16 +987,19 @@ class PlayerManager(
          }
 
          val availableQualities = ivsPlayer?.qualities ?: return
+         val currentQuality = ivsPlayer?.quality
+         val currentExceedsLimit = currentQuality != null &&
+             NetworkQualityPolicy.exceedsLimit(currentQuality.width, currentQuality.height, effectiveLimitHeight)
          availableQualities
-             .filter { 
-                 // Use short edge for limit comparison to handle Portrait video (9:16) correctly
-                 // "360p" should mean 360 short edge (e.g. 640x360 or 360x640)
-                 // Exclude 0x0 audio-only renditions from video ceiling selection
-                 it.width > 0 && it.height > 0 && Math.min(it.width, it.height) <= effectiveLimitHeight
+             .filter {
+                 // Use shared short-side resolution helper to handle Portrait video (9:16) and
+                 // exclude 0x0 audio-only renditions consistently with startup quality selection.
+                 val res = NetworkQualityPolicy.effectiveResolution(it.width, it.height)
+                 res > 0 && res <= effectiveLimitHeight
              }
-             .maxByOrNull { Math.min(it.width, it.height) } // Still pick the highest resolution available within that limit
+             .maxByOrNull { NetworkQualityPolicy.effectiveResolution(it.width, it.height) }
              ?.let { targetQuality ->
-                 if (targetQuality != manualMaxQuality || (ivsPlayer?.quality?.height ?: 0) > effectiveLimitHeight) {
+                 if (targetQuality != manualMaxQuality || currentExceedsLimit) {
                       manualMaxQuality = targetQuality
                       ivsPlayer?.setAutoMaxQuality(targetQuality)
                       // Only switch mode if we are effectively exceeding the limit. Never while
@@ -560,7 +1007,7 @@ class PlayerManager(
                       // its own, and the currently *playing* quality lags a just-issued pin by up
                       // to a segment, so checking it here would otherwise bounce a fresh pin
                       // straight back to auto before it has a chance to converge.
-                      if (!isAudioOnlyActive && ivsPlayer?.isAutoQualityMode == false && (ivsPlayer?.quality?.height ?: 0) > effectiveLimitHeight) {
+                      if (!isAudioOnlyActive && ivsPlayer?.isAutoQualityMode == false && currentExceedsLimit) {
                            ivsPlayer?.isAutoQualityMode = true
                       }
                  }
@@ -783,6 +1230,8 @@ class PlayerManager(
 
     fun releaseAudioEffects() {
         cancelLoadingOperations()
+        cancelStablePlaybackReset()
+        cancelStallWatchdog()
         stopBufferingSpinner()
         mainHandler.removeCallbacksAndMessages(null)
         audioProcessor?.let { processor ->
@@ -797,51 +1246,69 @@ class PlayerManager(
         activeSessionId = 0
     }
 
-    fun cancelLoadingOperations() {
+    fun cancelLoadingOperations(invalidateAutoReload: Boolean = true) {
+        cancelStablePlaybackReset()
+        cancelStallWatchdog()
+        if (invalidateAutoReload) {
+            activity.playbackControlState.invalidateAutoReloadSession()
+        }
+        advancePlaybackSession()
+        activity.liveDvrManager.clearDvrState()
         loadStreamJob?.cancel()
         loadStreamJob = null
-        activity.vodManager.cancelPendingVodLoad()
+        isLoadStreamJobAutoReload = false
+        activity.cancelPendingVodLoadIfInitialized()
     }
     
-    fun loadStreamUrl(channel: ChannelItem) {
+    fun loadStreamUrl(
+        channel: ChannelItem,
+        isAutoReload: Boolean = false,
+        autoReloadToken: Long? = null
+    ) {
+        if (isAutoReload && autoReloadToken != null && !isAutoReloadSessionValid(autoReloadToken)) return
         // Cancel any previous loading operation
-        cancelLoadingOperations()
+        cancelLoadingOperations(invalidateAutoReload = !isAutoReload)
+        if (!isAutoReload) activity.currentStreamUrl = null
         
         activity.isErrorStateActive = false
-        resetPlayer()
+        resetPlayer(isAutoReload = isAutoReload)
+        val loadSessionId = playbackSessionId
         activity.vodManager.currentPlaybackMode = dev.xacnio.kciktv.mobile.ui.player.VodManager.PlaybackMode.LIVE
         activity.dvrPlaybackUrl = null
         activity.dvrVideoUuid = null
         
+        isLoadStreamJobAutoReload = isAutoReload
         loadStreamJob = lifecycleScope.launch {
-            activity.currentBlerpUrl = null
-            activity.currentBlerpOwnerId = null
-            activity.currentBlerpPointsDisabled = false
-            activity.currentBlerpStandardMs = null
-            activity.updateBlerpManualRewardHint(false)
-            activity.stopBlerpEarnTicker()
-            activity.blerpCleanupHandler.removeCallbacks(activity.blerpCleanupRunnable)
-            activity.cachedBlerpFragment?.let { if (it.isAdded) it.dismissAllowingStateLoss() }
-            activity.cachedBlerpFragment = null
-            activity.runOnUiThread {
-                binding.blerpButtonContainer.visibility = View.GONE
-                binding.blerpPointsBadge.visibility = View.GONE
-            }
+            if (!isAutoReload) {
+                activity.currentBlerpUrl = null
+                activity.currentBlerpOwnerId = null
+                activity.currentBlerpPointsDisabled = false
+                activity.currentBlerpStandardMs = null
+                activity.updateBlerpManualRewardHint(false)
+                activity.stopBlerpEarnTicker()
+                activity.blerpCleanupHandler.removeCallbacks(activity.blerpCleanupRunnable)
+                activity.cachedBlerpFragment?.let { if (it.isAdded) it.dismissAllowingStateLoss() }
+                activity.cachedBlerpFragment = null
+                activity.runOnUiThread {
+                    binding.blerpButtonContainer.visibility = View.GONE
+                    binding.blerpPointsBadge.visibility = View.GONE
+                }
 
-            // Fetch Blerp info using new GraphQL API. Runs in its own child coroutine so this
-            // non-essential third-party lookup can't delay fetching the actual playback URL below.
-            launch {
-                repository.getBlerpInfo(channel.slug, prefs.savedBlerpCookies).onSuccess { blerpInfo ->
-                    if (blerpInfo != null) {
-                        activity.currentBlerpUrl = blerpInfo.url
-                        activity.currentBlerpOwnerId = blerpInfo.channelOwnerId
-                        activity.currentBlerpPointsDisabled = blerpInfo.channelPointsDisabled
-                        activity.currentBlerpStandardMs = blerpInfo.standardMs
-                        activity.runOnUiThread { binding.blerpButtonContainer.visibility = if (prefs.blerpEnabled) View.VISIBLE else View.GONE }
-                        activity.updateBlerpPointsBadge(blerpInfo.points)
-                        activity.updateBlerpManualRewardHint(blerpInfo.showManualButton)
+                // Fetch Blerp info using new GraphQL API. Runs in its own child coroutine so this
+                // non-essential third-party lookup can't delay fetching the actual playback URL below.
+                launch {
+                    repository.getBlerpInfo(channel.slug, prefs.savedBlerpCookies).onSuccess { blerpInfo ->
+                        if (blerpInfo != null) {
+                            activity.currentBlerpUrl = blerpInfo.url
+                            activity.currentBlerpOwnerId = blerpInfo.channelOwnerId
+                            activity.currentBlerpPointsDisabled = blerpInfo.channelPointsDisabled
+                            activity.currentBlerpStandardMs = blerpInfo.standardMs
+                            activity.runOnUiThread { binding.blerpButtonContainer.visibility = if (prefs.blerpEnabled) View.VISIBLE else View.GONE }
+                            activity.updateBlerpPointsBadge(blerpInfo.points)
+                            activity.updateBlerpManualRewardHint(blerpInfo.showManualButton)
 
-                        blerpInfo.channelOwnerId?.let { activity.startBlerpEarnTicker(it) }
+                            blerpInfo.channelOwnerId?.let { activity.startBlerpEarnTicker(it) }
+                        }
                     }
                 }
             }
@@ -849,6 +1316,7 @@ class PlayerManager(
             var apiPlaybackUrl: String? = null
             try {
                 repository.getChannelDetails(channel.slug).onSuccess { details ->
+                    if (!isActive || playbackSessionId != loadSessionId) return@launch
                     val isLive = details.livestream?.isLive == true
                     apiPlaybackUrl = details.playbackUrl
                     
@@ -931,7 +1399,9 @@ class PlayerManager(
             } catch (e: Exception) { Log.e(TAG, "Error fetching details", e) }
 
             try {
+                if (!isActive || playbackSessionId != loadSessionId) return@launch
                 val url = apiPlaybackUrl ?: repository.getStreamUrl(channel.slug).getOrNull() ?: channel.getStreamUrl()
+                if (!isActive || playbackSessionId != loadSessionId || activity.isFinishing || activity.isDestroyed) return@launch
                 if (url == null) {
                     activity.runOnUiThread {
                         if (dev.xacnio.kciktv.shared.data.mock.MockConfig.enabled) {
@@ -941,11 +1411,22 @@ class PlayerManager(
                         }
                     }
                 } else {
-                    activity.runOnUiThread {
-                        activity.currentStreamUrl = url
-                        ivsPlayer?.load(url.toUri())
-                        if (!activity.sleepTimerManager.isPausedBySleepTimer) ivsPlayer?.play()
+                    // This lifecycleScope runs on Main. Never save a cancelled retry as a first load.
+                    val applyNow = if (isAutoReload) {
+                        canApplyAsyncReload(autoReloadToken ?: activity.playbackControlState.autoReloadSessionId)
+                    } else {
+                        initialLiveLoad.onResolveCompleted(
+                            mode = VodManager.PlaybackMode.LIVE,
+                            sourceId = channel.slug,
+                            playbackSessionId = loadSessionId,
+                            currentMode = activity.vodManager.currentPlaybackMode,
+                            currentSourceId = activity.currentChannel?.slug,
+                            currentPlaybackSessionId = playbackSessionId,
+                            canStartPlaybackNow = canStartPlaybackNow(),
+                            payload = url
+                        ) == InitialLoadDecision.APPLY_NOW
                     }
+                    if (applyNow) applyLiveUrl(url)
                 }
             } catch (e: Exception) { Log.e(TAG, "Error loading stream", e) }
         }
@@ -994,6 +1475,10 @@ class PlayerManager(
     }
 
     fun cleanup() {
+        activity.cancelPendingPlaybackRecovery()
+        initialLiveLoad.clear()
+        cancelStablePlaybackReset()
+        cancelStallWatchdog()
         loadStreamJob?.cancel()
         loadStreamJob = null
         stopBufferingSpinner()

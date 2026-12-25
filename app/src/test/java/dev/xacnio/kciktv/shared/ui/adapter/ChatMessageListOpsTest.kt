@@ -103,4 +103,26 @@ class ChatMessageListOpsTest {
         assertEquals(150L, cache2[0].createdAt)
         assertEquals(setOf("srv-2", "tail"), idSet2)
     }
+
+    @Test
+    fun removeMatching_prunesMatchingMessagesAndSyncsIdSet() {
+        val cache = mutableListOf(
+            msg("1", 100L),
+            msg("2", 200L),
+            msg("3", 300L),
+            msg("4", 400L)
+        )
+        val idSet = mutableSetOf("1", "2", "3", "4")
+
+        val removed = ChatMessageListOps.removeMatching(cache, idSet) { it.id == "2" || it.id == "4" }
+
+        assertEquals(2, removed)
+        assertEquals(listOf("1", "3"), cache.map { it.id })
+        assertEquals(setOf("1", "3"), idSet)
+
+        val removedNone = ChatMessageListOps.removeMatching(cache, idSet) { it.id == "missing" }
+        assertEquals(0, removedNone)
+        assertEquals(listOf("1", "3"), cache.map { it.id })
+        assertEquals(setOf("1", "3"), idSet)
+    }
 }

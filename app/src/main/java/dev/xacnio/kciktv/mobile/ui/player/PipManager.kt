@@ -189,6 +189,8 @@ class PipManager(private val activity: MobilePlayerActivity) {
                 // Reset any active video zoom and pending mini-player / overlay-hide tasks BEFORE
                 // capturing sourceRectHint.
                 activity.videoZoomController.resetZoom(animate = false)
+                activity.playerGestureManager.cancelGestureFeedback()
+                activity.playerGestureManager.restoreWindowBrightness()
                 activity.miniPlayerManager.cancelPendingRunnables()
                 activity.mainHandler.removeCallbacks(activity.getHideOverlayRunnable())
 

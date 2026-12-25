@@ -515,7 +515,6 @@ class BlerpBottomSheetFragment : BottomSheetDialogFragment() {
                 webView.removeJavascriptInterface(POINTS_BRIDGE_NAME)
                 webView.loadUrl("about:blank")
                 webView.clearHistory()
-                webView.clearCache(true)
                 webView.onPause()
                 (webView.parent as? ViewGroup)?.removeView(webView)
                 webView.removeAllViews()

@@ -16,6 +16,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.viewpager2.widget.ViewPager2
 import com.amazonaws.ivs.player.Player
@@ -23,13 +24,207 @@ import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.model.ChannelItem
 import dev.xacnio.kciktv.databinding.LayoutStreamFeedBinding
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
+import dev.xacnio.kciktv.shared.data.util.PreloadCache
 import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
+
+/**
+ * Pure-Kotlin session and blocked-category pagination guards for StreamFeedManager.
+ */
+internal object StreamFeedPolicy {
+
+    const val MAX_EMPTY_FILTERED_PAGES = 5
+
+    enum class SlotFetchAction {
+        IGNORE_DO_NOT_RELEASE,
+        REJECT_AND_RELEASE_SLOT,
+        PLAY_CURRENT,
+        PRELOAD
+    }
+
+    enum class ResumeAction {
+        NONE,
+        RELOAD_FEED,
+        RESUME_LOADED_PLAYER,
+        REFETCH_CURRENT_SLOT,
+        START_AT_VISIBLE_PAGE
+    }
+
+    data class FilteredPageResult(
+        val channels: List<ChannelItem>,
+        val nextCursor: String?,
+        val hasMore: Boolean,
+        val pagesFetched: Int
+    )
+
+    fun canApplyFeedSession(
+        requestSessionId: Long,
+        currentSessionId: Long,
+        isFeedOpen: Boolean,
+        isActivityStarted: Boolean
+    ): Boolean = requestSessionId == currentSessionId && isFeedOpen && isActivityStarted
+
+    /**
+     * Evaluates an in-flight slot URL fetch result while tracking View visibility,
+     * Activity STARTED fetch permission, and RESUMED playback permission separately.
+     * Rejects with [SlotFetchAction.REJECT_AND_RELEASE_SLOT] ONLY when this exact request
+     * still owns the slot, preventing stale rejections from clobbering a newer assignment.
+     */
+    fun resolveSlotFetchAction(
+        requestSessionId: Long,
+        currentSessionId: Long,
+        requestToken: Long,
+        currentSlotRequestToken: Long?,
+        isSamePlayerInstance: Boolean,
+        requestedPosition: Int,
+        playerAssignedPosition: Int,
+        currentPosition: Int,
+        requestedSlug: String,
+        currentSlugAtPosition: String?,
+        isFeedVisible: Boolean,
+        isActivityStarted: Boolean,
+        isPlaybackPermitted: Boolean,
+        hasValidUrl: Boolean
+    ): SlotFetchAction {
+        val requestStillOwnsSlot = requestSessionId == currentSessionId &&
+            currentSlotRequestToken != null &&
+            requestToken == currentSlotRequestToken &&
+            isSamePlayerInstance &&
+            playerAssignedPosition == requestedPosition &&
+            requestedSlug == currentSlugAtPosition
+
+        if (!requestStillOwnsSlot) {
+            return SlotFetchAction.IGNORE_DO_NOT_RELEASE
+        }
+
+        if (!isFeedVisible || !isActivityStarted || !isPlaybackPermitted || !hasValidUrl) {
+            return SlotFetchAction.REJECT_AND_RELEASE_SLOT
+        }
+
+        return if (currentPosition == requestedPosition) {
+            SlotFetchAction.PLAY_CURRENT
+        } else {
+            SlotFetchAction.PRELOAD
+        }
+    }
+
+    /**
+     * Resolves what [StreamFeedManager.onResume] / [StreamFeedManager.resumeFeed] should do:
+     * 1. Deferred filter/list reload ([needsReloadOnResume]) is checked FIRST, even when the list is non-empty.
+     * 2. If the current position has no loaded stream (and no active load job), re-fetch/re-play it
+     *    instead of assuming a claimed slot is ready.
+     * 3. Otherwise resume the loaded player when lifecycle-paused or explicitly resuming the feed.
+     */
+    fun resolveResumeAction(
+        isFeedVisible: Boolean,
+        isActivityStarted: Boolean,
+        isPlaybackPermitted: Boolean,
+        needsReloadOnResume: Boolean,
+        isLoadingList: Boolean,
+        hasStreams: Boolean,
+        currentPosition: Int,
+        hasCurrentSlotAssigned: Boolean,
+        hasCurrentSlotLoadedStream: Boolean,
+        hasCurrentSlotActiveFetch: Boolean,
+        shouldResumePausedPlayer: Boolean
+    ): ResumeAction {
+        if (!isFeedVisible || !isActivityStarted) return ResumeAction.NONE
+        if (needsReloadOnResume && !isLoadingList) return ResumeAction.RELOAD_FEED
+        if (!isPlaybackPermitted || !hasStreams) return ResumeAction.NONE
+
+        if (currentPosition < 0) {
+            return ResumeAction.START_AT_VISIBLE_PAGE
+        }
+
+        if (hasCurrentSlotActiveFetch) {
+            return ResumeAction.NONE
+        }
+
+        if (!hasCurrentSlotAssigned || !hasCurrentSlotLoadedStream) {
+            return ResumeAction.REFETCH_CURRENT_SLOT
+        }
+
+        return if (shouldResumePausedPlayer) {
+            ResumeAction.RESUME_LOADED_PLAYER
+        } else {
+            ResumeAction.NONE
+        }
+    }
+
+    fun filterBlockedChannels(
+        channels: List<ChannelItem>,
+        blockedCategories: Set<String>,
+        existingIds: Set<String> = emptySet()
+    ): List<ChannelItem> = channels.filter { channel ->
+        val category = channel.categoryName
+        channel.id !in existingIds && (category == null || category !in blockedCategories)
+    }
+
+    suspend fun fetchNextVisiblePage(
+        initialCursor: String?,
+        blockedCategories: Set<String>,
+        existingIds: Set<String> = emptySet(),
+        maxPages: Int = MAX_EMPTY_FILTERED_PAGES,
+        fetchPage: suspend (cursor: String?) -> Pair<List<ChannelItem>, String?>?
+    ): FilteredPageResult {
+        val limit = maxPages.coerceAtLeast(1)
+        val seenCursors = mutableSetOf<String>()
+        var cursor = initialCursor
+        var pagesFetched = 0
+
+        while (pagesFetched < limit) {
+            if (cursor != null && !seenCursors.add(cursor)) {
+                return FilteredPageResult(
+                    channels = emptyList(),
+                    nextCursor = null,
+                    hasMore = false,
+                    pagesFetched = pagesFetched
+                )
+            }
+
+            pagesFetched++
+            val page = fetchPage(cursor) ?: return FilteredPageResult(
+                channels = emptyList(),
+                nextCursor = null,
+                hasMore = false,
+                pagesFetched = pagesFetched
+            )
+            val (rawChannels, nextCursor) = page
+            val visible = filterBlockedChannels(rawChannels, blockedCategories, existingIds)
+            if (visible.isNotEmpty()) {
+                val cursorRepeats = !nextCursor.isNullOrEmpty() && nextCursor in seenCursors
+                return FilteredPageResult(
+                    channels = visible,
+                    nextCursor = if (cursorRepeats) null else nextCursor,
+                    hasMore = !nextCursor.isNullOrEmpty() && !cursorRepeats,
+                    pagesFetched = pagesFetched
+                )
+            }
+            if (nextCursor.isNullOrEmpty()) {
+                return FilteredPageResult(
+                    channels = emptyList(),
+                    nextCursor = null,
+                    hasMore = false,
+                    pagesFetched = pagesFetched
+                )
+            }
+            cursor = nextCursor
+        }
+
+        return FilteredPageResult(
+            channels = emptyList(),
+            nextCursor = cursor,
+            hasMore = false,
+            pagesFetched = pagesFetched
+        )
+    }
+}
 
 /**
  * Manager class for TikTok-style vertical stream feed.
@@ -134,8 +329,64 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
     
     // Session counter & tracked coroutine jobs for cancellation across releasePlayers()
     private var feedPlayerSessionId: Long = 0L
+    // Monotonic session counter & cancelable jobs for feed list fetches (open/reload/loadMore/close)
+    private var feedSessionId: Long = 0L
+    private var reloadFeedJob: Job? = null
+    private var loadMoreJob: Job? = null
+    private var needsReloadOnResume: Boolean = false
     // Each player slot can have one request, regardless of which page is currently visible.
     private val loadJobs = mutableMapOf<Int, Job>()
+    // Per-slot monotonic request token so rejected fetches only free the slot if still owned by that request.
+    private var nextSlotRequestToken: Long = 0L
+    private val slotRequestTokens = mutableMapOf<Int, Long>()
+    // Tracks the stream URL actually loaded into each player slot (cleared on reassignment/release/load failure).
+    private val slotLoadedUrls = mutableMapOf<Int, String>()
+    // Tracks pause-to-resume lifecycle boundary separately from STARTED/View visibility.
+    private var isLifecyclePaused: Boolean = false
+
+    private fun isActivityAtLeastStarted(): Boolean {
+        return !activity.isFinishing &&
+            !activity.isDestroyed &&
+            (activity.isActivityStarted || activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+
+    private fun isActivityResumedForPlayback(): Boolean {
+        return !activity.isFinishing &&
+            !activity.isDestroyed &&
+            !isLifecyclePaused &&
+            (activity.isActivityResumed || activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+
+    private fun isPlaybackPermitted(): Boolean {
+        return isFeedVisible &&
+            isActivityResumedForPlayback() &&
+            !activity.sleepTimerManager.isPausedBySleepTimer &&
+            !activity.sleepTimerManager.isClosingAppForSleepTimer
+    }
+
+    private fun hasLoadedStreamForSlot(slotIndex: Int, position: Int): Boolean {
+        return position >= 0 &&
+            getPlayerPosition(slotIndex) == position &&
+            getPlayer(slotIndex) != null &&
+            slotIndex !in loadJobs &&
+            !slotLoadedUrls[slotIndex].isNullOrBlank()
+    }
+
+    private fun canApplyFeedSession(sessionId: Long): Boolean = StreamFeedPolicy.canApplyFeedSession(
+        requestSessionId = sessionId,
+        currentSessionId = feedSessionId,
+        isFeedOpen = isFeedVisible,
+        isActivityStarted = isActivityAtLeastStarted()
+    )
+
+    private fun resetFeedListSession() {
+        feedSessionId++
+        reloadFeedJob?.cancel()
+        reloadFeedJob = null
+        loadMoreJob?.cancel()
+        loadMoreJob = null
+        needsReloadOnResume = false
+    }
     
     // Feed is "active" (loaded but may be hidden temporarily)
     // Feed is "active" (loaded but may be hidden temporarily)
@@ -168,11 +419,12 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
      * Called when the activity goes to background. Pauses video playback.
      */
     fun onPause() {
-        if (isFeedVisible && currentPosition >= 0) {
-            val playerPair = getPlayerForPosition(currentPosition)
-            val player = playerPair?.second
-            if (player?.state == Player.State.PLAYING) {
-                player.pause()
+        isLifecyclePaused = true
+        if (isFeedVisible) {
+            player1?.pause()
+            player2?.pause()
+            player3?.pause()
+            if (currentPosition >= 0 && !activity.sleepTimerManager.isPausedBySleepTimer) {
                 wasPausedByLifecycle = true
             }
         }
@@ -192,37 +444,101 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
     }
     
     /**
-     * Called when the activity comes to foreground. Resumes video playback if it was paused by lifecycle.
+     * Called when the activity comes to foreground. Resumes video playback if it was paused by lifecycle,
+     * applies deferred filter reloads first, and re-fetches any slot left without a loaded stream.
      */
     fun onResume() {
-        if (currentPosition >= 0 && activity.sleepTimerManager.canResumeFeed(isFeedVisible, wasPausedByLifecycle)) {
-            val playerPair = getPlayerForPosition(currentPosition)
-            if (playerPair != null && playerPair.first !in loadJobs) playerPair.second.play()
-            wasPausedByLifecycle = false
-        }
+        isLifecyclePaused = false
+        if (!isFeedVisible || !isActivityAtLeastStarted()) return
+        val currentSlot = if (currentPosition >= 0) getPlayerForPosition(currentPosition) else null
+        val shouldResumePaused = activity.sleepTimerManager.canResumeFeed(isFeedVisible, wasPausedByLifecycle)
+        val action = StreamFeedPolicy.resolveResumeAction(
+            isFeedVisible = isFeedVisible,
+            isActivityStarted = isActivityAtLeastStarted(),
+            isPlaybackPermitted = isPlaybackPermitted(),
+            needsReloadOnResume = needsReloadOnResume,
+            isLoadingList = isLoading,
+            hasStreams = streamsList.isNotEmpty(),
+            currentPosition = currentPosition,
+            hasCurrentSlotAssigned = currentSlot != null,
+            hasCurrentSlotLoadedStream = currentSlot != null && hasLoadedStreamForSlot(currentSlot.first, currentPosition),
+            hasCurrentSlotActiveFetch = currentSlot != null && currentSlot.first in loadJobs,
+            shouldResumePausedPlayer = shouldResumePaused
+        )
+        applyResumeAction(action, currentSlot)
     }
 
     fun resumeFeed() {
-        if (!isFeedActive) return
+        isLifecyclePaused = false
+        if (!isFeedActive || !isActivityAtLeastStarted()) return
         if (activity.miniPlayerManager.isMiniPlayerMode || binding.playerScreenContainer.visibility == View.VISIBLE) {
             activity.miniPlayerManager.closeMiniPlayer()
         }
         feedBinding?.root?.visibility = View.VISIBLE
         feedBinding?.root?.bringToFront()
 
-        val pos = currentPosition
-        if (player1 == null && player2 == null && player3 == null) {
-            initPlayers()
-            if (pos >= 0 && pos < streamsList.size) {
+        val currentSlot = if (currentPosition >= 0) getPlayerForPosition(currentPosition) else null
+        val action = StreamFeedPolicy.resolveResumeAction(
+            isFeedVisible = isFeedVisible,
+            isActivityStarted = isActivityAtLeastStarted(),
+            isPlaybackPermitted = isPlaybackPermitted(),
+            needsReloadOnResume = needsReloadOnResume,
+            isLoadingList = isLoading,
+            hasStreams = streamsList.isNotEmpty(),
+            currentPosition = currentPosition,
+            hasCurrentSlotAssigned = currentSlot != null,
+            hasCurrentSlotLoadedStream = currentSlot != null && hasLoadedStreamForSlot(currentSlot.first, currentPosition),
+            hasCurrentSlotActiveFetch = currentSlot != null && currentSlot.first in loadJobs,
+            shouldResumePausedPlayer = true
+        )
+        hideOtherViews()
+        applyResumeAction(action, currentSlot)
+    }
+
+    private fun applyResumeAction(
+        action: StreamFeedPolicy.ResumeAction,
+        currentSlot: Pair<Int, Player>?
+    ) {
+        when (action) {
+            StreamFeedPolicy.ResumeAction.RELOAD_FEED -> {
+                needsReloadOnResume = false
+                wasPausedByLifecycle = false
+                reloadFeed()
+            }
+            StreamFeedPolicy.ResumeAction.START_AT_VISIBLE_PAGE -> {
+                val targetPos = (feedBinding?.feedViewPager?.currentItem ?: 0)
+                    .coerceIn(0, streamsList.lastIndex)
+                wasPausedByLifecycle = false
+                initializePlayers()
+                playStreamAtPosition(targetPos)
+            }
+            StreamFeedPolicy.ResumeAction.REFETCH_CURRENT_SLOT -> {
+                val pos = currentPosition.coerceIn(0, streamsList.lastIndex)
+                if (currentSlot != null && currentSlot.first !in loadJobs && !hasLoadedStreamForSlot(currentSlot.first, pos)) {
+                    setPlayerPosition(currentSlot.first, -1)
+                }
+                wasPausedByLifecycle = false
+                initializePlayers()
                 playStreamAtPosition(pos)
             }
-        } else if (pos >= 0) {
-            val pair = getPlayerForPosition(pos)
-            if (pair != null && pair.first !in loadJobs && !activity.sleepTimerManager.isPausedBySleepTimer) {
-                pair.second.play()
+            StreamFeedPolicy.ResumeAction.RESUME_LOADED_PLAYER -> {
+                wasPausedByLifecycle = false
+                if (currentSlot != null && currentPosition in streamsList.indices) {
+                    val viewHolder = getViewHolder(currentPosition)
+                    viewHolder?.attachPlayer(currentSlot.second)
+                    currentSlot.second.setMuted(isMuted)
+                    if (currentSlot.second.state != Player.State.PLAYING) {
+                        currentSlot.second.play()
+                    }
+                    preloadNeighbors(currentPosition)
+                }
+            }
+            StreamFeedPolicy.ResumeAction.NONE -> {
+                if (currentSlot != null && currentSlot.first in loadJobs) {
+                    wasPausedByLifecycle = false
+                }
             }
         }
-        hideOtherViews()
     }
 
     /**
@@ -233,6 +549,7 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
             Toast.makeText(activity, activity.getString(R.string.no_streams_available), Toast.LENGTH_SHORT).show()
             return
         }
+        resetFeedListSession()
         activity.sleepTimerManager.clearSleepTimerPause()
 
         if (activity.miniPlayerManager.isMiniPlayerMode || binding.playerScreenContainer.visibility == View.VISIBLE) {
@@ -251,6 +568,7 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
 
         streamsList.clear()
         streamsList.addAll(channels)
+        currentPosition = -1
         clearCaches()
         setupAdapter()
         setupViewPager(startIndex)
@@ -269,6 +587,64 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
             playStreamAtPosition(startIndex)
         }
     }
+
+    /**
+     * Opens the vertical stream feed directly on cold start when configured as startup screen.
+     * Reuses preloaded featured streams when available, otherwise fetches featured live streams.
+     */
+    fun openFeedFromStartup() {
+        val preloadedData = PreloadCache.featuredStreams
+        val blocked = prefs.blockedCategories
+        val preloadedChannels = StreamFeedPolicy.filterBlockedChannels(
+            channels = preloadedData?.channels.orEmpty(),
+            blockedCategories = blocked
+        )
+        if (preloadedChannels.isNotEmpty()) {
+            openFeedFromBrowse(
+                initialStreams = preloadedChannels,
+                startIndex = 0,
+                sort = "featured",
+                categoryId = null,
+                initialCursor = preloadedData?.nextCursor,
+                categoryName = null
+            )
+            return
+        }
+
+        resetFeedListSession()
+        activity.sleepTimerManager.clearSleepTimerPause()
+        if (activity.miniPlayerManager.isMiniPlayerMode || binding.playerScreenContainer.visibility == View.VISIBLE) {
+            activity.miniPlayerManager.closeMiniPlayer()
+        }
+
+        this.currentSort = "featured"
+        this.currentCategoryId = null
+        this.currentCategoryName = null
+        this.nextCursor = null
+        this.hasMore = true
+        this.isLoading = false
+        this.currentPosition = -1
+        this.activeOriginScreen = MobilePlayerActivity.AppScreen.HOME
+        activity.setCurrentScreen(MobilePlayerActivity.AppScreen.STREAM_FEED)
+
+        if (feedBinding == null) {
+            feedBinding = LayoutStreamFeedBinding.inflate(
+                LayoutInflater.from(activity),
+                binding.root as ViewGroup,
+                false
+            )
+            (binding.root as ViewGroup).addView(feedBinding!!.root)
+            setupGlobalListeners()
+        }
+
+        showFeed()
+        hideOtherViews()
+        streamsList = mutableListOf()
+        clearCaches()
+        setupAdapter()
+        updateHeaderTitle()
+        reloadFeed()
+    }
     
     /**
      * Opens the feed using the provided list of streams.
@@ -285,6 +661,7 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
             Toast.makeText(activity, activity.getString(R.string.no_streams_available), Toast.LENGTH_SHORT).show()
             return
         }
+        resetFeedListSession()
         activity.sleepTimerManager.clearSleepTimerPause()
 
         if (activity.miniPlayerManager.isMiniPlayerMode || binding.playerScreenContainer.visibility == View.VISIBLE) {
@@ -312,6 +689,7 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
         this.nextCursor = initialCursor
         this.hasMore = !initialCursor.isNullOrEmpty()
         this.isLoading = false
+        this.currentPosition = -1
 
         if (feedBinding == null) {
             feedBinding = LayoutStreamFeedBinding.inflate(
@@ -359,6 +737,10 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
                 val viewHolder = getViewHolder(position)
                 when (state) {
                     Player.State.PLAYING -> {
+                        if (!isPlaybackPermitted()) {
+                            getPlayer(playerIndex)?.pause()
+                            return
+                        }
                         activity.runOnUiThread {
                             viewHolder?.hideLoading()
                             binding.root.postDelayed({
@@ -444,11 +826,13 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
         feedPlayerSessionId++
         val pending = loadJobs.values.toList()
         loadJobs.clear()
+        slotRequestTokens.clear()
         pending.forEach { it.cancel() }
     }
 
     private fun releasePlayers() {
         cancelPendingLoads()
+        slotLoadedUrls.clear()
         val positionsToDetach = listOf(currentPosition, player1Position, player2Position, player3Position)
             .filter { it >= 0 }
             .distinct()
@@ -476,6 +860,7 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
     }
 
     private fun initializePlayers() {
+        if (!isFeedVisible || !isActivityAtLeastStarted()) return
         if (player1 == null) {
             player1 = Player.Factory.create(activity).apply {
                 setMuted(true)
@@ -514,7 +899,11 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
     }
     
     private fun setPlayerPosition(index: Int, position: Int) {
-        if (getPlayerPosition(index) != position) loadJobs.remove(index)?.cancel()
+        if (getPlayerPosition(index) != position || position == -1) {
+            loadJobs.remove(index)?.cancel()
+            slotRequestTokens.remove(index)
+            slotLoadedUrls.remove(index)
+        }
         when(index) {
             1 -> player1Position = position
             2 -> player2Position = position
@@ -577,7 +966,7 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
      * Main method to play a stream at given position.
      */
     private fun playStreamAtPosition(position: Int) {
-        if (!isFeedVisible || activity.sleepTimerManager.isPausedBySleepTimer) return
+        if (!isPlaybackPermitted()) return
         if (position < 0 || position >= streamsList.size) return
         
         val previousPosition = currentPosition
@@ -589,7 +978,15 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
         }
         
         // Check if we already have a player for this position
-        val existingPlayer = getPlayerForPosition(position)
+        var existingPlayer = getPlayerForPosition(position)
+        if (existingPlayer != null &&
+            existingPlayer.first !in loadJobs &&
+            !hasLoadedStreamForSlot(existingPlayer.first, position)
+        ) {
+            // Slot was claimed without a loaded stream and has no active fetch: release and re-fetch.
+            setPlayerPosition(existingPlayer.first, -1)
+            existingPlayer = null
+        }
         
         if (existingPlayer != null) {
             // Player already assigned to this position - just make it current
@@ -684,21 +1081,23 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
         // Connect viewer websocket to count as viewer
         // Only if it's the current stream
         if (position == currentPosition) {
-            activity.webViewManager.startViewerWebSocket(stream.id, stream.slug, stream.livestreamId?.toString())
+            activity.startViewerWebSocket(stream.id, stream.slug, stream.livestreamId?.toString())
         }
     }
     
     private fun loadAndPlay(
-        @Suppress("UNUSED_PARAMETER") playerIndex: Int,
+        playerIndex: Int,
         player: Player,
         position: Int,
         url: String,
         viewHolder: StreamFeedAdapter.StreamViewHolder?
     ) {
+        if (!isPlaybackPermitted()) return
         viewHolder?.showLoading()
         viewHolder?.attachPlayer(player)
         
         player.load(android.net.Uri.parse(url))
+        slotLoadedUrls[playerIndex] = url
         player.setRebufferToLive(true)
         player.play()
         player.setMuted(isMuted)
@@ -716,7 +1115,10 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
     
     private fun fetchStreamForSlot(playerIndex: Int, player: Player, position: Int, stream: ChannelItem) {
         val session = feedPlayerSessionId
+        val requestToken = ++nextSlotRequestToken
         loadJobs.remove(playerIndex)?.cancel()
+        slotRequestTokens[playerIndex] = requestToken
+        slotLoadedUrls.remove(playerIndex)
         val job = activity.lifecycleScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
                 val url = try {
@@ -728,39 +1130,55 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
                 } catch (_: Exception) {
                     null
                 }
-                val target = FeedPlaybackPolicy.streamLoadTarget(
+                val action = StreamFeedPolicy.resolveSlotFetchAction(
                     requestSessionId = session,
                     currentSessionId = feedPlayerSessionId,
-                    isFeedVisible = isFeedVisible,
+                    requestToken = requestToken,
+                    currentSlotRequestToken = slotRequestTokens[playerIndex],
+                    isSamePlayerInstance = getPlayer(playerIndex) === player,
                     requestedPosition = position,
+                    playerAssignedPosition = getPlayerPosition(playerIndex),
                     currentPosition = currentPosition,
                     requestedSlug = stream.slug,
                     currentSlugAtPosition = streamsList.getOrNull(position)?.slug,
-                    isSamePlayerInstance = getPlayer(playerIndex) === player,
-                    playerAssignedPosition = getPlayerPosition(playerIndex)
+                    isFeedVisible = isFeedVisible,
+                    isActivityStarted = isActivityAtLeastStarted(),
+                    isPlaybackPermitted = isPlaybackPermitted(),
+                    hasValidUrl = !url.isNullOrBlank()
                 )
-                if (target == FeedPlaybackPolicy.StreamLoadTarget.IGNORE) return@launch
-                loadJobs.remove(playerIndex)
-                if (url.isNullOrBlank()) {
-                    setPlayerPosition(playerIndex, -1)
-                    if (target == FeedPlaybackPolicy.StreamLoadTarget.CURRENT) {
-                        getViewHolder(position)?.hideLoading()
-                        getViewHolder(position)?.showThumbnail()
+                when (action) {
+                    StreamFeedPolicy.SlotFetchAction.IGNORE_DO_NOT_RELEASE -> return@launch
+                    StreamFeedPolicy.SlotFetchAction.REJECT_AND_RELEASE_SLOT -> {
+                        if (loadJobs[playerIndex] === coroutineContext[Job]) {
+                            loadJobs.remove(playerIndex)
+                        }
+                        setPlayerPosition(playerIndex, -1)
+                        if (position == currentPosition) {
+                            getViewHolder(position)?.hideLoading()
+                            getViewHolder(position)?.showThumbnail()
+                        }
+                        return@launch
                     }
-                    return@launch
-                }
-                try {
-                    if (target == FeedPlaybackPolicy.StreamLoadTarget.CURRENT) {
-                        loadAndPlay(playerIndex, player, position, url, getViewHolder(position))
-                    } else {
-                        preloadStream(playerIndex, player, position, url)
+                    StreamFeedPolicy.SlotFetchAction.PLAY_CURRENT,
+                    StreamFeedPolicy.SlotFetchAction.PRELOAD -> {
+                        if (loadJobs[playerIndex] === coroutineContext[Job]) {
+                            loadJobs.remove(playerIndex)
+                        }
+                        val validUrl = url ?: return@launch
+                        try {
+                            if (action == StreamFeedPolicy.SlotFetchAction.PLAY_CURRENT) {
+                                loadAndPlay(playerIndex, player, position, validUrl, getViewHolder(position))
+                            } else {
+                                preloadStream(playerIndex, player, position, validUrl)
+                            }
+                            playbackUrlCache[stream.slug] = validUrl
+                        } catch (e: IllegalStateException) {
+                            android.util.Log.w("StreamFeedManager", "Unable to load slot $playerIndex", e)
+                            setPlayerPosition(playerIndex, -1)
+                            getViewHolder(position)?.hideLoading()
+                            getViewHolder(position)?.showThumbnail()
+                        }
                     }
-                    playbackUrlCache[stream.slug] = url
-                } catch (e: IllegalStateException) {
-                    android.util.Log.w("StreamFeedManager", "Unable to load slot $playerIndex", e)
-                    setPlayerPosition(playerIndex, -1)
-                    getViewHolder(position)?.hideLoading()
-                    getViewHolder(position)?.showThumbnail()
                 }
             } finally {
                 // Cancellation of an old fetch can finish after this slot has been reassigned.
@@ -786,10 +1204,17 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
     }
     
     private fun preloadPosition(position: Int) {
+        if (!isPlaybackPermitted()) return
         if (position < 0 || position >= streamsList.size) return
         
-        // Already has a player?
-        if (getPlayerForPosition(position) != null) return
+        // Already has a player? If claimed without a loaded stream or active fetch, free it first.
+        val existing = getPlayerForPosition(position)
+        if (existing != null) {
+            if (existing.first in loadJobs || hasLoadedStreamForSlot(existing.first, position)) {
+                return
+            }
+            setPlayerPosition(existing.first, -1)
+        }
         
         val stream = streamsList[position]
         
@@ -821,13 +1246,15 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
             fetchStreamForSlot(playerIndex, player, position, stream)
         }
     }
-    private fun preloadStream(@Suppress("UNUSED_PARAMETER") playerIndex: Int, player: Player, position: Int, url: String) {
+    private fun preloadStream(playerIndex: Int, player: Player, position: Int, url: String) {
+        if (!isPlaybackPermitted()) return
         val viewHolder = getViewHolder(position)
         if (viewHolder != null) {
             viewHolder.prepareForPreload(player)
         }
         
         player.load(android.net.Uri.parse(url))
+        slotLoadedUrls[playerIndex] = url
         player.setRebufferToLive(true)
         player.setMuted(true)
         player.play()
@@ -970,6 +1397,7 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
                 }
             }
             
+            activity.ensureWebViewSetup()
             activity.webViewManager.performFollowViaWebView(
                 stream.slug,
                 token,
@@ -1043,37 +1471,63 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
     }
     
     private fun loadMoreStreams() {
-        if (isLoading || !hasMore || nextCursor == null) return
-        
+        val startCursor = nextCursor
+        if (isLoading || !hasMore || startCursor.isNullOrEmpty() || !isFeedVisible || !isActivityAtLeastStarted()) return
+
+        val sessionId = feedSessionId
+        val sort = currentSort
+        val categoryId = currentCategoryId
+        val langs = prefs.streamLanguages.toList()
+        val blocked = prefs.blockedCategories.toSet()
+        val existingIds = streamsList.map { it.id }.toSet()
+
         isLoading = true
-        
-        activity.lifecycleScope.launch {
+        loadMoreJob?.cancel()
+        loadMoreJob = activity.lifecycleScope.launch {
             try {
-                val langs = prefs.streamLanguages.toList()
-                val result = withContext(Dispatchers.IO) {
-                    repository.getFilteredLiveStreams(
-                        sort = currentSort,
-                        categoryId = currentCategoryId,
-                        languages = if (langs.isNotEmpty()) langs else null,
-                        after = nextCursor
+                val pageResult = StreamFeedPolicy.fetchNextVisiblePage(
+                    initialCursor = startCursor,
+                    blockedCategories = blocked,
+                    existingIds = existingIds,
+                    fetchPage = { cursor ->
+                        val result = withContext(Dispatchers.IO) {
+                            repository.getFilteredLiveStreams(
+                                sort = sort,
+                                categoryId = categoryId,
+                                languages = if (langs.isNotEmpty()) langs else null,
+                                after = cursor
+                            )
+                        }
+                        val response = result.getOrNull() ?: return@fetchNextVisiblePage null
+                        response.channels to response.nextCursor
+                    }
+                )
+
+                withContext(Dispatchers.Main) {
+                    if (!canApplyFeedSession(sessionId)) return@withContext
+                    val currentIds = streamsList.map { it.id }.toSet()
+                    val uniqueChannels = StreamFeedPolicy.filterBlockedChannels(
+                        channels = pageResult.channels,
+                        blockedCategories = prefs.blockedCategories.toSet(),
+                        existingIds = currentIds
                     )
+                    if (uniqueChannels.isNotEmpty()) {
+                        feedAdapter?.addStreams(uniqueChannels)
+                    }
+                    nextCursor = pageResult.nextCursor
+                    hasMore = pageResult.hasMore && uniqueChannels.isNotEmpty()
                 }
-                
-                val response = result.getOrNull()
-                val newChannels = response?.channels ?: emptyList()
-                
-                val existingIds = streamsList.map { it.id }.toSet()
-                val uniqueChannels = newChannels.filter { it.id !in existingIds }
-                
-                if (uniqueChannels.isNotEmpty()) {
-                    feedAdapter?.addStreams(uniqueChannels)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep existing list intact on pagination error
+            } finally {
+                if (loadMoreJob === coroutineContext[Job]) {
+                    loadMoreJob = null
                 }
-                
-                nextCursor = response?.nextCursor
-                hasMore = !nextCursor.isNullOrEmpty() && uniqueChannels.isNotEmpty()
-                isLoading = false
-            } catch (e: Exception) {
-                isLoading = false
+                if (sessionId == feedSessionId) {
+                    isLoading = false
+                }
             }
         }
     }
@@ -1162,11 +1616,13 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
     }
     
     fun closeFeed() {
+        resetFeedListSession()
         releasePlayers()
 
         currentPosition = -1
         feedBinding?.feedViewPager?.adapter = null
         feedAdapter = null
+        feedBinding?.feedLoadingOverlay?.visibility = View.GONE
         clearCaches()
         
         // Clear screen on flag
@@ -1186,10 +1642,7 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
                 activity.setCurrentScreen(MobilePlayerActivity.AppScreen.CATEGORY_DETAILS)
             }
             activeOriginScreen == MobilePlayerActivity.AppScreen.HOME -> {
-                binding.homeScreenContainer.root.visibility = View.VISIBLE
-                binding.mobileHeader.visibility = View.VISIBLE
-                activity.isHomeScreenVisible = true
-                activity.setCurrentScreen(MobilePlayerActivity.AppScreen.HOME)
+                activity.showHomeScreen()
             }
             activeOriginScreen == MobilePlayerActivity.AppScreen.FOLLOWING -> {
                 binding.followingScreenContainer.root.visibility = View.VISIBLE
@@ -1301,66 +1754,109 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
     }
     
     private fun reloadFeed() {
-        if (isLoading) return
+        resetFeedListSession()
+        val sessionId = feedSessionId
+        val sort = currentSort
+        val categoryId = currentCategoryId
+        val langs = prefs.streamLanguages.toList()
+        val blocked = prefs.blockedCategories.toSet()
+
         isLoading = true
-        
         feedBinding?.feedLoadingOverlay?.visibility = View.VISIBLE
-        
-        // Load new initial batch
-        activity.lifecycleScope.launch {
+
+        // Load new initial batch bound to feedSessionId and cancelled on close/reopen.
+        reloadFeedJob = activity.lifecycleScope.launch {
             try {
-                val langs = prefs.streamLanguages.toList()
-                val result = withContext(Dispatchers.IO) {
-                    repository.getFilteredLiveStreams(
-                        sort = currentSort,
-                        categoryId = currentCategoryId,
-                        languages = if (langs.isNotEmpty()) langs else null,
-                        after = null
-                    )
-                }
-                
-                val response = result.getOrNull()
-                val channels = response?.channels ?: emptyList()
-                val newCursor = response?.nextCursor
-                
+                var firstPageFailed = false
+                var isFirstPage = true
+                val pageResult = StreamFeedPolicy.fetchNextVisiblePage(
+                    initialCursor = null,
+                    blockedCategories = blocked,
+                    fetchPage = { cursor ->
+                        val result = withContext(Dispatchers.IO) {
+                            repository.getFilteredLiveStreams(
+                                sort = sort,
+                                categoryId = categoryId,
+                                languages = if (langs.isNotEmpty()) langs else null,
+                                after = cursor
+                            )
+                        }
+                        val response = result.getOrNull()
+                        if (response == null) {
+                            if (isFirstPage) firstPageFailed = true
+                            isFirstPage = false
+                            null
+                        } else {
+                            isFirstPage = false
+                            response.channels to response.nextCursor
+                        }
+                    }
+                )
+
                 withContext(Dispatchers.Main) {
+                    if (!canApplyFeedSession(sessionId)) {
+                        if (sessionId == feedSessionId && isFeedVisible && !isActivityAtLeastStarted()) {
+                            needsReloadOnResume = true
+                        }
+                        return@withContext
+                    }
+                    if (firstPageFailed) {
+                        Toast.makeText(activity, activity.getString(R.string.streams_load_failed), Toast.LENGTH_SHORT).show()
+                        return@withContext
+                    }
+
+                    needsReloadOnResume = false
                     stopCurrentStream()
                     clearCaches()
-                    
+
+                    val channels = StreamFeedPolicy.filterBlockedChannels(
+                        channels = pageResult.channels,
+                        blockedCategories = prefs.blockedCategories.toSet()
+                    )
                     streamsList.clear()
                     streamsList.addAll(channels)
                     feedAdapter?.notifyDataSetChanged()
-                    
-                    nextCursor = newCursor
-                    hasMore = !nextCursor.isNullOrEmpty()
-                    
+
+                    nextCursor = pageResult.nextCursor
+                    hasMore = pageResult.hasMore
+
                     // Reset player assignments for new list
                     cancelPendingLoads()
+                    slotLoadedUrls.clear()
                     player1Position = -1
                     player2Position = -1
                     player3Position = -1
                     currentPosition = -1
-                    
+
                     setupViewPager(0)
-                    initializePlayers() // re-check
                     updateHeaderTitle()
-                    
-                    isLoading = false
-                    feedBinding?.feedLoadingOverlay?.visibility = View.GONE
-                    
+
                     if (streamsList.isNotEmpty()) {
+                        initializePlayers()
                         feedBinding?.feedViewPager?.post {
-                            playStreamAtPosition(0)
+                            if (canApplyFeedSession(sessionId) && isPlaybackPermitted() && streamsList.isNotEmpty()) {
+                                playStreamAtPosition(0)
+                            }
                         }
                     } else {
                         Toast.makeText(activity, activity.getString(R.string.no_streams_available), Toast.LENGTH_SHORT).show()
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
-                     isLoading = false
-                     feedBinding?.feedLoadingOverlay?.visibility = View.GONE
-                     Toast.makeText(activity, activity.getString(R.string.streams_load_failed), Toast.LENGTH_SHORT).show()
+                    if (canApplyFeedSession(sessionId)) {
+                        Toast.makeText(activity, activity.getString(R.string.streams_load_failed), Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } finally {
+                if (reloadFeedJob === coroutineContext[Job]) {
+                    reloadFeedJob = null
+                }
+                if (sessionId == feedSessionId) {
+                    isLoading = false
+                    feedBinding?.feedLoadingOverlay?.visibility = View.GONE
                 }
             }
         }

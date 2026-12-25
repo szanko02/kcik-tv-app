@@ -10,7 +10,9 @@
  */
 package dev.xacnio.kciktv.mobile.ui.chat
 
+import dev.xacnio.kciktv.shared.ui.chat.ChatBlacklistPolicy
 import dev.xacnio.kciktv.shared.ui.chat.ChatFlushPolicy
+import dev.xacnio.kciktv.shared.ui.chat.ChatNoiseFilterPolicy
 import dev.xacnio.kciktv.shared.ui.chat.ChatRulesManager
 import dev.xacnio.kciktv.shared.data.model.ChannelItem
 
@@ -149,6 +151,9 @@ class ChatSettingsSheetManager(
         chatUiManager.applyChatHorizontalPadding(prefs.chatHorizontalPaddingDp)
         chatUiManager.chatAdapter.setShowTimestamps(prefs.chatShowTimestamps)
         chatUiManager.chatAdapter.setShowSeconds(prefs.chatShowSeconds)
+        chatUiManager.chatAdapter.alternatingRowBackgroundEnabled = prefs.chatAlternatingRowsEnabled
+        chatUiManager.chatAdapter.coloredMeEnabled = prefs.chatColoredMeEnabled
+        chatUiManager.refreshBlacklistCache()
         chatUiManager.chatAdapter.setAnimationType(prefs.chatMessageAnimation)
         chatUiManager.chatAdapter.setHighlightSettings(
             prefs.highlightOwnMessages,
@@ -157,7 +162,8 @@ class ChatSettingsSheetManager(
             prefs.highlightVips,
             prefs.highlightOg,
             prefs.chatUseNameColorForHighlight,
-            prefs.highlightFillBackground
+            prefs.highlightFillBackground,
+            ChatNoiseFilterPolicy.parseHighlightWords(prefs.chatHighlightWords)
         )
 
         // Apply to ChatUiManager (animation + flush interval)
@@ -418,6 +424,18 @@ class ChatSettingsSheetManager(
         val switchFloatingEmotes = view.findViewById<SwitchCompat>(R.id.switchFloatingEmotes)
         val switchChatPinchResize = view.findViewById<SwitchCompat>(R.id.switchChatPinchResize)
         val switchSideChatHandle = view.findViewById<SwitchCompat>(R.id.switchSideChatHandle)
+        val switchAlternatingRows = view.findViewById<SwitchCompat>(R.id.switchAlternatingRows)
+        val switchColoredMe = view.findViewById<SwitchCompat>(R.id.switchColoredMe)
+        val textChatBlacklistWordsValue = view.findViewById<TextView>(R.id.textChatBlacklistWordsValue)
+        val textChatBlacklistUsersValue = view.findViewById<TextView>(R.id.textChatBlacklistUsersValue)
+        val switchChatHideBots = view.findViewById<SwitchCompat>(R.id.switchChatHideBots)
+        val switchChatHideSubNotices = view.findViewById<SwitchCompat>(R.id.switchChatHideSubNotices)
+        val switchChatHideRedemptions = view.findViewById<SwitchCompat>(R.id.switchChatHideRedemptions)
+        val switchChatHideServiceMessages = view.findViewById<SwitchCompat>(R.id.switchChatHideServiceMessages)
+        val switchChatNoLinkDisclaimer = view.findViewById<SwitchCompat>(R.id.switchChatNoLinkDisclaimer)
+        val switchChatLinkPip = view.findViewById<SwitchCompat>(R.id.switchChatLinkPip)
+        val switchChatNoCopyToast = view.findViewById<SwitchCompat>(R.id.switchChatNoCopyToast)
+        val textChatHighlightWordsValue = view.findViewById<TextView>(R.id.textChatHighlightWordsValue)
         val chatAppearanceRefreshOptions = view.findViewById<LinearLayout>(R.id.chatAppearanceRefreshOptions)
         val btnResetChatDefaults = view.findViewById<View>(R.id.btnResetChatDefaults)
 
@@ -429,7 +447,16 @@ class ChatSettingsSheetManager(
             switchEmoteCombo,
             switchFloatingEmotes,
             switchChatPinchResize,
-            switchSideChatHandle
+            switchSideChatHandle,
+            switchAlternatingRows,
+            switchColoredMe,
+            switchChatHideBots,
+            switchChatHideSubNotices,
+            switchChatHideRedemptions,
+            switchChatHideServiceMessages,
+            switchChatNoLinkDisclaimer,
+            switchChatLinkPip,
+            switchChatNoCopyToast
         ).forEach { switch ->
             switch.trackTintList = themeColorStateList
             switch.thumbTintList = thumbColorStateList
@@ -872,6 +899,122 @@ class ChatSettingsSheetManager(
             activity.fullscreenToggleManager.updateSideChatHandleVisibility()
         }
 
+        // Alternating Row Shading
+        switchAlternatingRows.isChecked = prefs.chatAlternatingRowsEnabled
+        switchAlternatingRows.setOnCheckedChangeListener { _, isChecked ->
+            if (isSyncingControls) return@setOnCheckedChangeListener
+            prefs.chatAlternatingRowsEnabled = isChecked
+            chatUiManager.chatAdapter.alternatingRowBackgroundEnabled = isChecked
+        }
+
+        // Colored /me Messages
+        switchColoredMe.isChecked = prefs.chatColoredMeEnabled
+        switchColoredMe.setOnCheckedChangeListener { _, isChecked ->
+            if (isSyncingControls) return@setOnCheckedChangeListener
+            prefs.chatColoredMeEnabled = isChecked
+            chatUiManager.chatAdapter.coloredMeEnabled = isChecked
+        }
+
+        // Local Blacklist & Highlight Words Editors
+        fun updateBlacklistSummaries() {
+            val wordsCount = ChatBlacklistPolicy.parseBlockedWords(prefs.chatBlacklistWords).size
+            textChatBlacklistWordsValue.text =
+                if (wordsCount > 0) wordsCount.toString() else activity.getString(R.string.off)
+            val usersCount = ChatBlacklistPolicy.parseBlockedUsers(prefs.chatBlacklistUsers).size
+            textChatBlacklistUsersValue.text =
+                if (usersCount > 0) usersCount.toString() else activity.getString(R.string.off)
+            val highlightCount = ChatNoiseFilterPolicy.parseHighlightWords(prefs.chatHighlightWords).size
+            textChatHighlightWordsValue.text =
+                if (highlightCount > 0) highlightCount.toString() else activity.getString(R.string.off)
+        }
+        updateBlacklistSummaries()
+
+        view.findViewById<View>(R.id.btnChatBlacklistWords).setOnClickListener {
+            showBlacklistEditorDialog(
+                titleRes = R.string.chat_blacklist_words,
+                hintRes = R.string.chat_blacklist_words_hint,
+                currentRaw = prefs.chatBlacklistWords
+            ) { updatedRaw ->
+                prefs.chatBlacklistWords = updatedRaw
+                chatUiManager.refreshBlacklistCache()
+                updateBlacklistSummaries()
+            }
+        }
+
+        view.findViewById<View>(R.id.btnChatBlacklistUsers).setOnClickListener {
+            showBlacklistEditorDialog(
+                titleRes = R.string.chat_blacklist_users,
+                hintRes = R.string.chat_blacklist_users_hint,
+                currentRaw = prefs.chatBlacklistUsers
+            ) { updatedRaw ->
+                prefs.chatBlacklistUsers = updatedRaw
+                chatUiManager.refreshBlacklistCache()
+                updateBlacklistSummaries()
+            }
+        }
+
+        // Chat Noise Filters (live purge on toggle)
+        switchChatHideBots.isChecked = prefs.chatHideBotsEnabled
+        switchChatHideBots.setOnCheckedChangeListener { _, isChecked ->
+            if (isSyncingControls) return@setOnCheckedChangeListener
+            prefs.chatHideBotsEnabled = isChecked
+            chatUiManager.refreshBlacklistCache()
+        }
+
+        switchChatHideSubNotices.isChecked = prefs.chatHideSubNoticesEnabled
+        switchChatHideSubNotices.setOnCheckedChangeListener { _, isChecked ->
+            if (isSyncingControls) return@setOnCheckedChangeListener
+            prefs.chatHideSubNoticesEnabled = isChecked
+            chatUiManager.refreshBlacklistCache()
+        }
+
+        switchChatHideRedemptions.isChecked = prefs.chatHideRedemptionsEnabled
+        switchChatHideRedemptions.setOnCheckedChangeListener { _, isChecked ->
+            if (isSyncingControls) return@setOnCheckedChangeListener
+            prefs.chatHideRedemptionsEnabled = isChecked
+            chatUiManager.refreshBlacklistCache()
+        }
+
+        switchChatHideServiceMessages.isChecked = prefs.chatHideServiceMessagesEnabled
+        switchChatHideServiceMessages.setOnCheckedChangeListener { _, isChecked ->
+            if (isSyncingControls) return@setOnCheckedChangeListener
+            prefs.chatHideServiceMessagesEnabled = isChecked
+            chatUiManager.refreshBlacklistCache()
+        }
+
+        // Chat Link & Clipboard QoL
+        switchChatNoLinkDisclaimer.isChecked = prefs.chatNoLinkDisclaimerEnabled
+        switchChatNoLinkDisclaimer.setOnCheckedChangeListener { _, isChecked ->
+            if (isSyncingControls) return@setOnCheckedChangeListener
+            prefs.chatNoLinkDisclaimerEnabled = isChecked
+        }
+
+        switchChatLinkPip.isChecked = prefs.chatLinkPipEnabled
+        switchChatLinkPip.setOnCheckedChangeListener { _, isChecked ->
+            if (isSyncingControls) return@setOnCheckedChangeListener
+            prefs.chatLinkPipEnabled = isChecked
+        }
+
+        switchChatNoCopyToast.isChecked = prefs.chatNoCopyToastEnabled
+        switchChatNoCopyToast.setOnCheckedChangeListener { _, isChecked ->
+            if (isSyncingControls) return@setOnCheckedChangeListener
+            prefs.chatNoCopyToastEnabled = isChecked
+        }
+
+        view.findViewById<View>(R.id.btnChatHighlightWords).setOnClickListener {
+            showBlacklistEditorDialog(
+                titleRes = R.string.chat_highlight_words,
+                hintRes = R.string.chat_highlight_words_hint,
+                currentRaw = prefs.chatHighlightWords,
+                savedToastRes = R.string.chat_highlight_words_saved,
+                clearedToastRes = R.string.chat_highlight_words_cleared
+            ) { updatedRaw ->
+                prefs.chatHighlightWords = updatedRaw
+                chatUiManager.refreshHighlightWords()
+                updateBlacklistSummaries()
+            }
+        }
+
         // Chat Refresh Rate chips inside Chat Appearance -> Features
         renderAppearanceRefreshChipsAction = { renderRefreshRateChips(chatAppearanceRefreshOptions) }
         renderRefreshRateChips(chatAppearanceRefreshOptions)
@@ -1033,6 +1176,16 @@ class ChatSettingsSheetManager(
                 switchFloatingEmotes.isChecked = prefs.floatingEmotesEnabled
                 switchChatPinchResize.isChecked = prefs.chatPinchToResizeEnabled
                 switchSideChatHandle.isChecked = prefs.sideChatResizeHandleEnabled
+                switchAlternatingRows.isChecked = prefs.chatAlternatingRowsEnabled
+                switchColoredMe.isChecked = prefs.chatColoredMeEnabled
+                switchChatHideBots.isChecked = prefs.chatHideBotsEnabled
+                switchChatHideSubNotices.isChecked = prefs.chatHideSubNoticesEnabled
+                switchChatHideRedemptions.isChecked = prefs.chatHideRedemptionsEnabled
+                switchChatHideServiceMessages.isChecked = prefs.chatHideServiceMessagesEnabled
+                switchChatNoLinkDisclaimer.isChecked = prefs.chatNoLinkDisclaimerEnabled
+                switchChatLinkPip.isChecked = prefs.chatLinkPipEnabled
+                switchChatNoCopyToast.isChecked = prefs.chatNoCopyToastEnabled
+                updateBlacklistSummaries()
 
                 textChatAnimationValue.text = getChatAnimationValue()
 
@@ -1955,10 +2108,78 @@ class ChatSettingsSheetManager(
             R.id.textValueSideChatWidth,
             R.id.textValueChatOverlayOpacity,
             R.id.textValueChatOverlayEdgeMargin,
-            R.id.textChatAnimationValue
+            R.id.textChatAnimationValue,
+            R.id.textChatBlacklistWordsValue,
+            R.id.textChatBlacklistUsersValue,
+            R.id.textChatHighlightWordsValue
         ).forEach { id ->
             view.findViewById<TextView>(id)?.setTextColor(palette.accent)
         }
+    }
+
+    private fun showBlacklistEditorDialog(
+        titleRes: Int,
+        hintRes: Int,
+        currentRaw: String,
+        savedToastRes: Int = R.string.chat_blacklist_saved,
+        clearedToastRes: Int = R.string.chat_blacklist_cleared,
+        onSave: (String) -> Unit
+    ) {
+        val palette = ThemeEngine.resolve(activity, prefs)
+        val density = activity.resources.displayMetrics.density
+        val padH = (20 * density).toInt()
+        val padV = (12 * density).toInt()
+
+        val container = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padH, padV, padH, (4 * density).toInt())
+        }
+
+        val editText = android.widget.EditText(activity).apply {
+            setText(currentRaw)
+            setSelection(currentRaw.length)
+            hint = activity.getString(hintRes)
+            setTextColor(palette.textPrimary)
+            setHintTextColor(palette.textMuted)
+            minLines = 5
+            maxLines = 10
+            gravity = android.view.Gravity.TOP or android.view.Gravity.START
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            background = GradientDrawable().apply {
+                setColor(palette.surfaceInput)
+                cornerRadius = 10f * density
+                setStroke((1 * density).toInt().coerceAtLeast(1), palette.divider)
+            }
+            val innerPad = (12 * density).toInt()
+            setPadding(innerPad, innerPad, innerPad, innerPad)
+        }
+        container.addView(editText)
+
+        val dialog = androidx.appcompat.app.AlertDialog.Builder(activity)
+            .setTitle(titleRes)
+            .setView(container)
+            .setPositiveButton(R.string.save) { _, _ ->
+                onSave(editText.text?.toString()?.trim().orEmpty())
+                android.widget.Toast.makeText(
+                    activity,
+                    savedToastRes,
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
+            .setNeutralButton(R.string.chat_blacklist_clear) { _, _ ->
+                onSave("")
+                android.widget.Toast.makeText(
+                    activity,
+                    clearedToastRes,
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+
+        ThemeEngine.styleAlertDialog(dialog, palette)
     }
 
     private fun renderRefreshRateChips(container: LinearLayout) {

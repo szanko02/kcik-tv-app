@@ -48,6 +48,32 @@ class AuthManager(
         const val TAG = "AuthManager"
     }
 
+    private var hasObservedOwner = false
+    private var lastObservedOwnerKey: String? = null
+
+    private fun currentOwnerKey(): String? =
+        if (prefs.isLoggedIn) PreloadCache.accountOwnerKey(prefs.userId, prefs.username, prefs.authToken)
+        else null
+
+    private fun invalidateCachesForAccountChange(reloadVisibleScreens: Boolean) {
+        PreloadCache.clearFollowing()
+        activity.homeScreenManager.clearForAccountChange()
+        activity.followingManager.clearForAccountChange()
+        activity.channelProfileManager.clearForAccountChange()
+        activity.homeDataLoaded = false
+        activity.followingDataLoaded = false
+        if (reloadVisibleScreens) {
+            val isFollowingVisible = activity.binding.followingScreenContainer.root.visibility == View.VISIBLE
+            val isHomeVisible = activity.binding.homeScreenContainer.root.visibility == View.VISIBLE
+            if (isFollowingVisible) {
+                activity.followingManager.refreshForAccountSwitch()
+            }
+            if (isHomeVisible) {
+                activity.homeScreenManager.loadHomeScreenData()
+            }
+        }
+    }
+
     internal fun syncLiveNotifications() {
         NotificationWorkScheduler.syncLiveStreamCheck(activity, prefs)
     }
@@ -62,6 +88,9 @@ class AuthManager(
         if (prefs.activeAccountId == userId) return
 
         prefs.applyAccount(target)
+        hasObservedOwner = true
+        lastObservedOwnerKey = currentOwnerKey()
+        NotificationWorkScheduler.clearAccountState(activity, lastObservedOwnerKey)
         syncLiveNotifications()
 
         val cookieManager = CookieManager.getInstance()
@@ -89,20 +118,7 @@ class AuthManager(
         activity.fetchLoyaltyPoints()
 
         // Invalidate account-specific caches so home and following screens reload fresh data
-        PreloadCache.followingStreams = null
-        PreloadCache.followingStreamsForTab = null
-        activity.homeDataLoaded = false
-        activity.followingDataLoaded = false
-
-        // If home or following screen is currently visible, reload it immediately
-        val isFollowingVisible = activity.binding.followingScreenContainer.root.visibility == android.view.View.VISIBLE
-        val isHomeVisible = activity.binding.homeScreenContainer.root.visibility == android.view.View.VISIBLE
-        if (isFollowingVisible) {
-            activity.followingManager.refreshForAccountSwitch()
-        }
-        if (isHomeVisible) {
-            activity.homeScreenManager.loadHomeScreenData()
-        }
+        invalidateCachesForAccountChange(reloadVisibleScreens = true)
 
         Toast.makeText(activity, activity.getString(R.string.account_switched, target.username), Toast.LENGTH_SHORT).show()
     }
@@ -183,6 +199,7 @@ class AuthManager(
                 withContext(Dispatchers.Main) {
                     val loggedOutUserId = prefs.userId
                     prefs.clearAuth()
+                    NotificationWorkScheduler.clearAccountState(activity)
                     prefs.removeAccount(loggedOutUserId)
                     cookieManager.removeAllCookies(null)
                     cookieManager.flush()
@@ -205,6 +222,9 @@ class AuthManager(
                     }
 
                     syncLiveNotifications()
+                    hasObservedOwner = true
+                    lastObservedOwnerKey = currentOwnerKey()
+                    invalidateCachesForAccountChange(reloadVisibleScreens = true)
                     activity.updateChatLoginState()
                     activity.updateUserHeaderState()
                     activity.rebindCurrentChannelSession()
@@ -249,6 +269,7 @@ class AuthManager(
         val cookieManager = CookieManager.getInstance()
 
         prefs.clearAuth()
+        NotificationWorkScheduler.clearAccountState(activity)
         prefs.removeAccount(deadUserId)
         cookieManager.removeAllCookies(null)
         cookieManager.flush()
@@ -278,6 +299,9 @@ class AuthManager(
         }
 
         syncLiveNotifications()
+        hasObservedOwner = true
+        lastObservedOwnerKey = currentOwnerKey()
+        invalidateCachesForAccountChange(reloadVisibleScreens = true)
         activity.updateChatLoginState()
         activity.updateUserHeaderState()
         activity.rebindCurrentChannelSession()
@@ -286,6 +310,17 @@ class AuthManager(
     }
 
     fun updateUserHeaderState() {
+        val currentOwner = currentOwnerKey()
+        if (!hasObservedOwner) {
+            hasObservedOwner = true
+            lastObservedOwnerKey = currentOwner
+        } else if (currentOwner != lastObservedOwnerKey) {
+            lastObservedOwnerKey = currentOwner
+            NotificationWorkScheduler.clearAccountState(activity, currentOwner)
+            syncLiveNotifications()
+            invalidateCachesForAccountChange(reloadVisibleScreens = true)
+        }
+
         if (prefs.isLoggedIn) {
             binding.mobileProfilePic.visibility = View.VISIBLE
             binding.mobileDailyRewardBtn.visibility = View.VISIBLE

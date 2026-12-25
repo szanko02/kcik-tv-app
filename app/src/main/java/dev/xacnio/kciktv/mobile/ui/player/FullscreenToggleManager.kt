@@ -1608,6 +1608,9 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         fullscreenManager.isFullscreen = true
         updateFullscreenButtonState()
         updateTheatreModeButtonState()
+        activity.broadcastManager.updateBatteryLabelUi()
+        activity.playbackStatusManager.updateLatencyLabelUi()
+        activity.overlayControlManager.updateRefreshButtonUi()
 
         // Default: Fit for landscape/16:9 streams, Fill for vertical 9:16 streams
         isTheatreFitMode = !(currentVideoHeight > 0 && currentVideoWidth > 0 && currentVideoHeight > currentVideoWidth)
@@ -1741,6 +1744,8 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         if (!isTheatreMode) return
 
         activity.videoZoomController.resetZoom(animate = false)
+        activity.playerGestureManager.cancelGestureFeedback()
+        activity.playerGestureManager.restoreWindowBrightness()
 
         // Cancel any pending chat collapse and detach scroll listener
         cancelChatCollapse()
@@ -2218,6 +2223,9 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         fullscreenManager.isFullscreen = false
         updateFullscreenButtonState()
         updateTheatreModeButtonState()
+        activity.broadcastManager.updateBatteryLabelUi()
+        activity.playbackStatusManager.updateLatencyLabelUi()
+        activity.overlayControlManager.updateRefreshButtonUi()
         applyDisplayCutoutMode()
         applyEffectiveVideoResizeMode()
         refreshPlayerWindowInsets()
@@ -2386,6 +2394,8 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         pendingPortraitExitFallback = null
 
         activity.videoZoomController.resetZoom(animate = false)
+        activity.playerGestureManager.cancelGestureFeedback()
+        activity.playerGestureManager.restoreWindowBrightness()
         if (isTheatreMode) {
             exitTheatreMode()
             return
@@ -2802,6 +2812,9 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         )
         updateSideChatButtonsState()
         updateTheatreModeButtonState()
+        activity.broadcastManager.updateBatteryLabelUi()
+        activity.playbackStatusManager.updateLatencyLabelUi()
+        activity.overlayControlManager.updateRefreshButtonUi()
     }
 
     fun setFullscreenResizeMode(mode: VideoScaleMode, showFeedback: Boolean = false) {
@@ -4058,6 +4071,9 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         }
         updateSideChatButtonsState()
         updateTheatreModeButtonState()
+        activity.broadcastManager.updateBatteryLabelUi()
+        activity.playbackStatusManager.updateLatencyLabelUi()
+        activity.overlayControlManager.updateRefreshButtonUi()
     }
 
     private fun applyChatInputBackground(

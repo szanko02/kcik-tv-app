@@ -63,6 +63,9 @@ class OverlayControlManager(private val activity: MobilePlayerActivity) {
             binding.videoOverlay.visibility = View.VISIBLE
             binding.videoTopBar.visibility = View.VISIBLE
         }
+        activity.broadcastManager.updateBatteryLabelUi()
+        activity.playbackStatusManager.updateLatencyLabelUi()
+        updateRefreshButtonUi()
 
         // Handle error/offline state visibility
         if (activity.isErrorStateActive) {
@@ -161,6 +164,20 @@ class OverlayControlManager(private val activity: MobilePlayerActivity) {
         try {
             activity.fullscreenToggleManager.updateSideChatOverlayState(false)
         } catch(e: Exception) {}
+    }
+
+    fun updateRefreshButtonUi() {
+        if (!activity.isPlayerBindingReady()) return
+        val isTheatreMode = try { activity.fullscreenToggleManager.isTheatreMode } catch (_: Exception) { false }
+        val isInPip = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N &&
+            activity.isInPictureInPictureMode
+        val isMiniPlayer = try { activity.miniPlayerManager.isMiniPlayerMode } catch (_: Exception) { false }
+        binding.refreshPlayerButton.visibility =
+            if (activity.prefs.playerRefreshButtonEnabled && !isTheatreMode && !isInPip && !isMiniPlayer) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
     }
 
     /**

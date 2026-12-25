@@ -32,8 +32,10 @@ import dev.xacnio.kciktv.shared.data.model.ClipCreator
 import dev.xacnio.kciktv.shared.util.ShimmerDrawable
 import dev.xacnio.kciktv.shared.util.CategoryUtils
 import dev.xacnio.kciktv.shared.util.ThumbnailCacheHelper
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
@@ -63,16 +65,73 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
     private var isHomeVisible = false
     private var isHeroScrollVisible = true
     private var scrollListenerAttached = false
+    private var homeLoadJob: Job? = null
+    private var activeHomeLoadGeneration = 0L
+
+    private fun currentOwnerKey(): String? =
+        if (prefs.isLoggedIn && !prefs.authToken.isNullOrBlank()) {
+            PreloadCache.accountOwnerKey(prefs.userId, prefs.username, prefs.authToken)
+        } else {
+            null
+        }
+
+    private fun clearLiveStoriesRowUi() {
+        val recycler = binding.homeScreenContainer.homeLiveStoriesRecycler
+        (recycler.adapter as? LiveStoryAdapter)?.submitList(emptyList())
+        recycler.adapter = null
+        binding.homeScreenContainer.homeLiveStoriesSection.visibility = View.GONE
+    }
+
+    private fun clearFollowingChannelsRowUi() {
+        val recycler = binding.homeScreenContainer.homeFollowingRecycler
+        recycler.adapter = null
+        binding.homeScreenContainer.homeFollowingSection.visibility = View.GONE
+    }
+
+    private fun clearFollowingRowsUi() {
+        clearLiveStoriesRowUi()
+        clearFollowingChannelsRowUi()
+    }
+
+    fun clearForAccountChange() {
+        homeLoadJob?.cancel()
+        homeLoadJob = null
+        activeHomeLoadGeneration++
+        clearFollowingRowsUi()
+        binding.homeScreenContainer.homeSwipeRefresh.isRefreshing = false
+        val shimmerFollowingSection = binding.homeScreenContainer.homeShimmerLayout.root
+            .findViewById<View>(R.id.shimmerFollowingSection)
+        if (shimmerFollowingSection != null) {
+            shimmerFollowingSection.visibility = if (prefs.isLoggedIn) View.VISIBLE else View.GONE
+        }
+        activity.homeDataLoaded = false
+    }
 
     fun loadHomeScreenData() {
+        homeLoadJob?.cancel()
+        homeLoadJob = null
+        val requestGen = ++activeHomeLoadGeneration
+        val requestLoggedIn = prefs.isLoggedIn
+        val requestToken = if (requestLoggedIn) prefs.authToken?.takeIf { it.isNotBlank() } else null
+        val requestOwnerKey = if (requestLoggedIn && requestToken != null) {
+            PreloadCache.accountOwnerKey(prefs.userId, prefs.username, requestToken)
+        } else {
+            null
+        }
+
         val isSwipeRefreshing = binding.homeScreenContainer.homeSwipeRefresh.isRefreshing
+        val preloadedFollowing = requestOwnerKey?.let { PreloadCache.getFollowingStreamsForOwner(it) }
         
         // Unified check for preloaded data
         val hasPreloadedData = PreloadCache.categories != null && 
                                PreloadCache.featuredStreams != null && 
-                               (!prefs.isLoggedIn || PreloadCache.followingStreams != null)
+                               (!requestLoggedIn || preloadedFollowing != null)
         
-        Log.d("Preload", "HomeScreen - Check: hasPreloaded=$hasPreloadedData (Cats=${PreloadCache.categories != null}, Featured=${PreloadCache.featuredStreams != null}, Following=${PreloadCache.followingStreams != null})")
+        Log.d("Preload", "HomeScreen - Check: hasPreloaded=$hasPreloadedData (Cats=${PreloadCache.categories != null}, Featured=${PreloadCache.featuredStreams != null}, Following=${preloadedFollowing != null})")
+
+        if (!requestLoggedIn || requestToken == null || requestOwnerKey == null) {
+            clearFollowingRowsUi()
+        }
 
         // Priority 1: If we have preloaded data, hide ALL loading indicators IMMEDIATELY
         if (hasPreloadedData) {
@@ -88,11 +147,11 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
             // Hide following shimmer if not logged in
             val shimmerFollowingSection = binding.homeScreenContainer.homeShimmerLayout.root.findViewById<View>(R.id.shimmerFollowingSection)
             if (shimmerFollowingSection != null) {
-                shimmerFollowingSection.visibility = if (prefs.isLoggedIn) View.VISIBLE else View.GONE
+                shimmerFollowingSection.visibility = if (requestLoggedIn) View.VISIBLE else View.GONE
             }
         }
         
-        activity.lifecycleScope.launch {
+        homeLoadJob = activity.lifecycleScope.launch {
             try {
                 // Load categories (Check cache first)
                 val catTask = async(Dispatchers.IO) { 
@@ -107,22 +166,26 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
                     }
                 }
                 
-                // Load following if logged in (Check cache first)
-                val followingTask: Deferred<List<ChannelItem>>? = if (prefs.isLoggedIn) {
-                    async(Dispatchers.IO) {
-                        PreloadCache.followingStreams ?: try {
-                            val response = repository.getFollowingLiveStreams(prefs.authToken ?: "")
-                            response.getOrNull()?.channels ?: emptyList()
-                        } catch (e: Exception) {
-                            emptyList<ChannelItem>()
+                // Load following if logged in (Check owner-scoped cache first)
+                val followingTask: Deferred<List<ChannelItem>>? =
+                    if (requestLoggedIn && requestToken != null && requestOwnerKey != null) {
+                        async(Dispatchers.IO) {
+                            preloadedFollowing ?: try {
+                                val response = repository.getFollowingLiveStreams(requestToken)
+                                response.getOrNull()?.channels ?: emptyList()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                emptyList<ChannelItem>()
+                            }
                         }
-                    }
-                } else null
+                    } else null
 
                 // Process categories
                 val catResult = catTask.await()
                 val categories = catResult.getOrNull() ?: emptyList()
                 withContext(Dispatchers.Main) {
+                    if (requestGen != activeHomeLoadGeneration) return@withContext
                     if (categories.isNotEmpty()) {
                         binding.homeScreenContainer.homeCategoriesSection.visibility = View.VISIBLE
                         setupHomeCategoryAdapter(binding.homeScreenContainer.homeCategoriesRecycler, categories)
@@ -134,7 +197,7 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
                         val sectionsToAdd = categories.filter { !prefs.isCategoryBlocked(it.name) }.take(5)
                         sectionsToAdd.forEachIndexed { index, category ->
                             binding.root.postDelayed({
-                                if (!activity.isFinishing && !activity.isDestroyed) {
+                                if (!activity.isFinishing && !activity.isDestroyed && requestGen == activeHomeLoadGeneration) {
                                     addCategorySection(category)
                                 }
                             }, (index * 50).toLong()) // 50ms delay between each section
@@ -152,6 +215,7 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
                 val topFeatured = filteredFeatured.take(6)
 
                 withContext(Dispatchers.Main) {
+                    if (requestGen != activeHomeLoadGeneration) return@withContext
                     if (topFeatured.isNotEmpty()) {
                         setupFeaturedHero(topFeatured)
                         binding.homeScreenContainer.homeFeaturedHero.root.visibility = View.VISIBLE
@@ -160,37 +224,76 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
                     }
                 }
 
+                val followingChannels = followingTask?.await()
+                val initialAction = evaluateHomeFollowingApplyAction(
+                    requestGeneration = requestGen,
+                    activeGeneration = activeHomeLoadGeneration,
+                    requestLoggedIn = requestLoggedIn,
+                    requestOwnerKey = requestOwnerKey,
+                    requestToken = requestToken,
+                    currentLoggedIn = prefs.isLoggedIn,
+                    currentOwnerKey = currentOwnerKey(),
+                    currentToken = prefs.authToken
+                )
+                when (initialAction) {
+                    HomeFollowingApplyAction.APPLY_FOR_OWNER -> {
+                        val safeChannels = followingChannels ?: emptyList()
+                        val verifiedOwner = requestOwnerKey!!
+                        // Share the full channel list with the following tab under its owner key
+                        // so the Following tab gets an instant warm start without owner loss.
+                        PreloadCache.setFollowingStreamsForTab(safeChannels, verifiedOwner)
+                        val liveFollowingChannels = safeChannels.filter { it.isLive && !blocked.contains(it.categoryName) }
 
-                followingTask?.await()?.let { followingChannels ->
-                    // Share the full channel list with the following tab so it can show
-                    // data instantly on first open instead of fetching from scratch.
-                    PreloadCache.followingStreamsForTab = followingChannels
-                    val liveFollowingChannels = followingChannels.filter { it.isLive && !blocked.contains(it.categoryName) }
+                        // Build live-story list: only recently watched channels that are live now,
+                        // sorted by most recently watched (order of saved slugs).
+                        val recentSlugs = prefs.getRecentWatchedSlugs()
+                        val liveBySlug = liveFollowingChannels.associateBy { it.slug }
+                        val storyChannels = recentSlugs
+                            .mapNotNull { slug -> liveBySlug[slug] }
+                            .distinctBy { it.slug }
 
-                    // Build live-story list: only recently watched channels that are live now,
-                    // sorted by most recently watched (order of saved slugs).
-                    val recentSlugs = prefs.getRecentWatchedSlugs()
-                    val liveBySlug = liveFollowingChannels.associateBy { it.slug }
-                    val storyChannels = recentSlugs
-                        .mapNotNull { slug -> liveBySlug[slug] }
-                        .distinctBy { it.slug }
+                        withContext(Dispatchers.Main) {
+                            val mainAction = evaluateHomeFollowingApplyAction(
+                                requestGeneration = requestGen,
+                                activeGeneration = activeHomeLoadGeneration,
+                                requestLoggedIn = requestLoggedIn,
+                                requestOwnerKey = requestOwnerKey,
+                                requestToken = requestToken,
+                                currentLoggedIn = prefs.isLoggedIn,
+                                currentOwnerKey = currentOwnerKey(),
+                                currentToken = prefs.authToken
+                            )
+                            if (mainAction != HomeFollowingApplyAction.APPLY_FOR_OWNER) {
+                                if (mainAction == HomeFollowingApplyAction.CLEAR_AND_HIDE_FOR_GUEST) {
+                                    clearFollowingRowsUi()
+                                }
+                                return@withContext
+                            }
+                            // Live stories row
+                            if (storyChannels.isNotEmpty()) {
+                                binding.homeScreenContainer.homeLiveStoriesSection.visibility = View.VISIBLE
+                                setupLiveStoriesAdapter(storyChannels)
+                            } else {
+                                clearLiveStoriesRowUi()
+                            }
 
-                    withContext(Dispatchers.Main) {
-                        // Live stories row
-                        if (storyChannels.isNotEmpty()) {
-                            binding.homeScreenContainer.homeLiveStoriesSection.visibility = View.VISIBLE
-                            setupLiveStoriesAdapter(storyChannels)
-                        } else {
-                            binding.homeScreenContainer.homeLiveStoriesSection.visibility = View.GONE
+                            // Following channels row (always all live, minus those shown as stories)
+                            if (liveFollowingChannels.isNotEmpty()) {
+                                binding.homeScreenContainer.homeFollowingSection.visibility = View.VISIBLE
+                                setupHomeChannelAdapter(binding.homeScreenContainer.homeFollowingRecycler, liveFollowingChannels)
+                            } else {
+                                clearFollowingChannelsRowUi()
+                            }
                         }
-
-                        // Following channels row (always all live, minus those shown as stories)
-                        if (liveFollowingChannels.isNotEmpty()) {
-                            binding.homeScreenContainer.homeFollowingSection.visibility = View.VISIBLE
-                            setupHomeChannelAdapter(binding.homeScreenContainer.homeFollowingRecycler, liveFollowingChannels)
-                        } else {
-                            binding.homeScreenContainer.homeFollowingSection.visibility = View.GONE
+                    }
+                    HomeFollowingApplyAction.CLEAR_AND_HIDE_FOR_GUEST -> {
+                        withContext(Dispatchers.Main) {
+                            if (requestGen != activeHomeLoadGeneration) return@withContext
+                            clearFollowingRowsUi()
                         }
+                    }
+                    HomeFollowingApplyAction.IGNORE_STALE -> {
+                        // Stale response from an earlier load or previous account — discard.
                     }
                 }
 
@@ -204,12 +307,11 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
                         }
                     }.awaitAll()
                     withContext(Dispatchers.Main) {
-
+                        if (requestGen != activeHomeLoadGeneration) return@withContext
                         if (isHomeVisible) {
                             featuredHero?.updateChannels(enriched)
                             featuredHero?.retriggerCurrentPage(forceChat = true)
                         } else {
-
                             featuredHero?.updateChannels(enriched)
                         }
                     }
@@ -218,12 +320,15 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
                 // Load popular clips
                 val clipsResponse = try {
                     repository.getBrowseClips(sort = "view", time = "day", cursor = null)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     null
                 }
                 
                 val clips = clipsResponse?.clips ?: emptyList()
                 withContext(Dispatchers.Main) {
+                    if (requestGen != activeHomeLoadGeneration) return@withContext
                     if (clips.isNotEmpty()) {
                         binding.homeScreenContainer.homePopularClipsSection.visibility = View.VISIBLE
                         setupHomeClipAdapter(binding.homeScreenContainer.homePopularClipsRecycler, clips.take(12))
@@ -237,10 +342,16 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
                     }
                 }
 
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to load home screen data", e)
             } finally {
                 withContext(Dispatchers.Main) {
+                    if (requestGen != activeHomeLoadGeneration) return@withContext
+                    if (!prefs.isLoggedIn || prefs.authToken.isNullOrBlank()) {
+                        clearFollowingRowsUi()
+                    }
                     binding.homeScreenContainer.homeSwipeRefresh.isRefreshing = false
                     binding.homeScreenContainer.homeSwipeRefresh.isEnabled = !activity.isTvDevice()
                     binding.homeScreenContainer.homeShimmerLayout.root.visibility = View.GONE
@@ -329,6 +440,9 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
     }
 
     fun onDestroy() {
+        homeLoadJob?.cancel()
+        homeLoadJob = null
+        activeHomeLoadGeneration++
         featuredHero?.onDestroy()
         featuredHero = null
         scrollListenerAttached = false
@@ -381,7 +495,7 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
         }
         
         // Cache views for better scroll performance
-        recyclerView.setItemViewCacheSize(4)
+        recyclerView.setItemViewCacheSize(10)
         
         // Add SnapHelper for slider behavior (Phone only; skip on tablet & TV for mouse/D-pad)
         val isTabletOrTv = activity.resources.getBoolean(R.bool.is_tablet) || activity.isTvDevice()
@@ -528,7 +642,7 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
         }
         
         // Cache views for better scroll performance
-        recyclerView.setItemViewCacheSize(4)
+        recyclerView.setItemViewCacheSize(10)
         
         // Add SnapHelper for slider behavior (skip on TV for mouse/D-pad usability)
         val isTabletOrTv = activity.resources.getBoolean(R.bool.is_tablet) || activity.isTvDevice()
@@ -699,7 +813,7 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
             }
         }
         
-        recyclerView.setItemViewCacheSize(4)
+        recyclerView.setItemViewCacheSize(10)
         
         val isTabletOrTv = activity.resources.getBoolean(R.bool.is_tablet) || activity.isTvDevice()
         if (!isTabletOrTv && recyclerView.onFlingListener == null) {
@@ -834,4 +948,35 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
             String.format(java.util.Locale.US, "%d:%02d", minutes, secs)
         }
     }
+}
+
+internal enum class HomeFollowingApplyAction {
+    APPLY_FOR_OWNER,
+    CLEAR_AND_HIDE_FOR_GUEST,
+    IGNORE_STALE
+}
+
+internal fun evaluateHomeFollowingApplyAction(
+    requestGeneration: Long,
+    activeGeneration: Long,
+    requestLoggedIn: Boolean,
+    requestOwnerKey: String?,
+    requestToken: String?,
+    currentLoggedIn: Boolean,
+    currentOwnerKey: String?,
+    currentToken: String?
+): HomeFollowingApplyAction {
+    if (requestGeneration != activeGeneration) {
+        return HomeFollowingApplyAction.IGNORE_STALE
+    }
+    if (!currentLoggedIn || currentOwnerKey.isNullOrBlank() || currentToken.isNullOrBlank()) {
+        return HomeFollowingApplyAction.CLEAR_AND_HIDE_FOR_GUEST
+    }
+    if (!requestLoggedIn || requestOwnerKey.isNullOrBlank() || requestToken.isNullOrBlank()) {
+        return HomeFollowingApplyAction.IGNORE_STALE
+    }
+    if (requestOwnerKey != currentOwnerKey || requestToken != currentToken) {
+        return HomeFollowingApplyAction.IGNORE_STALE
+    }
+    return HomeFollowingApplyAction.APPLY_FOR_OWNER
 }

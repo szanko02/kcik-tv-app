@@ -60,7 +60,8 @@ class TvVodChatReplayController internal constructor(
     private val randomUnit: () -> Double = { Math.random() },
     private val delayFn: suspend (Long) -> Unit = { delay(it) },
     private val autoScheduleTicker: Boolean = true,
-    private val logger: (String) -> Unit = { msg -> runCatching { Log.d(TAG, msg) } }
+    private val logger: (String) -> Unit = { msg -> runCatching { Log.d(TAG, msg) } },
+    private val messageFilter: (List<ChatMessage>) -> List<ChatMessage> = { it }
 ) {
 
     constructor(
@@ -73,7 +74,8 @@ class TvVodChatReplayController internal constructor(
         isPausedProvider: () -> Boolean,
         chatAdapterProvider: () -> ChatAdapter?,
         onScrollChatToBottom: () -> Unit,
-        onHeaderStateChanged: (HeaderState) -> Unit
+        onHeaderStateChanged: (HeaderState) -> Unit,
+        messageFilter: (List<ChatMessage>) -> List<ChatMessage> = { it }
     ) : this(
         scope = scope,
         dataSource = KickVodChatDataSource(repository, prefs, okHttpClient),
@@ -88,7 +90,8 @@ class TvVodChatReplayController internal constructor(
         },
         hasPendingInitialSeekProvider = hasPendingInitialSeekProvider,
         isPausedProvider = isPausedProvider,
-        onHeaderStateChanged = onHeaderStateChanged
+        onHeaderStateChanged = onHeaderStateChanged,
+        messageFilter = messageFilter
     )
 
     enum class HeaderState {
@@ -536,7 +539,10 @@ class TvVodChatReplayController internal constructor(
         }
 
         if (result.messagesToEmit.isNotEmpty()) {
-            chatSink.addMessages(result.messagesToEmit) {}
+            val filtered = messageFilter(result.messagesToEmit)
+            if (filtered.isNotEmpty()) {
+                chatSink.addMessages(filtered) {}
+            }
         }
 
         result.nextFetch?.let { launchFetchChain(it) }
