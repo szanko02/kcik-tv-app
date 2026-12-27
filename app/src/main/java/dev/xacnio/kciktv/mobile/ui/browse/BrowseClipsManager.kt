@@ -18,6 +18,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
@@ -175,7 +176,7 @@ class BrowseClipsManager(private val activity: MobilePlayerActivity) {
                     isBrowseClipsLoading = false
                     updateClipsShimmer(false)
                     binding.browseScreenContainer.browseSwipeRefresh.isRefreshing = false
-                    Toast.makeText(
+                    AppToast.makeText(
                         activity, 
                         activity.getString(R.string.clips_load_failed, e.message ?: "Unknown error"), 
                         Toast.LENGTH_SHORT
@@ -362,7 +363,7 @@ class BrowseClipsManager(private val activity: MobilePlayerActivity) {
     private fun openClip(clip: BrowseClip) {
         val clipUrl = clip.clipUrl ?: clip.videoUrl
         if (clipUrl.isNullOrEmpty()) {
-            Toast.makeText(activity, activity.getString(R.string.clip_url_not_found), Toast.LENGTH_SHORT).show()
+            AppToast.makeText(activity, activity.getString(R.string.clip_url_not_found), Toast.LENGTH_SHORT).show()
             return
         }
         

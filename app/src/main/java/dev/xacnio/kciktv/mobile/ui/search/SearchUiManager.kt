@@ -13,6 +13,7 @@ import android.util.Log
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import androidx.recyclerview.widget.LinearLayoutManager
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.R
@@ -195,7 +196,7 @@ class SearchUiManager(private val activity: MobilePlayerActivity) {
                                     activity.browseManager.openCategoryBySlug(item.slug)
                                 }
                                 is SearchResultItem.TagResult -> {
-                                    Toast.makeText(activity, activity.getString(R.string.tag_format, item.label), Toast.LENGTH_SHORT).show()
+                                    AppToast.makeText(activity, activity.getString(R.string.tag_format, item.label), Toast.LENGTH_SHORT).show()
                                 }
                             }
                         }

@@ -26,6 +26,7 @@ import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import androidx.core.view.isVisible
 import androidx.core.widget.TextViewCompat
 import androidx.lifecycle.LifecycleCoroutineScope
@@ -653,7 +654,7 @@ class ChatUiManager(
             ChatSendAction.INSERT_INTO_EDITOR -> {
                 insertCopiedCommandIntoEditor(message)
                 if (!prefs.chatNoCopyToastEnabled) {
-                    Toast.makeText(activity, activity.getString(R.string.message_copied), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, activity.getString(R.string.message_copied), Toast.LENGTH_SHORT).show()
                 }
                 return
             }
@@ -688,7 +689,7 @@ class ChatUiManager(
             val meetsFollowRequirement = isFollowing && (followersMinDuration == 0 || followDurationMinutes >= followersMinDuration)
             
             if (!meetsFollowRequirement) {
-                Toast.makeText(activity, activity.getString(R.string.chat_error_followers_only), Toast.LENGTH_SHORT).show()
+                AppToast.makeText(activity, activity.getString(R.string.chat_error_followers_only), Toast.LENGTH_SHORT).show()
                 return
             }
         }
@@ -696,7 +697,7 @@ class ChatUiManager(
         // Check subscriber requirement
         if (!isModOrOwner && room?.subscribersMode == true) {
             if (!chatStateManager.isSubscribedToCurrentChannel) {
-                Toast.makeText(activity, activity.getString(R.string.chat_error_subscribers_only), Toast.LENGTH_SHORT).show()
+                AppToast.makeText(activity, activity.getString(R.string.chat_error_subscribers_only), Toast.LENGTH_SHORT).show()
                 return
             }
         }
@@ -905,7 +906,7 @@ class ChatUiManager(
             }
             snackbar.show()
         } catch (_: Exception) {
-            Toast.makeText(activity, copiedLabel, Toast.LENGTH_SHORT).show()
+            AppToast.makeText(activity, copiedLabel, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -1013,7 +1014,7 @@ class ChatUiManager(
             val clip = ClipData.newPlainText("Kick Message", message.content)
             clipboard.setPrimaryClip(clip)
             if (!prefs.chatNoCopyToastEnabled) {
-                Toast.makeText(activity, activity.getString(R.string.message_copied), Toast.LENGTH_SHORT).show()
+                AppToast.makeText(activity, activity.getString(R.string.message_copied), Toast.LENGTH_SHORT).show()
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to copy message", e)
@@ -1346,7 +1347,7 @@ class ChatUiManager(
             try {
                 val body = buildCommandBody(commandName, argument)
                 if (body == null) {
-                    Toast.makeText(activity, activity.getString(R.string.unknown_command, commandName), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, activity.getString(R.string.unknown_command, commandName), Toast.LENGTH_SHORT).show()
                     return@launch
                 }
                 
@@ -1360,7 +1361,7 @@ class ChatUiManager(
                     binding.chatInput.text?.clear()
                     binding.commandSuggestionsRecycler.visibility = View.GONE
                 } else {
-                    Toast.makeText(activity, activity.getString(R.string.command_failed), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, activity.getString(R.string.command_failed), Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Command execution error", e)
@@ -1846,7 +1847,7 @@ class ChatUiManager(
                     Log.e(TAG, "Failed to load missed messages", e)
                     activity.runOnUiThread {
                         if (!isHistorySessionActive(sessionGeneration, channelId)) return@runOnUiThread
-                        Toast.makeText(activity, activity.getString(R.string.history_load_failed), Toast.LENGTH_SHORT).show()
+                        AppToast.makeText(activity, activity.getString(R.string.history_load_failed), Toast.LENGTH_SHORT).show()
                     }
                 }
             } catch (e: CancellationException) {

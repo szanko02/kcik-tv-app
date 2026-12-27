@@ -31,8 +31,12 @@ class VodChatReplayBuffer(
         const val AHEAD_BUFFER_MS = 15_000L
         /** Chain page fetches until this much chat is buffered ahead of playback. */
         const val TARGET_BUFFER_MS = 20_000L
-        /** On seek, start fetching this much before the target so context is visible. */
-        const val SEEK_BACKFILL_MS = 2_500L
+        /** On seek, start fetching this much before the target so context is visible (Twitch/ReTwitch-style ~30s lookback). */
+        const val SEEK_BACKFILL_MS = 30_000L
+        /** Cap each initial backfill emission burst to the latest ~30 messages (matching Twitch/ReTwitch context). */
+        const val SEEK_BACKFILL_MAX_MESSAGES = 30
+        /** Fast inter-page chain delay while backfilling pre-seek context. */
+        const val BACKFILL_CHAIN_DELAY_MS = 25L
         /** Forward progress jumps larger than this are treated as seeks. */
         const val SEEK_FORWARD_THRESHOLD_MS = 2_000L
         /** Display clock granularity. */
@@ -98,6 +102,8 @@ class VodChatReplayBuffer(
     val pendingCount: Int get() = pendingByTimestamp.values.sumOf { it.size }
     val fetchedIdCount: Int get() = fetchedIds.size
     val isFetchInFlight: Boolean get() = inFlightGeneration != null
+    /** True while fetching historical backfill slices prior to the current playhead/seek target. */
+    val isBackfilling: Boolean get() = isActive && isValid && bufferedUntilMs < videoStartMs + displayMs
 
     fun start(channelId: Long, videoStartMs: Long, initialOffsetMs: Long = 0L) {
         clearBuffers()
@@ -137,6 +143,16 @@ class VodChatReplayBuffer(
     fun onExplicitSeek(targetPositionMs: Long) {
         if (!isActive) return
         seekReset(targetPositionMs)
+    }
+
+    /**
+     * Drains any buffered messages with timestamps at or before the current [displayMs]
+     * without advancing playback state. Used right after backfill pages arrive so pre-seek
+     * context appears immediately instead of waiting for the next 250ms tick.
+     */
+    fun drainReadyMessages(): List<ChatMessage> {
+        if (!isActive || !isValid || isSliding) return emptyList()
+        return drainUpTo(videoStartMs + displayMs)
     }
 
     fun onPlaybackTick(progressMs: Long, isPlayingOrBuffering: Boolean): TickResult {
@@ -237,6 +253,7 @@ class VodChatReplayBuffer(
     private fun drainUpTo(absoluteMs: Long): List<ChatMessage> {
         val head = pendingByTimestamp.headMap(absoluteMs, true)
         if (head.isEmpty()) return emptyList()
+        val isBackfillBurst = shownIds.isEmpty() && displayMs >= SEEK_BACKFILL_MS / 2L
         val out = ArrayList<ChatMessage>()
         for (bucket in head.values) {
             for (msg in bucket) {
@@ -245,6 +262,9 @@ class VodChatReplayBuffer(
         }
         head.clear() // drained entries leave memory
         out.sortBy { it.createdAt } // stable: keeps API order for equal timestamps
+        if (isBackfillBurst && out.size > SEEK_BACKFILL_MAX_MESSAGES) {
+            return out.takeLast(SEEK_BACKFILL_MAX_MESSAGES)
+        }
         return out
     }
 

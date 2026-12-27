@@ -19,6 +19,7 @@ import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import androidx.lifecycle.LifecycleCoroutineScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -61,7 +62,7 @@ class CategoryPickerSheetHelper(
     fun show(listener: CategoryPickerListener) {
         val channelSlug = listener.getCurrentChannelSlug()
         if (channelSlug.isNullOrEmpty()) {
-            Toast.makeText(context, context.getString(R.string.channel_slug_error), Toast.LENGTH_SHORT).show()
+            AppToast.makeText(context, context.getString(R.string.channel_slug_error), Toast.LENGTH_SHORT).show()
             return
         }
         
@@ -251,18 +252,18 @@ class CategoryPickerSheetHelper(
                 result.onSuccess {
                     (context as? android.app.Activity)?.runOnUiThread {
                         prefs.addRecentCategory(category.name)
-                        Toast.makeText(context, R.string.category_updated_success, Toast.LENGTH_SHORT).show()
+                        AppToast.makeText(context, R.string.category_updated_success, Toast.LENGTH_SHORT).show()
                         listener.onCategorySelected(category)
                         dialog.dismiss()
                     }
                 }.onFailure { error ->
                     (context as? android.app.Activity)?.runOnUiThread {
-                        Toast.makeText(context, context.getString(R.string.category_update_failed, error.message), Toast.LENGTH_SHORT).show()
+                        AppToast.makeText(context, context.getString(R.string.category_update_failed, error.message), Toast.LENGTH_SHORT).show()
                     }
                 }
             } catch (e: Exception) {
                 (context as? android.app.Activity)?.runOnUiThread {
-                    Toast.makeText(context, context.getString(R.string.category_update_failed, e.message), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(context, context.getString(R.string.category_update_failed, e.message), Toast.LENGTH_SHORT).show()
                 }
             }
         }

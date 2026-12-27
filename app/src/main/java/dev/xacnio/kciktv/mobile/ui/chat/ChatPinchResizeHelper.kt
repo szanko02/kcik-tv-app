@@ -11,6 +11,7 @@ package dev.xacnio.kciktv.mobile.ui.chat
 
 import android.view.MotionEvent
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.shared.ui.adapter.ChatSizingMath
@@ -60,7 +61,7 @@ class ChatPinchResizeHelper(private val activity: MobilePlayerActivity) {
                         activity.prefs.chatMessageScale = newScale
                         activity.chatUiManager.chatAdapter.setChatMessageScale(newScale)
                         toast?.cancel()
-                        toast = Toast.makeText(
+                        toast = AppToast.makeText(
                             activity,
                             activity.getString(R.string.chat_pinch_scale_toast, newScale),
                             Toast.LENGTH_SHORT

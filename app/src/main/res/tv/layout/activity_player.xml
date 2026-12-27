@@ -428,8 +428,8 @@
         android:background="@drawable/gradient_bottom_overlay"
         android:orientation="horizontal"
         android:gravity="start|bottom"
-        android:paddingStart="32dp"
-        android:paddingEnd="32dp"
+        android:paddingStart="20dp"
+        android:paddingEnd="20dp"
         android:paddingBottom="40dp"
         android:elevation="10dp"
         android:visibility="gone">
@@ -504,6 +504,46 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/tv_channel_profile"
+                android:textColor="@color/white"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:maxLines="1"
+                android:layout_marginTop="8dp"
+                android:alpha="0.9" />
+        </LinearLayout>
+
+        <!-- Live Rewind (DVR) Button -->
+        <LinearLayout
+            android:id="@+id/btnRewindQuick"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:orientation="vertical"
+            android:gravity="center"
+            android:paddingHorizontal="8dp"
+            android:focusable="true"
+            android:focusableInTouchMode="false"
+            android:clickable="true"
+            android:background="@android:color/transparent"
+            android:defaultFocusHighlightEnabled="false">
+
+            <FrameLayout
+                android:layout_width="56dp"
+                android:layout_height="56dp"
+                android:background="@drawable/quick_menu_selection_bg"
+                android:duplicateParentState="true">
+                <ImageView
+                    android:layout_width="28dp"
+                    android:layout_height="28dp"
+                    android:layout_gravity="center"
+                    android:src="@drawable/ic_replay_10"
+                    android:tint="@color/white" />
+            </FrameLayout>
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/tv_quick_rewind"
                 android:textColor="@color/white"
                 android:textSize="11sp"
                 android:textStyle="bold"

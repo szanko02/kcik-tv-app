@@ -19,6 +19,7 @@ import android.widget.ImageButton
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import dev.xacnio.kciktv.R
@@ -136,7 +137,7 @@ class CreatePredictionBottomSheet : BottomSheetDialogFragment() {
             lifecycleScope.launch {
                 val result = repository.createPrediction(channelSlug!!, prefs.authToken!!, title, listOf(o1, o2), duration)
                 if (result.isSuccess) {
-                    Toast.makeText(requireContext(), getString(R.string.prediction_created), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(requireContext(), getString(R.string.prediction_created), Toast.LENGTH_SHORT).show()
                     dismiss()
                 } else {
                     errorText.text = result.exceptionOrNull()?.message ?: getString(R.string.error_occurred)

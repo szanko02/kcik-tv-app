@@ -1553,6 +1553,10 @@
     <string name="notif_update_text">Доступна версия %1$s для загрузки</string>
     <string name="notif_live_title">%1$s в эфире</string>
     <string name="notif_live_default_text">Начал(а) прямую трансляцию</string>
+    <string name="notif_live_group_title">Стримеры в эфире</string>
+    <string name="notif_live_group_summary">В эфире: %1$d</string>
+    <string name="notif_mentions_group_title">Упоминания в чате</string>
+    <string name="notif_mentions_group_summary">Новых сообщений: %1$d</string>
     <string name="setting_update_notify">Уведомления об обновлениях</string>
     <string name="setting_update_notify_desc">Уведомлять в фоне при выходе новой версии</string>
     <string name="setting_update_check_interval">Интервал проверки обновлений</string>
@@ -1585,6 +1589,13 @@
     <string name="tv_vod_back_to_channel">К каналу</string>
     <string name="tv_vod_rewind_15s">-15с</string>
     <string name="tv_vod_forward_15s">+15с</string>
+    <string name="tv_vod_jump_to_time">К времени</string>
+    <string name="tv_vod_jump_to_time_title">Перейти к времени</string>
+    <string name="tv_vod_jump_to_time_hint">Вверх/Вниз: изменить • Влево/Вправо: поле • OK: перейти</string>
+    <string name="tv_vod_jump_hours">Часы</string>
+    <string name="tv_vod_jump_minutes">Минуты</string>
+    <string name="tv_vod_jump_seconds">Секунды</string>
+    <string name="tv_vod_jump_action">Перейти</string>
     <string name="tv_vod_ended">Трансляция завершена</string>
     <string name="tv_open_channel_hint">Откройте канал для прошлых трансляций</string>
     <string name="tv_speed">Скорость</string>
@@ -1592,6 +1603,9 @@
     <string name="tv_vod_count">Видео: %d</string>
     <string name="tv_play">Воспроизвести</string>
     <string name="tv_pause">Пауза</string>
+    <string name="tv_quick_rewind">Перемотка</string>
+    <string name="tv_dvr_badge">DVR</string>
+    <string name="tv_dvr_return_to_live">В эфир</string>
 
     <!-- Diagnostics & Logs -->
     <string name="settings_diagnostics">Отладка и логи</string>
@@ -1687,6 +1701,7 @@
     <string name="tv_daily_reward_login_required">Войдите в аккаунт, чтобы открывать ежедневный кейс и учитывать время просмотра</string>
     <string name="tv_daily_reward_skip_hint">Нажмите «Назад» или OK, чтобы пропустить анимацию</string>
     <string name="tv_vod_chat_replay">VOD • Повтор чата</string>
+    <string name="tv_dvr_chat_replay">DVR • Повтор чата</string>
     <string name="tv_vod_chat_unavailable">Повтор чата недоступен</string>
 
     <!-- TV QR Login Status -->

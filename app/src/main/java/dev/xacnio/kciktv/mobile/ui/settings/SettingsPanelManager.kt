@@ -38,6 +38,7 @@ import android.widget.ProgressBar
 import android.widget.RadioButton
 import android.widget.TextView
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
@@ -1333,7 +1334,7 @@ class SettingsPanelManager(
                 dev.xacnio.kciktv.shared.ui.theme.AppIconManager.syncWithPreferences(activity, prefs)
                 d.dismiss()
                 refreshTopDetailSheet()
-                Toast.makeText(activity, R.string.app_icon_updated_toast, Toast.LENGTH_SHORT).show()
+                AppToast.makeText(activity, R.string.app_icon_updated_toast, Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton(R.string.cancel, null)
             .create()
@@ -1402,12 +1403,12 @@ class SettingsPanelManager(
             activity.getString(R.string.setting_live_notifications_check_now),
             activity.getString(R.string.setting_live_notifications_check_now_desc)) {
             if (!prefs.isLoggedIn || prefs.authToken.isNullOrBlank()) {
-                Toast.makeText(activity, R.string.login_required, Toast.LENGTH_SHORT).show()
+                AppToast.makeText(activity, R.string.login_required, Toast.LENGTH_SHORT).show()
             } else if (!prefs.liveNotificationsEnabled) {
-                Toast.makeText(activity, R.string.live_notifications_enable_first, Toast.LENGTH_SHORT).show()
+                AppToast.makeText(activity, R.string.live_notifications_enable_first, Toast.LENGTH_SHORT).show()
             } else {
                 NotificationWorkScheduler.triggerLiveCheckNow(activity)
-                Toast.makeText(activity, R.string.live_notifications_checking_now, Toast.LENGTH_SHORT).show()
+                AppToast.makeText(activity, R.string.live_notifications_checking_now, Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -1568,7 +1569,7 @@ class SettingsPanelManager(
         runCatching {
             activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri))
         }.onFailure {
-            Toast.makeText(activity, R.string.link_open_failed, Toast.LENGTH_SHORT).show()
+            AppToast.makeText(activity, R.string.link_open_failed, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -1742,7 +1743,7 @@ class SettingsPanelManager(
         }
 
         if (channelMap.isEmpty()) {
-            Toast.makeText(activity, R.string.live_notifications_muted_empty, Toast.LENGTH_SHORT).show()
+            AppToast.makeText(activity, R.string.live_notifications_muted_empty, Toast.LENGTH_SHORT).show()
             return
         }
 
@@ -1935,7 +1936,7 @@ class SettingsPanelManager(
                 emojiIcon = "🗑️"
             ) {
                 DiagnosticLogger.clearAllLogs()
-                Toast.makeText(activity, activity.getString(R.string.diag_logs_cleared), Toast.LENGTH_SHORT).show()
+                AppToast.makeText(activity, activity.getString(R.string.diag_logs_cleared), Toast.LENGTH_SHORT).show()
                 refreshTopDetailSheet()
             }
         }
@@ -1967,7 +1968,7 @@ class SettingsPanelManager(
     private fun copyTextToClipboard(label: String, text: String) {
         val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
         clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
-        Toast.makeText(activity, activity.getString(R.string.diag_copied), Toast.LENGTH_SHORT).show()
+        AppToast.makeText(activity, activity.getString(R.string.diag_copied), Toast.LENGTH_SHORT).show()
     }
 
     private fun showLastCrashDialog() {
@@ -2013,7 +2014,7 @@ class SettingsPanelManager(
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setOnClickListener {
             DiagnosticLogger.clearAllLogs()
             textView.text = activity.getString(R.string.diag_no_logs)
-            Toast.makeText(activity, activity.getString(R.string.diag_logs_cleared), Toast.LENGTH_SHORT).show()
+            AppToast.makeText(activity, activity.getString(R.string.diag_logs_cleared), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -2029,9 +2030,9 @@ class SettingsPanelManager(
                 )
             }
             result.onSuccess { path ->
-                Toast.makeText(activity, activity.getString(R.string.diag_saved_to, path), Toast.LENGTH_LONG).show()
+                AppToast.makeText(activity, activity.getString(R.string.diag_saved_to, path), Toast.LENGTH_LONG).show()
             }.onFailure { err ->
-                Toast.makeText(
+                AppToast.makeText(
                     activity,
                     activity.getString(R.string.diag_save_failed, err.message ?: err.javaClass.simpleName),
                     Toast.LENGTH_LONG
@@ -2059,14 +2060,14 @@ class SettingsPanelManager(
                     }
                     activity.startActivity(Intent.createChooser(shareIntent, activity.getString(R.string.share_via)))
                 } catch (e: Exception) {
-                    Toast.makeText(
+                    AppToast.makeText(
                         activity,
                         activity.getString(R.string.diag_save_failed, e.message ?: e.javaClass.simpleName),
                         Toast.LENGTH_LONG
                     ).show()
                 }
             }.onFailure { err ->
-                Toast.makeText(
+                AppToast.makeText(
                     activity,
                     activity.getString(R.string.diag_save_failed, err.message ?: err.javaClass.simpleName),
                     Toast.LENGTH_LONG
@@ -2087,14 +2088,14 @@ class SettingsPanelManager(
                     }
                     activity.startActivity(Intent.createChooser(shareIntent, activity.getString(R.string.share_via)))
                 } catch (e: Exception) {
-                    Toast.makeText(
+                    AppToast.makeText(
                         activity,
                         activity.getString(R.string.diag_save_failed, e.message ?: e.javaClass.simpleName),
                         Toast.LENGTH_LONG
                     ).show()
                 }
             }.onFailure { err ->
-                Toast.makeText(
+                AppToast.makeText(
                     activity,
                     activity.getString(R.string.diag_save_failed, err.message ?: err.javaClass.simpleName),
                     Toast.LENGTH_LONG
@@ -2115,9 +2116,9 @@ class SettingsPanelManager(
                 )
             }
             result.onSuccess { path ->
-                Toast.makeText(activity, activity.getString(R.string.diag_saved_to, path), Toast.LENGTH_LONG).show()
+                AppToast.makeText(activity, activity.getString(R.string.diag_saved_to, path), Toast.LENGTH_LONG).show()
             }.onFailure { err ->
-                Toast.makeText(
+                AppToast.makeText(
                     activity,
                     activity.getString(R.string.diag_save_failed, err.message ?: err.javaClass.simpleName),
                     Toast.LENGTH_LONG
@@ -2204,7 +2205,7 @@ class SettingsPanelManager(
                         .removePrefix("socks5://")
                         .trimEnd('/')
                     if (host.isBlank()) {
-                        Toast.makeText(activity, R.string.proxy_invalid_host, Toast.LENGTH_SHORT).show()
+                        AppToast.makeText(activity, R.string.proxy_invalid_host, Toast.LENGTH_SHORT).show()
                         return@showProxyTextInputDialog
                     }
                     prefs.proxyHost = host
@@ -2227,7 +2228,7 @@ class SettingsPanelManager(
                 ) { value ->
                     val port = value.trim().toIntOrNull()
                     if (port == null || port !in 1..65535) {
-                        Toast.makeText(activity, R.string.proxy_invalid_port, Toast.LENGTH_SHORT).show()
+                        AppToast.makeText(activity, R.string.proxy_invalid_port, Toast.LENGTH_SHORT).show()
                         return@showProxyTextInputDialog
                     }
                     prefs.proxyPort = port
@@ -2286,11 +2287,11 @@ class SettingsPanelManager(
         val host = prefs.proxyHost.trim()
         val port = prefs.proxyPort
         if (host.isBlank() || port !in 1..65535) {
-            Toast.makeText(activity, R.string.proxy_invalid_host, Toast.LENGTH_SHORT).show()
+            AppToast.makeText(activity, R.string.proxy_invalid_host, Toast.LENGTH_SHORT).show()
             return
         }
 
-        Toast.makeText(activity, R.string.proxy_testing, Toast.LENGTH_SHORT).show()
+        AppToast.makeText(activity, R.string.proxy_testing, Toast.LENGTH_SHORT).show()
 
         activity.lifecycleScope.launch(Dispatchers.IO) {
             dev.xacnio.kciktv.shared.data.api.ProxyConfig.syncFrom(prefs)
@@ -2316,15 +2317,15 @@ class SettingsPanelManager(
                     val elapsedMs = System.currentTimeMillis() - startTime
                     withContext(Dispatchers.Main) {
                         if (response.code in 200..399 || response.code == 404 || response.code == 405) {
-                            Toast.makeText(activity, activity.getString(R.string.proxy_test_success, elapsedMs), Toast.LENGTH_LONG).show()
+                            AppToast.makeText(activity, activity.getString(R.string.proxy_test_success, elapsedMs), Toast.LENGTH_LONG).show()
                         } else {
-                            Toast.makeText(activity, activity.getString(R.string.proxy_test_failed, "HTTP ${response.code}"), Toast.LENGTH_LONG).show()
+                            AppToast.makeText(activity, activity.getString(R.string.proxy_test_failed, "HTTP ${response.code}"), Toast.LENGTH_LONG).show()
                         }
                     }
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(activity, activity.getString(R.string.proxy_test_failed, e.message ?: e.javaClass.simpleName), Toast.LENGTH_LONG).show()
+                    AppToast.makeText(activity, activity.getString(R.string.proxy_test_failed, e.message ?: e.javaClass.simpleName), Toast.LENGTH_LONG).show()
                 }
             } finally {
                 testClient.connectionPool.evictAll()
@@ -2446,7 +2447,7 @@ class SettingsPanelManager(
                         .setMessage(R.string.trusted_domains_reset_confirm)
                         .setPositiveButton(R.string.confirm) { dialog, _ ->
                             prefs.resetTrustedDomains()
-                            Toast.makeText(activity, R.string.trusted_domains_reset_done, Toast.LENGTH_SHORT).show()
+                            AppToast.makeText(activity, R.string.trusted_domains_reset_done, Toast.LENGTH_SHORT).show()
                             dialog.dismiss()
                             refreshTopDetailSheet()
                         }
@@ -2481,7 +2482,7 @@ class SettingsPanelManager(
                             .setMessage(activity.getString(R.string.trusted_domain_remove_confirm, domain))
                             .setPositiveButton(R.string.remove) { dialog, _ ->
                                 prefs.removeTrustedDomain(domain)
-                                Toast.makeText(
+                                AppToast.makeText(
                                     activity,
                                     activity.getString(R.string.trusted_domain_removed, domain),
                                     Toast.LENGTH_SHORT
@@ -2508,7 +2509,7 @@ class SettingsPanelManager(
             ) { enabled ->
                 prefs.mockModeEnabled = enabled
                 dev.xacnio.kciktv.shared.data.mock.MockConfig.enabled = enabled
-                Toast.makeText(
+                AppToast.makeText(
                     activity,
                     if (enabled) "Mock mode ON — restart the app" else "Mock mode OFF — restart the app",
                     Toast.LENGTH_LONG
@@ -2546,17 +2547,17 @@ class SettingsPanelManager(
                         .trimEnd('/')
 
                     if (domain.isBlank() || !domain.contains('.')) {
-                        Toast.makeText(activity, R.string.trusted_domain_invalid, Toast.LENGTH_SHORT).show()
+                        AppToast.makeText(activity, R.string.trusted_domain_invalid, Toast.LENGTH_SHORT).show()
                         return@setPositiveButton
                     }
 
                     if (prefs.trustedDomains.contains(domain)) {
-                        Toast.makeText(activity, R.string.trusted_domain_exists, Toast.LENGTH_SHORT).show()
+                        AppToast.makeText(activity, R.string.trusted_domain_exists, Toast.LENGTH_SHORT).show()
                         return@setPositiveButton
                     }
 
                     prefs.addTrustedDomain(domain)
-                    Toast.makeText(
+                    AppToast.makeText(
                         activity,
                         activity.getString(R.string.trusted_domain_added, domain),
                         Toast.LENGTH_SHORT
@@ -2580,7 +2581,7 @@ class SettingsPanelManager(
                             destroy()
                         }
                     }
-                    android.widget.Toast.makeText(
+                    AppToast.makeText(
                         activity,
                         activity.getString(R.string.cache_cleared),
                         android.widget.Toast.LENGTH_SHORT
@@ -2607,7 +2608,7 @@ class SettingsPanelManager(
             }
             activity.cachedBlerpFragment = null
             
-            android.widget.Toast.makeText(
+            AppToast.makeText(
                 activity,
                 activity.getString(R.string.blerp_auth_cleared),
                 android.widget.Toast.LENGTH_SHORT
@@ -2976,13 +2977,13 @@ class SettingsPanelManager(
                 .setPositiveButton(R.string.save) { _, _ ->
                     prefs.chatHighlightWords = editText.text?.toString()?.trim().orEmpty()
                     activity.chatUiManager.refreshHighlightWords()
-                    Toast.makeText(activity, R.string.chat_highlight_words_saved, Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, R.string.chat_highlight_words_saved, Toast.LENGTH_SHORT).show()
                     refreshTopDetailSheet()
                 }
                 .setNeutralButton(R.string.chat_blacklist_clear) { _, _ ->
                     prefs.chatHighlightWords = ""
                     activity.chatUiManager.refreshHighlightWords()
-                    Toast.makeText(activity, R.string.chat_highlight_words_cleared, Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, R.string.chat_highlight_words_cleared, Toast.LENGTH_SHORT).show()
                     refreshTopDetailSheet()
                 }
                 .setNegativeButton(R.string.cancel, null)
@@ -3495,7 +3496,7 @@ class SettingsPanelManager(
                                     dismissTopDetailSheet()
                                 } else {
                                     refreshStatus()
-                                    Toast.makeText(activity, R.string.font_download_failed, Toast.LENGTH_SHORT).show()
+                                    AppToast.makeText(activity, R.string.font_download_failed, Toast.LENGTH_SHORT).show()
                                 }
                             }
                         }
@@ -3626,7 +3627,7 @@ class SettingsPanelManager(
     
     internal fun checkForUpdates(isSilent: Boolean = false) {
         if (!isSilent) {
-            Toast.makeText(activity, R.string.checking_updates, Toast.LENGTH_SHORT).show()
+            AppToast.makeText(activity, R.string.checking_updates, Toast.LENGTH_SHORT).show()
         }
 
         val channel = prefs.updateChannel
@@ -3657,7 +3658,7 @@ class SettingsPanelManager(
                             android.util.Log.e("SettingsPanelManager", "Failed to render update dialog for $releaseTag", uiError)
                             if (!isSilent) {
                                 val errSummary = summarizeUpdateError(uiError)
-                                Toast.makeText(
+                                AppToast.makeText(
                                     activity,
                                     "${activity.getString(R.string.update_check_failed)} ($errSummary)",
                                     Toast.LENGTH_LONG
@@ -3665,10 +3666,10 @@ class SettingsPanelManager(
                             }
                         }
                     } else if (!isSilent) {
-                        Toast.makeText(activity, R.string.no_updates, Toast.LENGTH_SHORT).show()
+                        AppToast.makeText(activity, R.string.no_updates, Toast.LENGTH_SHORT).show()
                     }
                 } else if (!isSilent) {
-                    Toast.makeText(activity, R.string.no_updates, Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, R.string.no_updates, Toast.LENGTH_SHORT).show()
                 }
             }.onFailure { error ->
                 android.util.Log.e(
@@ -3678,7 +3679,7 @@ class SettingsPanelManager(
                 )
                 if (!isSilent) {
                     val errSummary = summarizeUpdateError(error)
-                    Toast.makeText(
+                    AppToast.makeText(
                         activity,
                         "${activity.getString(R.string.update_check_failed)} ($errSummary)",
                         Toast.LENGTH_LONG
@@ -3785,7 +3786,7 @@ class SettingsPanelManager(
                 it.safeName.endsWith(".apk", ignoreCase = true) && it.safeDownloadUrl.isNotBlank()
             }
             if (asset == null) {
-                Toast.makeText(activity, activity.getString(R.string.apk_not_found), Toast.LENGTH_SHORT).show()
+                AppToast.makeText(activity, activity.getString(R.string.apk_not_found), Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
 
@@ -3927,7 +3928,7 @@ class SettingsPanelManager(
                 android.util.Log.e("SettingsPanelManager", "APK download failed from $url", e)
                 withContext(Dispatchers.Main) {
                     val summary = summarizeUpdateError(e)
-                    Toast.makeText(
+                    AppToast.makeText(
                         activity,
                         "${activity.getString(R.string.download_failed)}: $summary",
                         Toast.LENGTH_LONG
@@ -4033,7 +4034,7 @@ class SettingsPanelManager(
             activity.startActivity(intent)
         } catch (e: Exception) {
             android.util.Log.e("SettingsPanelManager", "Failed to launch package installer for ${file.absolutePath}", e)
-            Toast.makeText(
+            AppToast.makeText(
                 activity,
                 "${activity.getString(R.string.download_failed)}: ${summarizeUpdateError(e)}",
                 Toast.LENGTH_LONG

@@ -18,6 +18,7 @@ import android.os.BatteryManager
 import android.os.Build
 import android.view.View
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import androidx.core.content.ContextCompat
 import com.amazonaws.ivs.player.Player
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
@@ -139,7 +140,7 @@ class MobilePlayerBroadcastManager(private val activity: MobilePlayerActivity) {
                     activity.isBackgroundAudioEnabled = true
                     activity.showNotification(true) // Start foreground service before going to background, enforce ongoing
                     activity.moveTaskToBack(true)
-                    Toast.makeText(activity, activity.getString(R.string.background_audio_active), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, activity.getString(R.string.background_audio_active), Toast.LENGTH_SHORT).show()
                     activity.updateMediaSessionState(true)
 
                     // Enforce 360p limit for Audio Only (saves data in background)

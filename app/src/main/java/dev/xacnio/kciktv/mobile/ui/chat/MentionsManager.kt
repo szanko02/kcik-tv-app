@@ -330,8 +330,11 @@ class MentionsManager(
                 activity, 0, intent, PendingIntent.FLAG_IMMUTABLE
             )
 
+            val accentColor = dev.xacnio.kciktv.shared.ui.theme.ThemeEngine.resolveAccentColor(activity, prefs)
+            val notificationId = (msg.id.hashCode() and 0x0FFFFFFF) or 0x20000000
             val notification = NotificationCompat.Builder(activity, MENTION_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification)
+                .setColor(accentColor)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
@@ -339,10 +342,37 @@ class MentionsManager(
                 .setAutoCancel(true)
                 .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setGroup("kciktv.mentions")
+                .setGroup(MENTION_GROUP_KEY)
+                .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
                 .build()
 
-            NotificationManagerCompat.from(activity).notify(msg.id.hashCode(), notification)
+            NotificationManagerCompat.from(activity).notify(notificationId, notification)
+
+            val summaryPendingIntent = PendingIntent.getActivity(
+                activity,
+                MENTION_SUMMARY_NOTIFICATION_ID,
+                intent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            dev.xacnio.kciktv.shared.worker.NotificationGroupHelper.postSummaryIfNeeded(
+                context = activity,
+                channelId = MENTION_CHANNEL_ID,
+                groupKey = MENTION_GROUP_KEY,
+                summaryId = MENTION_SUMMARY_NOTIFICATION_ID,
+                summaryTitle = activity.getString(R.string.notif_mentions_group_title),
+                summaryCountFormatter = { count ->
+                    activity.getString(R.string.notif_mentions_group_summary, count)
+                },
+                accentColor = accentColor,
+                contentIntent = summaryPendingIntent,
+                category = NotificationCompat.CATEGORY_MESSAGE,
+                fallbackEntries = listOf(
+                    dev.xacnio.kciktv.shared.worker.NotificationGroupHelper.GroupEntry(
+                        title = title,
+                        text = text
+                    )
+                )
+            )
         } catch (e: Exception) {
             android.util.Log.e("MentionsManager", "Failed to post mention notification", e)
         }
@@ -350,5 +380,7 @@ class MentionsManager(
 
     companion object {
         private const val MENTION_CHANNEL_ID = "kciktv_mentions"
+        private const val MENTION_GROUP_KEY = "kciktv.mentions"
+        internal const val MENTION_SUMMARY_NOTIFICATION_ID = 900_101
     }
 }

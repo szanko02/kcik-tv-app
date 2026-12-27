@@ -10,6 +10,8 @@
  */
 package dev.xacnio.kciktv.mobile.ui.chat
 
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
+
 import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.app.Dialog
@@ -452,7 +454,7 @@ class OverlayManager(
         lifecycleScope.launch {
             repository.unpinMessage(slug, token).onSuccess {
                 activity.runOnUiThread {
-                    Toast.makeText(activity, activity.getString(R.string.message_unpinned), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, activity.getString(R.string.message_unpinned), Toast.LENGTH_SHORT).show()
                     trackedPinnedMessage = null
                     lastPinnedSender = null
                     activity.chatStateManager.isPinnedMessageActive = false
@@ -506,14 +508,14 @@ class OverlayManager(
                     val result = repository.deletePoll(slug, token)
                     if (result.isSuccess) {
                         activity.runOnUiThread {
-                            Toast.makeText(activity, activity.getString(R.string.poll_deleted), Toast.LENGTH_SHORT).show()
+                            AppToast.makeText(activity, activity.getString(R.string.poll_deleted), Toast.LENGTH_SHORT).show()
                             activity.chatStateManager.currentPoll = null
                             binding.pollContainer.visibility = View.GONE
                             updateChatOverlayState()
                         }
                     } else {
                         activity.runOnUiThread {
-                            Toast.makeText(activity, activity.getString(R.string.poll_delete_failed), Toast.LENGTH_SHORT).show()
+                            AppToast.makeText(activity, activity.getString(R.string.poll_delete_failed), Toast.LENGTH_SHORT).show()
                         }
                     }
                 }
@@ -1450,7 +1452,7 @@ class OverlayManager(
             if (amount != null && amount > 0 && amount <= activity.currentLoyaltyPoints) {
                 voteInPrediction(outcome.id, amount, view)
             } else {
-                Toast.makeText(activity, activity.getString(R.string.invalid_amount), Toast.LENGTH_SHORT).show()
+                AppToast.makeText(activity, activity.getString(R.string.invalid_amount), Toast.LENGTH_SHORT).show()
             }
         }
 
@@ -1467,7 +1469,7 @@ class OverlayManager(
         lifecycleScope.launch {
             repository.voteInPrediction(slug, token, outcomeId, amount).onSuccess { response ->
                 activity.runOnUiThread {
-                    Toast.makeText(activity, activity.getString(R.string.prediction_saved), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, activity.getString(R.string.prediction_saved), Toast.LENGTH_SHORT).show()
                     activity.fetchLoyaltyPoints()
                     
                     // Process API response to get updated userVote
@@ -1522,7 +1524,7 @@ class OverlayManager(
                 }
             }.onFailure {
                 activity.runOnUiThread {
-                    Toast.makeText(activity, activity.getString(R.string.vote_failed), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, activity.getString(R.string.vote_failed), Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -1582,13 +1584,13 @@ class OverlayManager(
             repository.lockPrediction(slug, id, token).onFailure { e ->
                 activity.runOnUiThread {
                     if (e.message?.contains("403") == true) {
-                        Toast.makeText(activity, activity.getString(R.string.error_prediction_conflict), Toast.LENGTH_LONG).show()
+                        AppToast.makeText(activity, activity.getString(R.string.error_prediction_conflict), Toast.LENGTH_LONG).show()
                     } else {
-                        Toast.makeText(activity, activity.getString(R.string.lock_failed), Toast.LENGTH_SHORT).show()
+                        AppToast.makeText(activity, activity.getString(R.string.lock_failed), Toast.LENGTH_SHORT).show()
                     }
                 }
             }.onSuccess {
-                activity.runOnUiThread { Toast.makeText(activity, activity.getString(R.string.prediction_locked), Toast.LENGTH_SHORT).show() }
+                activity.runOnUiThread { AppToast.makeText(activity, activity.getString(R.string.prediction_locked), Toast.LENGTH_SHORT).show() }
             }
         }
     }
@@ -1602,13 +1604,13 @@ class OverlayManager(
             repository.cancelPrediction(slug, id, token).onFailure { e ->
                 activity.runOnUiThread {
                     if (e.message?.contains("403") == true) {
-                        Toast.makeText(activity, activity.getString(R.string.error_prediction_conflict), Toast.LENGTH_LONG).show()
+                        AppToast.makeText(activity, activity.getString(R.string.error_prediction_conflict), Toast.LENGTH_LONG).show()
                     } else {
-                        Toast.makeText(activity, activity.getString(R.string.cancel_failed), Toast.LENGTH_SHORT).show()
+                        AppToast.makeText(activity, activity.getString(R.string.cancel_failed), Toast.LENGTH_SHORT).show()
                     }
                 }
             }.onSuccess {
-                activity.runOnUiThread { Toast.makeText(activity, activity.getString(R.string.prediction_cancelled), Toast.LENGTH_SHORT).show() }
+                activity.runOnUiThread { AppToast.makeText(activity, activity.getString(R.string.prediction_cancelled), Toast.LENGTH_SHORT).show() }
             }
         }
     }
@@ -1683,13 +1685,13 @@ class OverlayManager(
             repository.resolvePrediction(slug, predictionId, token, winningOutcomeId).onFailure { e ->
                 activity.runOnUiThread {
                     if (e.message?.contains("403") == true) {
-                        Toast.makeText(activity, activity.getString(R.string.error_prediction_conflict), Toast.LENGTH_LONG).show()
+                        AppToast.makeText(activity, activity.getString(R.string.error_prediction_conflict), Toast.LENGTH_LONG).show()
                     } else {
-                        Toast.makeText(activity, activity.getString(R.string.resolve_failed), Toast.LENGTH_SHORT).show()
+                        AppToast.makeText(activity, activity.getString(R.string.resolve_failed), Toast.LENGTH_SHORT).show()
                     }
                 }
             }.onSuccess {
-                activity.runOnUiThread { Toast.makeText(activity, activity.getString(R.string.prediction_resolved), Toast.LENGTH_SHORT).show() }
+                activity.runOnUiThread { AppToast.makeText(activity, activity.getString(R.string.prediction_resolved), Toast.LENGTH_SHORT).show() }
             }
         }
     }
@@ -1698,7 +1700,7 @@ class OverlayManager(
         val slug = activity.currentChannel?.slug ?: return
         
         if (!prefs.isLoggedIn) {
-             Toast.makeText(activity, activity.getString(R.string.prediction_login_required), Toast.LENGTH_SHORT).show()
+             AppToast.makeText(activity, activity.getString(R.string.prediction_login_required), Toast.LENGTH_SHORT).show()
              return
         }
         
@@ -1778,7 +1780,7 @@ class OverlayManager(
              val out2 = editOutcome2.text.toString()
              
              if (title.isBlank() || out1.isBlank() || out2.isBlank()) {
-                 Toast.makeText(activity, activity.getString(R.string.fill_all_fields), Toast.LENGTH_SHORT).show()
+                 AppToast.makeText(activity, activity.getString(R.string.fill_all_fields), Toast.LENGTH_SHORT).show()
                  return@setOnClickListener
              }
              
@@ -1798,7 +1800,7 @@ class OverlayManager(
         lifecycleScope.launch {
             repository.createPrediction(slug, token, title, outcomes, duration).onSuccess {
                 activity.runOnUiThread {
-                    Toast.makeText(activity, activity.getString(R.string.prediction_created), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, activity.getString(R.string.prediction_created), Toast.LENGTH_SHORT).show()
                 }
             }
         }

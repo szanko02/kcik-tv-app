@@ -1274,6 +1274,7 @@ class PlayerManager(
         resetPlayer(isAutoReload = isAutoReload)
         val loadSessionId = playbackSessionId
         activity.vodManager.currentPlaybackMode = dev.xacnio.kciktv.mobile.ui.player.VodManager.PlaybackMode.LIVE
+        activity.vodManager.stopDvrChatReplay(restoreLiveUi = !isAutoReload)
         activity.dvrPlaybackUrl = null
         activity.dvrVideoUuid = null
         

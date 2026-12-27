@@ -8,6 +8,8 @@
  */
 package dev.xacnio.kciktv.mobile.ui.drops
 
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
+
 import android.util.Log
 import android.view.View
 import android.widget.ImageButton
@@ -165,7 +167,7 @@ class DropsManager(
                 Log.e(TAG, "Failed to load drop campaigns", it)
                 if (pullToRefresh && campaigns != null) {
                     // Keep what's already on screen
-                    android.widget.Toast.makeText(activity, R.string.drops_load_error, android.widget.Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, R.string.drops_load_error, android.widget.Toast.LENGTH_SHORT).show()
                     return@onFailure
                 }
                 recyclerView.visibility = View.GONE
@@ -247,12 +249,12 @@ class DropsManager(
         lifecycleScope.launch {
             repository.claimDropReward(token, campaign.id, rewardId)
                 .onSuccess {
-                    android.widget.Toast.makeText(activity, R.string.drops_claim_success, android.widget.Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, R.string.drops_claim_success, android.widget.Toast.LENGTH_SHORT).show()
                     refreshProgress()
                 }
                 .onFailure {
                     Log.e(TAG, "Failed to claim drop reward $rewardId", it)
-                    android.widget.Toast.makeText(activity, R.string.drops_claim_error, android.widget.Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, R.string.drops_claim_error, android.widget.Toast.LENGTH_SHORT).show()
                     // Re-enable the button
                     if (isVisible) applyData()
                 }

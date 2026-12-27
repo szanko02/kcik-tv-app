@@ -10,6 +10,8 @@
  */
 package dev.xacnio.kciktv.mobile.ui.chat
 
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
+
 import dev.xacnio.kciktv.shared.ui.chat.ChatBlacklistPolicy
 import dev.xacnio.kciktv.shared.ui.chat.ChatFlushPolicy
 import dev.xacnio.kciktv.shared.ui.chat.ChatNoiseFilterPolicy
@@ -185,7 +187,7 @@ class ChatSettingsSheetManager(
         // Sync open ChatSettings controls if currently visible
         syncCurrentPanelControls?.invoke()
 
-        android.widget.Toast.makeText(
+        AppToast.makeText(
             activity,
             R.string.chat_reset_defaults_toast,
             android.widget.Toast.LENGTH_SHORT
@@ -1492,7 +1494,7 @@ class ChatSettingsSheetManager(
                         if (total < 4) {
                             badge.type?.let { t -> profileSelectedBadges.add(t) }
                         } else {
-                            android.widget.Toast.makeText(activity, activity.getString(R.string.max_badges_reached, 4), android.widget.Toast.LENGTH_SHORT).show()
+                            AppToast.makeText(activity, activity.getString(R.string.max_badges_reached, 4), android.widget.Toast.LENGTH_SHORT).show()
                         }
                     }
                     hasProfileChanges = true
@@ -1587,7 +1589,7 @@ class ChatSettingsSheetManager(
                                             if (total < 4) {
                                                 profileSelectedBadgesV2.add(name)
                                             } else {
-                                                android.widget.Toast.makeText(activity, activity.getString(R.string.max_badges_reached, 4), android.widget.Toast.LENGTH_SHORT).show()
+                                                AppToast.makeText(activity, activity.getString(R.string.max_badges_reached, 4), android.widget.Toast.LENGTH_SHORT).show()
                                             }
                                         }
                                         hasProfileChanges = true
@@ -2162,7 +2164,7 @@ class ChatSettingsSheetManager(
             .setView(container)
             .setPositiveButton(R.string.save) { _, _ ->
                 onSave(editText.text?.toString()?.trim().orEmpty())
-                android.widget.Toast.makeText(
+                AppToast.makeText(
                     activity,
                     savedToastRes,
                     android.widget.Toast.LENGTH_SHORT
@@ -2170,7 +2172,7 @@ class ChatSettingsSheetManager(
             }
             .setNeutralButton(R.string.chat_blacklist_clear) { _, _ ->
                 onSave("")
-                android.widget.Toast.makeText(
+                AppToast.makeText(
                     activity,
                     clearedToastRes,
                     android.widget.Toast.LENGTH_SHORT
@@ -2235,7 +2237,7 @@ class ChatSettingsSheetManager(
                 background = makeChipBg(density, fillColor = chipBgColor, strokeColor = chipStroke, palette = palette)
                 setOnClickListener {
                     if (isLocked1500) {
-                        android.widget.Toast.makeText(
+                        AppToast.makeText(
                             activity,
                             activity.getString(R.string.battery_refresh_locked_by_slow_timers),
                             android.widget.Toast.LENGTH_SHORT

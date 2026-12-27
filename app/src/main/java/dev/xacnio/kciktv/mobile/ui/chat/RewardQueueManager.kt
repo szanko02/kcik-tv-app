@@ -14,6 +14,7 @@ import android.util.Log
 import android.view.View
 import android.widget.Button
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import android.widget.CheckBox
 import android.widget.ImageButton
 import android.widget.TextView
@@ -266,7 +267,7 @@ class RewardQueueManager(
                         val msg = if (code != null && code >= 500)
                             activity.getString(R.string.error_server_unavailable, code)
                         else activity.getString(R.string.error_network_unavailable)
-                        Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                        AppToast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
                     }
                 }
                 withContext(Dispatchers.Main) { showLoading(false) }
@@ -287,7 +288,7 @@ class RewardQueueManager(
                     val code = e.message?.removePrefix("API error: ")?.toIntOrNull()
                     if (code != null && code >= 500) {
                         withContext(Dispatchers.Main) {
-                            Toast.makeText(activity, activity.getString(R.string.error_server_unavailable, code), Toast.LENGTH_SHORT).show()
+                            AppToast.makeText(activity, activity.getString(R.string.error_server_unavailable, code), Toast.LENGTH_SHORT).show()
                         }
                     }
                 }
@@ -573,7 +574,7 @@ class RewardQueueManager(
     }
 
     private fun showToast(resId: Int) {
-        android.widget.Toast.makeText(activity, activity.getString(resId), android.widget.Toast.LENGTH_SHORT).show()
+        AppToast.makeText(activity, activity.getString(resId), android.widget.Toast.LENGTH_SHORT).show()
     }
 
     private fun formatTimeAgo(createdAt: String?): String {

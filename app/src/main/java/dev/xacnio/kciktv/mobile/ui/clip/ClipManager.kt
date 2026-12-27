@@ -15,6 +15,7 @@ import android.content.res.ColorStateList
 import android.util.Log
 import android.view.View
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import androidx.lifecycle.LifecycleCoroutineScope
 import com.amazonaws.ivs.player.Player
 import com.bumptech.glide.Glide
@@ -146,7 +147,7 @@ class ClipManager(
             if (livestreamSlug.isNullOrEmpty() && !isVodActiveCheck && !isDvrActiveCheck) {
                 withContext(Dispatchers.Main) {
                     dialog.dismiss()
-                    Toast.makeText(activity, activity.getString(R.string.clip_only_live), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, activity.getString(R.string.clip_only_live), Toast.LENGTH_SHORT).show()
                 }
                 return@launch
             }
@@ -155,7 +156,7 @@ class ClipManager(
             if (token.isNullOrEmpty()) {
                 withContext(Dispatchers.Main) {
                     dialog.dismiss()
-                    Toast.makeText(activity, activity.getString(R.string.clip_login_required), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, activity.getString(R.string.clip_login_required), Toast.LENGTH_SHORT).show()
                 }
                 return@launch
             }
@@ -228,7 +229,7 @@ class ClipManager(
                         } else {
                             if (!isClipLoadingCancelled) {
                                 dialog.dismiss()
-                                Toast.makeText(activity, activity.getString(R.string.clip_error, code.toString()), Toast.LENGTH_SHORT).show()
+                                AppToast.makeText(activity, activity.getString(R.string.clip_error, code.toString()), Toast.LENGTH_SHORT).show()
                                 restoreLivePlayerMute()
                             }
                         }
@@ -236,7 +237,7 @@ class ClipManager(
                         Log.e("ClipManager", "Error parsing clip creation response", e)
                         if (!isClipLoadingCancelled) {
                             dialog.dismiss()
-                            Toast.makeText(activity, activity.getString(R.string.clip_error, e.message), Toast.LENGTH_SHORT).show()
+                            AppToast.makeText(activity, activity.getString(R.string.clip_error, e.message), Toast.LENGTH_SHORT).show()
                             restoreLivePlayerMute()
                         }
                     }
@@ -244,7 +245,7 @@ class ClipManager(
                     Log.e("ClipManager", "Clip creation failed", e)
                     if (!isClipLoadingCancelled) {
                         dialog.dismiss()
-                        Toast.makeText(activity, activity.getString(R.string.clip_error, e.message), Toast.LENGTH_SHORT).show()
+                        AppToast.makeText(activity, activity.getString(R.string.clip_error, e.message), Toast.LENGTH_SHORT).show()
                         restoreLivePlayerMute()
                     }
                 }
@@ -356,7 +357,7 @@ class ClipManager(
         }
         
         if (url == null) {
-            Toast.makeText(activity, activity.getString(R.string.clip_url_missing), Toast.LENGTH_SHORT).show()
+            AppToast.makeText(activity, activity.getString(R.string.clip_url_missing), Toast.LENGTH_SHORT).show()
             dialog.dismiss()
             return
         }
@@ -714,19 +715,19 @@ class ClipManager(
                                  dialog.dismiss()
                                  showClipCreatedSheet(clipId, channelSlug, thumbnailUrl, durationSecs, finalTitle)
                             } else {
-                                Toast.makeText(activity, activity.getString(R.string.clip_publish_failed, code), Toast.LENGTH_SHORT).show()
+                                AppToast.makeText(activity, activity.getString(R.string.clip_publish_failed, code), Toast.LENGTH_SHORT).show()
                                 btnPublish.isEnabled = true
                                 btnPublish.text = activity.getString(R.string.publish)
                             }
                         } catch (e: Exception) {
                             Log.e("ClipEditor", "JSON Parse Error during finalize", e)
-                            Toast.makeText(activity, activity.getString(R.string.clip_prepared_info_error), Toast.LENGTH_SHORT).show()
+                            AppToast.makeText(activity, activity.getString(R.string.clip_prepared_info_error), Toast.LENGTH_SHORT).show()
                             btnPublish.isEnabled = true
                             btnPublish.text = activity.getString(R.string.publish)
                         }
                      }.onFailure { e ->
                         Log.e("ClipManager", "Clip finalization failed", e)
-                        Toast.makeText(activity, activity.getString(R.string.error_format, e.message), Toast.LENGTH_SHORT).show()
+                        AppToast.makeText(activity, activity.getString(R.string.error_format, e.message), Toast.LENGTH_SHORT).show()
                         btnPublish.isEnabled = true
                         btnPublish.text = activity.getString(R.string.publish)
                      }
@@ -787,7 +788,7 @@ class ClipManager(
             val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
             val clip = android.content.ClipData.newPlainText("Clip URL", clipUrl)
             clipboard.setPrimaryClip(clip)
-            Toast.makeText(activity, activity.getString(R.string.clip_url_copied), Toast.LENGTH_SHORT).show()
+            AppToast.makeText(activity, activity.getString(R.string.clip_url_copied), Toast.LENGTH_SHORT).show()
         }
         
         btnShare.setOnClickListener {
@@ -826,7 +827,7 @@ class ClipManager(
                 // Play
                 activity.vodManager.playClip(tempClip, currentChan)
             } else {
-                Toast.makeText(activity, activity.getString(R.string.error_occurred), Toast.LENGTH_SHORT).show()
+                AppToast.makeText(activity, activity.getString(R.string.error_occurred), Toast.LENGTH_SHORT).show()
             }
         }
 

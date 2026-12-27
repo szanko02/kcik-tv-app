@@ -25,6 +25,7 @@ import android.view.inputmethod.EditorInfo
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import dev.xacnio.kciktv.shared.util.TimeUtils
 import dev.xacnio.kciktv.shared.util.DateParseUtils
 import dev.xacnio.kciktv.shared.util.FormatUtils
@@ -1114,7 +1115,7 @@ class MobilePlayerActivity : FragmentActivity() {
             importConfigLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
         } catch (e: Exception) {
             DiagnosticLogger.e("MobilePlayer", "Failed to launch config picker", e)
-            Toast.makeText(
+            AppToast.makeText(
                 this,
                 getString(R.string.diag_import_failed, e.message ?: e.javaClass.simpleName),
                 Toast.LENGTH_LONG
@@ -1135,14 +1136,14 @@ class MobilePlayerActivity : FragmentActivity() {
                 DiagnosticLogger.i("MobilePlayer", "Imported $count settings from config JSON")
                 RetrofitClient.refreshProxy(prefs)
                 applyThemeLive()
-                Toast.makeText(
+                AppToast.makeText(
                     this@MobilePlayerActivity,
                     getString(R.string.diag_import_success, count),
                     Toast.LENGTH_LONG
                 ).show()
             }.onFailure { err ->
                 DiagnosticLogger.e("MobilePlayer", "Config import failed", err)
-                Toast.makeText(
+                AppToast.makeText(
                     this@MobilePlayerActivity,
                     getString(R.string.diag_import_failed, err.message ?: err.javaClass.simpleName),
                     Toast.LENGTH_LONG
@@ -1702,7 +1703,7 @@ class MobilePlayerActivity : FragmentActivity() {
                              NotificationWorkScheduler.clearAccountState(this@MobilePlayerActivity)
                              authManager.syncLiveNotifications()
 
-                             Toast.makeText(this@MobilePlayerActivity, getString(R.string.session_expired), Toast.LENGTH_SHORT).show()
+                             AppToast.makeText(this@MobilePlayerActivity, getString(R.string.session_expired), Toast.LENGTH_SHORT).show()
                          }
                     }
                 } catch (e: Exception) {
@@ -3279,7 +3280,7 @@ class MobilePlayerActivity : FragmentActivity() {
     private fun unpinMessageFromChannel(slug: String) {
         val token = prefs.authToken
         if (token == null) {
-            Toast.makeText(this, getString(R.string.login_required), Toast.LENGTH_SHORT).show()
+            AppToast.makeText(this, getString(R.string.login_required), Toast.LENGTH_SHORT).show()
             return
         }
         
@@ -3287,7 +3288,7 @@ class MobilePlayerActivity : FragmentActivity() {
             val result = repository.unpinMessage(slug, token)
             result.onSuccess {
                 runOnUiThread {
-                    Toast.makeText(this@MobilePlayerActivity, getString(R.string.pin_removed), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(this@MobilePlayerActivity, getString(R.string.pin_removed), Toast.LENGTH_SHORT).show()
                     // Hide pinned message UI (server will also send PinnedMessageDeletedEvent)
                     // clearPinnedEmotes() removed
                     android.transition.TransitionManager.beginDelayedTransition(binding.chatContainer)
@@ -3297,7 +3298,7 @@ class MobilePlayerActivity : FragmentActivity() {
                 }
             }.onFailure { error ->
                 runOnUiThread {
-                    Toast.makeText(this@MobilePlayerActivity, getString(R.string.error_format, error.message), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(this@MobilePlayerActivity, getString(R.string.error_format, error.message), Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -3727,7 +3728,7 @@ class MobilePlayerActivity : FragmentActivity() {
 
     private fun handleKickDeepLink(parsed: KickDeepLink?) {
         if (parsed == null) {
-            Toast.makeText(this, getString(R.string.deeplink_unsupported), Toast.LENGTH_SHORT).show()
+            AppToast.makeText(this, getString(R.string.deeplink_unsupported), Toast.LENGTH_SHORT).show()
             return
         }
 
@@ -3814,7 +3815,7 @@ class MobilePlayerActivity : FragmentActivity() {
                         if (!parsed.channelSlug.isNullOrBlank()) {
                             channelProfileManager.openChannelProfile(parsed.channelSlug, initialTab = 2)
                         } else {
-                            Toast.makeText(
+                            AppToast.makeText(
                                 this@MobilePlayerActivity,
                                 getString(R.string.deeplink_unsupported),
                                 Toast.LENGTH_SHORT
@@ -4517,7 +4518,7 @@ class MobilePlayerActivity : FragmentActivity() {
                             isEnabled = true
                         } else {
                             lastBackPressTime = System.currentTimeMillis()
-                            Toast.makeText(this@MobilePlayerActivity, R.string.press_again_to_exit, Toast.LENGTH_SHORT).show()
+                            AppToast.makeText(this@MobilePlayerActivity, R.string.press_again_to_exit, Toast.LENGTH_SHORT).show()
                         }
                     }
                 }

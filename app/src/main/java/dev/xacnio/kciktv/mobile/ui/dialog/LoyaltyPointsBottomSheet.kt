@@ -19,6 +19,7 @@ import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import androidx.cardview.widget.CardView
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -421,7 +422,7 @@ class LoyaltyPointsBottomSheet : BottomSheetDialogFragment() {
         val token = prefs.authToken
         
         if (token.isNullOrEmpty()) {
-            Toast.makeText(requireContext(), getString(R.string.login_required), Toast.LENGTH_SHORT).show()
+            AppToast.makeText(requireContext(), getString(R.string.login_required), Toast.LENGTH_SHORT).show()
             return
         }
         
@@ -443,7 +444,7 @@ class LoyaltyPointsBottomSheet : BottomSheetDialogFragment() {
                 
                 // If input is required but empty, warn user
                 if (reward.isInputRequired && message == null) {
-                    Toast.makeText(requireContext(), getString(R.string.enter_message_required), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(requireContext(), getString(R.string.enter_message_required), Toast.LENGTH_SHORT).show()
                     if (_binding != null) {
                         binding.btnRedeemReward.isEnabled = true
                         binding.btnRedeemReward.text = getString(R.string.action_redeem)
@@ -453,18 +454,18 @@ class LoyaltyPointsBottomSheet : BottomSheetDialogFragment() {
 
                 val result = repository.redeemReward(slug, reward.id, token, message)
                 if (result.isSuccess) {
-                    Toast.makeText(requireContext(), getString(R.string.reward_redeemed, reward.title), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(requireContext(), getString(R.string.reward_redeemed, reward.title), Toast.LENGTH_SHORT).show()
                     fetchPoints() // Update points
                     dismiss() // Close sheet
                 } else {
-                    Toast.makeText(requireContext(), getString(R.string.reward_redeem_failed), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(requireContext(), getString(R.string.reward_redeem_failed), Toast.LENGTH_SHORT).show()
                     if (_binding != null) {
                         binding.btnRedeemReward.isEnabled = true
                         binding.btnRedeemReward.text = getString(R.string.action_redeem)
                     }
                 }
             } catch (e: Exception) {
-                Toast.makeText(requireContext(), getString(R.string.error_format, e.message), Toast.LENGTH_SHORT).show()
+                AppToast.makeText(requireContext(), getString(R.string.error_format, e.message), Toast.LENGTH_SHORT).show()
                 if (_binding != null) {
                     binding.btnRedeemReward.isEnabled = true
                     binding.btnRedeemReward.text = getString(R.string.action_redeem)

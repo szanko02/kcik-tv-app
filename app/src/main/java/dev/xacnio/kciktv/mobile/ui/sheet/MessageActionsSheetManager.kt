@@ -14,6 +14,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import androidx.lifecycle.lifecycleScope
 import com.bumptech.glide.Glide
 import com.bumptech.glide.load.DataSource
@@ -92,7 +93,7 @@ class MessageActionsSheetManager(private val activity: MobilePlayerActivity) {
                 val clip = android.content.ClipData.newPlainText("Kick Message", message.content)
                 clipboard.setPrimaryClip(clip)
                 if (!activity.prefs.chatNoCopyToastEnabled) {
-                    Toast.makeText(activity, activity.getString(R.string.message_copied), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, activity.getString(R.string.message_copied), Toast.LENGTH_SHORT).show()
                 }
                 
                 // Optional: Provide visual feedback on the button
@@ -329,9 +330,9 @@ class MessageActionsSheetManager(private val activity: MobilePlayerActivity) {
                                         banStatusContainer?.visibility = View.GONE
                                         actionTimeoutContainer?.visibility = View.VISIBLE
                                         actionBan?.visibility = View.VISIBLE
-                                        Toast.makeText(activity, R.string.mod_unban_success, Toast.LENGTH_SHORT).show()
+                                        AppToast.makeText(activity, R.string.mod_unban_success, Toast.LENGTH_SHORT).show()
                                     }.onFailure {
-                                        Toast.makeText(activity, R.string.mod_unban_failed, Toast.LENGTH_SHORT).show()
+                                        AppToast.makeText(activity, R.string.mod_unban_failed, Toast.LENGTH_SHORT).show()
                                     }
                                 }
                             }

@@ -15,6 +15,7 @@ import android.util.Log
 import android.view.View
 import android.webkit.CookieManager
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.LifecycleCoroutineScope
 import com.bumptech.glide.Glide
@@ -120,7 +121,7 @@ class AuthManager(
         // Invalidate account-specific caches so home and following screens reload fresh data
         invalidateCachesForAccountChange(reloadVisibleScreens = true)
 
-        Toast.makeText(activity, activity.getString(R.string.account_switched, target.username), Toast.LENGTH_SHORT).show()
+        AppToast.makeText(activity, activity.getString(R.string.account_switched, target.username), Toast.LENGTH_SHORT).show()
     }
 
     fun showLogoutConfirmDialog() {
@@ -140,7 +141,7 @@ class AuthManager(
         val cookieManager = CookieManager.getInstance()
         val initialCookies = cookieManager.getCookie("https://kick.com") ?: ""
         
-        Toast.makeText(activity, activity.getString(R.string.logging_out_secure), Toast.LENGTH_SHORT).show()
+        AppToast.makeText(activity, activity.getString(R.string.logging_out_secure), Toast.LENGTH_SHORT).show()
         
         lifecycleScope.launch(Dispatchers.IO) {
             try {
@@ -216,9 +217,9 @@ class AuthManager(
                         prefs.applyAccount(next)
                         activity.webViewManager.resetForAuthStateChange()
                         activity.cachedUserLevel = null
-                        Toast.makeText(activity, activity.getString(R.string.account_switched, next.username), Toast.LENGTH_SHORT).show()
+                        AppToast.makeText(activity, activity.getString(R.string.account_switched, next.username), Toast.LENGTH_SHORT).show()
                     } else {
-                        Toast.makeText(activity, R.string.logged_out, Toast.LENGTH_SHORT).show()
+                        AppToast.makeText(activity, R.string.logged_out, Toast.LENGTH_SHORT).show()
                     }
 
                     syncLiveNotifications()
@@ -285,13 +286,13 @@ class AuthManager(
             if (activity.isWebViewManagerReady) {
                 activity.webViewManager.resetForAuthStateChange()
             }
-            Toast.makeText(
+            AppToast.makeText(
                 activity,
                 "${activity.getString(R.string.session_expired)} · ${activity.getString(R.string.account_switched, next.username)}",
                 Toast.LENGTH_LONG
             ).show()
         } else {
-            Toast.makeText(
+            AppToast.makeText(
                 activity,
                 "${activity.getString(R.string.session_expired)} · ${activity.getString(R.string.logged_out)}",
                 Toast.LENGTH_LONG

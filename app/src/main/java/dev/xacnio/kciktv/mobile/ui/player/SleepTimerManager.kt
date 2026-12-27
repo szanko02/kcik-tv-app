@@ -19,6 +19,7 @@ import android.widget.EditText
 import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.view.isVisible
 import com.google.android.material.bottomsheet.BottomSheetBehavior
@@ -106,7 +107,7 @@ class SleepTimerManager(
         scheduleRunnables(now, deadline)
         updateUiSurfaces()
         val formatted = SleepTimerPolicy.formatRemaining(SleepTimerPolicy.computeRemainingMs(deadline, now))
-        Toast.makeText(activity, activity.getString(R.string.sleep_timer_started, formatted), Toast.LENGTH_SHORT).show()
+        AppToast.makeText(activity, activity.getString(R.string.sleep_timer_started, formatted), Toast.LENGTH_SHORT).show()
     }
 
     fun extend(minutes: Int = SleepTimerPolicy.EXTEND_MINUTES) {
@@ -124,7 +125,7 @@ class SleepTimerManager(
         handler.removeCallbacks(tickRunnable)
         updateUiSurfaces()
         if (showToast) {
-            Toast.makeText(activity, R.string.sleep_timer_cancelled, Toast.LENGTH_SHORT).show()
+            AppToast.makeText(activity, R.string.sleep_timer_cancelled, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -236,7 +237,7 @@ class SleepTimerManager(
             val minutes = if (minutesText.isEmpty()) 0 else minutesText.toIntOrNull() ?: -1
             val totalMinutes = SleepTimerPolicy.combineHoursAndMinutes(hours, minutes)
             if (totalMinutes == null) {
-                Toast.makeText(activity, R.string.sleep_timer_invalid_duration, Toast.LENGTH_SHORT).show()
+                AppToast.makeText(activity, R.string.sleep_timer_invalid_duration, Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
             start(totalMinutes)
@@ -323,7 +324,7 @@ class SleepTimerManager(
             activity.updateMediaSessionState(false)
             activity.updatePiPUi(false)
             activity.hideNotification()
-            Toast.makeText(activity, R.string.sleep_timer_expired_paused, Toast.LENGTH_SHORT).show()
+            AppToast.makeText(activity, R.string.sleep_timer_expired_paused, Toast.LENGTH_SHORT).show()
         }
     }
 

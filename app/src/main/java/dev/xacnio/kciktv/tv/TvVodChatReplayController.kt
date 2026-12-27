@@ -582,9 +582,20 @@ class TvVodChatReplayController internal constructor(
 
                 if (!isActive || isReleased || !isVodBound || sessionGeneration != gen) break
 
+                val wasBackfilling = replayBuffer.isBackfilling
                 request = result.fold(
                     onSuccess = { messages ->
-                        replayBuffer.onFetchSuccess(req, messages)
+                        val next = replayBuffer.onFetchSuccess(req, messages)
+                        if (wasBackfilling) {
+                            val ready = replayBuffer.drainReadyMessages()
+                            if (ready.isNotEmpty()) {
+                                val filtered = messageFilter(ready)
+                                if (filtered.isNotEmpty()) {
+                                    chatSink.addMessages(filtered) {}
+                                }
+                            }
+                        }
+                        next
                     },
                     onFailure = { e ->
                         val delayMs = replayBuffer.onFetchFailure(req)
@@ -593,7 +604,12 @@ class TvVodChatReplayController internal constructor(
                     }
                 )
                 if (request != null) {
-                    delayFn(TvVodChatPolicy.VOD_CHAIN_DELAY_MS)
+                    val chainDelayMs = if (replayBuffer.isBackfilling) {
+                        VodChatReplayBuffer.BACKFILL_CHAIN_DELAY_MS
+                    } else {
+                        TvVodChatPolicy.VOD_CHAIN_DELAY_MS
+                    }
+                    delayFn(chainDelayMs)
                 }
             }
         }

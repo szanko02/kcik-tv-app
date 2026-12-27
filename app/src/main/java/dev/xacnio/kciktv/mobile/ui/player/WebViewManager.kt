@@ -14,6 +14,7 @@ import android.annotation.SuppressLint
 import android.util.Log
 import android.view.View
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import androidx.lifecycle.lifecycleScope
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.R
@@ -773,7 +774,7 @@ class WebViewManager(
                     )
                 }
                 val msg = if (isFollow) activity.getString(R.string.followed) else activity.getString(R.string.unfollowed)
-                Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                AppToast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
             }
         }
 
@@ -781,7 +782,7 @@ class WebViewManager(
         fun onFollowError(error: String) {
             Log.e(TAG, "WebView Follow Error: $error")
             activity.runOnUiThread {
-                Toast.makeText(activity, activity.getString(R.string.error_format, error), Toast.LENGTH_SHORT).show()
+                AppToast.makeText(activity, activity.getString(R.string.error_format, error), Toast.LENGTH_SHORT).show()
             }
         }
 
@@ -978,7 +979,7 @@ class WebViewManager(
                     if (isCustomCallback) {
                         onError?.invoke(t.message ?: "Unknown Error")
                     } else {
-                        Toast.makeText(activity, activity.getString(R.string.error_format, t.message), Toast.LENGTH_SHORT).show()
+                        AppToast.makeText(activity, activity.getString(R.string.error_format, t.message), Toast.LENGTH_SHORT).show()
                     }
                     suspendAuthWebView()
                 }
@@ -1049,7 +1050,7 @@ class WebViewManager(
                                 ownerKey = requestOwnerKey
                             )
                         }
-                        Toast.makeText(activity, if (isFollow) activity.getString(R.string.followed) else activity.getString(R.string.unfollowed), Toast.LENGTH_SHORT).show()
+                        AppToast.makeText(activity, if (isFollow) activity.getString(R.string.followed) else activity.getString(R.string.unfollowed), Toast.LENGTH_SHORT).show()
                         activity.channelProfileManager.updateChannelProfileFollowButton(
                             isFollowing = isFollow,
                             channelSlug = slug,
@@ -1107,7 +1108,7 @@ class WebViewManager(
                     } else {
                         activity.getString(R.string.operation_failed_code, code)
                     }
-                    Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
                     activity.channelProfileManager.restoreChannelProfileFollowButton(
                         channelSlug = slug,
                         ownerKey = requestOwnerKey
@@ -1119,7 +1120,7 @@ class WebViewManager(
             Log.e(TAG, "Error handling follow result", e)
             val isCustomCallback = onSuccess != null || onError != null
             if (!isCustomCallback) {
-                Toast.makeText(activity, activity.getString(R.string.error_format, e.message), Toast.LENGTH_SHORT).show()
+                AppToast.makeText(activity, activity.getString(R.string.error_format, e.message), Toast.LENGTH_SHORT).show()
                 activity.channelProfileManager.restoreChannelProfileFollowButton(
                     channelSlug = slug,
                     ownerKey = requestOwnerKey

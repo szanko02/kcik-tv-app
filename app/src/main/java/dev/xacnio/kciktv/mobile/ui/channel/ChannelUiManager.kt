@@ -193,7 +193,24 @@ class ChannelUiManager(private val activity: MobilePlayerActivity) {
             binding.pollContainer.visibility = View.GONE
             binding.predictionContainer.visibility = View.GONE
 
-            // Hide "Return to Live" button - reset viewer layout
+            // Hide "Return to Live" button on past VODs, clips, and offline channels;
+            // show it ONLY when watching the active live broadcast's VOD on a live channel.
+            val showVodReturnToLive = dev.xacnio.kciktv.mobile.ui.player.PlaybackStatusPolicy
+                .shouldShowReturnToLiveForVod(
+                    isVodMode = isVod,
+                    videoIsLive = vodManager.currentVideo?.isLive == true,
+                    channelIsLive = activity.currentChannel?.isLive == true
+                )
+            if (showVodReturnToLive) {
+                binding.returnToLiveButton.visibility = View.VISIBLE
+                binding.returnToLiveButton.setOnClickListener {
+                    val ch = activity.currentChannel ?: return@setOnClickListener
+                    activity.playChannel(ch)
+                }
+            } else {
+                binding.returnToLiveButton.visibility = View.GONE
+                binding.returnToLiveButton.setOnClickListener(null)
+            }
             binding.liveDot.visibility = View.GONE
             binding.viewerLayout.visibility = View.GONE
             binding.viewerLayout.setOnClickListener(null)
@@ -220,6 +237,8 @@ class ChannelUiManager(private val activity: MobilePlayerActivity) {
             binding.chatInputRoot.visibility = View.VISIBLE
             binding.liveDot.visibility = View.VISIBLE
             binding.viewerLayout.visibility = View.VISIBLE
+            binding.returnToLiveButton.visibility = View.GONE
+            binding.returnToLiveButton.setOnClickListener(null)
             binding.uptimeDivider.visibility = View.VISIBLE
             binding.streamTimeBadge.visibility = View.VISIBLE
 

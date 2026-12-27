@@ -3,6 +3,7 @@ package dev.xacnio.kciktv.mobile.ui.chat
 import android.util.Log
 import android.view.View
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.google.android.material.bottomsheet.BottomSheetBehavior
@@ -254,14 +255,14 @@ class ActivityFeedManager(private val activity: MobilePlayerActivity) {
                         }
                     } else {
                         val code = response.code()
-                        if (code >= 500) Toast.makeText(activity, activity.getString(R.string.error_server_unavailable, code), Toast.LENGTH_SHORT).show()
+                        if (code >= 500) AppToast.makeText(activity, activity.getString(R.string.error_server_unavailable, code), Toast.LENGTH_SHORT).show()
                         errorView.visibility = View.VISIBLE
                     }
                 }
             } catch (e: Exception) {
                 activity.runOnUiThread {
                     loading.visibility = View.GONE
-                    Toast.makeText(activity, R.string.error_network_unavailable, Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, R.string.error_network_unavailable, Toast.LENGTH_SHORT).show()
                     errorView.visibility = View.VISIBLE
                 }
             }

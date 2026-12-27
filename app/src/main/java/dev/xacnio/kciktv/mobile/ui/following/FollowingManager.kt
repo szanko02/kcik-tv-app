@@ -17,6 +17,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
@@ -331,7 +332,7 @@ class FollowingManager(private val activity: MobilePlayerActivity) {
             }
         }
         if (removedLocally && toastUsername != null) {
-            Toast.makeText(
+            AppToast.makeText(
                 activity,
                 "${activity.getString(R.string.unfollowed)} $toastUsername",
                 Toast.LENGTH_SHORT
@@ -628,7 +629,7 @@ class FollowingManager(private val activity: MobilePlayerActivity) {
                             container.followingLoadMoreButton.isEnabled = true
                             container.followingLoadMoreButton.setText(R.string.load_more)
                         }
-                        Toast.makeText(activity, activity.getString(R.string.data_load_failed), Toast.LENGTH_SHORT).show()
+                        AppToast.makeText(activity, activity.getString(R.string.data_load_failed), Toast.LENGTH_SHORT).show()
                     }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -1245,7 +1246,7 @@ class FollowingManager(private val activity: MobilePlayerActivity) {
                         ownerKey = requestOwner
                     )
                 } else {
-                    Toast.makeText(activity, activity.getString(R.string.operation_failed, result.exceptionOrNull()?.message), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, activity.getString(R.string.operation_failed, result.exceptionOrNull()?.message), Toast.LENGTH_SHORT).show()
                 }
             }
         }

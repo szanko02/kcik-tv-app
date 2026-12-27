@@ -104,6 +104,17 @@ internal object PlaybackStatusPolicy {
             shouldUpdateLiveUptimeFromMetadata = !showDvrControls
         )
     }
+
+    /**
+     * In VOD/Clip mode, "Return to Live" is ONLY allowed when watching the currently-live
+     * broadcast's active VOD on a live channel. Past VODs, clips, and offline channels
+     * must NEVER show the "Return to Live" button.
+     */
+    fun shouldShowReturnToLiveForVod(
+        isVodMode: Boolean,
+        videoIsLive: Boolean,
+        channelIsLive: Boolean
+    ): Boolean = isVodMode && videoIsLive && channelIsLive
 }
 
 class PlaybackStatusManager(private val activity: MobilePlayerActivity) {
@@ -276,8 +287,10 @@ class PlaybackStatusManager(private val activity: MobilePlayerActivity) {
         val position = player?.position ?: 0L
         val now = System.currentTimeMillis()
 
-        // Check if we are actually using DVR URL
-        val isDvrActive = activity.dvrPlaybackUrl != null && activity.currentStreamUrl == activity.dvrPlaybackUrl
+        // Check if we are actually using DVR URL on a live channel
+        val isDvrActive = activity.dvrPlaybackUrl != null &&
+            activity.currentStreamUrl == activity.dvrPlaybackUrl &&
+            activity.currentChannel?.isLive != false
         val displayState = PlaybackStatusPolicy.compute(
             isDvrActive = isDvrActive,
             isReturningToLive = activity.isReturningToLive,

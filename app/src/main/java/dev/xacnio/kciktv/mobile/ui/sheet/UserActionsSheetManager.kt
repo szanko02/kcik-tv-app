@@ -15,6 +15,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -584,9 +585,9 @@ class UserActionsSheetManager(private val activity: MobilePlayerActivity) {
                                             timeoutSection.visibility = View.VISIBLE
                                             banSwitch.visibility = View.VISIBLE
                                             banSwitch.isChecked = false
-                                            Toast.makeText(activity, R.string.mod_unban_success, Toast.LENGTH_SHORT).show()
+                                            AppToast.makeText(activity, R.string.mod_unban_success, Toast.LENGTH_SHORT).show()
                                         }.onFailure {
-                                            Toast.makeText(activity, R.string.mod_unban_failed, Toast.LENGTH_SHORT).show()
+                                            AppToast.makeText(activity, R.string.mod_unban_failed, Toast.LENGTH_SHORT).show()
                                         }
                                     }
                                 }
@@ -614,11 +615,11 @@ class UserActionsSheetManager(private val activity: MobilePlayerActivity) {
                                     
                                     result.onSuccess {
                                         activity.runOnUiThread {
-                                            Toast.makeText(activity, if (isChecked) activity.getString(R.string.user_banned_success) else activity.getString(R.string.user_unbanned_success), Toast.LENGTH_SHORT).show()
+                                            AppToast.makeText(activity, if (isChecked) activity.getString(R.string.user_banned_success) else activity.getString(R.string.user_unbanned_success), Toast.LENGTH_SHORT).show()
                                         }
                                     }.onFailure { err ->
                                         activity.runOnUiThread {
-                                            Toast.makeText(activity, activity.getString(R.string.operation_failed, err.message), Toast.LENGTH_SHORT).show()
+                                            AppToast.makeText(activity, activity.getString(R.string.operation_failed, err.message), Toast.LENGTH_SHORT).show()
                                             
                                             // Revert without triggering logic again
                                             ignoreNextBanSwitchChange = true
@@ -663,11 +664,11 @@ class UserActionsSheetManager(private val activity: MobilePlayerActivity) {
                         repository.timeoutUser(currentSlug, sender.username, dur, prefs.authToken ?: "").onSuccess {
                             activity.runOnUiThread {
                                 val durationText = TimeUtils.formatDuration(activity, dur)
-                                Toast.makeText(activity, activity.getString(R.string.mod_timeout_success, durationText), Toast.LENGTH_SHORT).show()
+                                AppToast.makeText(activity, activity.getString(R.string.mod_timeout_success, durationText), Toast.LENGTH_SHORT).show()
                                 userActionsSheet.dismiss()
                             }
                         }.onFailure { err ->
-                            activity.runOnUiThread { Toast.makeText(activity, activity.getString(R.string.error_moderation_failed) + ": ${err.message}", Toast.LENGTH_SHORT).show() }
+                            activity.runOnUiThread { AppToast.makeText(activity, activity.getString(R.string.error_moderation_failed) + ": ${err.message}", Toast.LENGTH_SHORT).show() }
                         }
                     }
                 }

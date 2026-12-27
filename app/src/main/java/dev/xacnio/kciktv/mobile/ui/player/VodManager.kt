@@ -16,6 +16,7 @@ import android.os.Looper
 import android.util.Log
 import android.view.View
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import androidx.lifecycle.lifecycleScope
 import com.amazonaws.ivs.player.Player
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
@@ -163,6 +164,11 @@ class VodManager(
     private var vodChatStartTime: String? = null
     private var vodChannelId: Long? = null
     private var vodChatStartTimeMillis: Long = 0L
+    private var pendingVodChatSeekTargetMs: Long? = null
+    private var pendingVodChatSeekRequestedAtMs: Long = 0L
+    /** True while live DVR rewind is driving historical chat replay instead of live Pusher chat. */
+    var isDvrChatReplayActive: Boolean = false
+        private set
     /** Main-thread state machine for 5s-page chat replay (see VodChatReplayBuffer). */
     private val replayBuffer = VodChatReplayBuffer()
     
@@ -404,6 +410,8 @@ class VodManager(
         vodChannelId = channelId
         vodChatStartTimeMillis = startTimeMillis
         vodChatStartTime = dev.xacnio.kciktv.shared.util.DateParseUtils.toIsoString(startTimeMillis)
+        pendingVodChatSeekTargetMs = if (initialOffsetMs > 0L) initialOffsetMs else null
+        pendingVodChatSeekRequestedAtMs = if (initialOffsetMs > 0L) System.currentTimeMillis() else 0L
 
         replayBuffer.start(channelId, startTimeMillis, initialOffsetMs)
 
@@ -421,7 +429,35 @@ class VodManager(
         }
     }
 
+    fun startDvrChatReplay(channelId: Long, startTimeMillis: Long, initialOffsetMs: Long) {
+        if (channelId <= 0L || startTimeMillis <= 0L) return
+        isDvrChatReplayActive = true
+        binding.chatInputRoot.visibility = View.GONE
+        activity.chatUiManager.setVodMode(true)
+        startVodChatReplay(channelId, startTimeMillis, initialOffsetMs.coerceAtLeast(0L))
+    }
+
+    fun stopDvrChatReplay(restoreLiveUi: Boolean = false) {
+        if (!isDvrChatReplayActive) return
+        isDvrChatReplayActive = false
+        vodSimulationHandler.removeCallbacks(vodSimulationRunnable)
+        vodFetchJob?.cancel()
+        vodFetchJob = null
+        replayBuffer.stop()
+        vodChatStartTime = null
+        vodChannelId = null
+        vodChatStartTimeMillis = 0L
+        pendingVodChatSeekTargetMs = null
+        pendingVodChatSeekRequestedAtMs = 0L
+        if (restoreLiveUi) {
+            activity.chatUiManager.setVodMode(false)
+            binding.chatInputRoot.visibility = View.VISIBLE
+            activity.chatUiManager.chatAdapter.clearMessages()
+        }
+    }
+
     fun stopVodChatReplay() {
+        stopDvrChatReplay(restoreLiveUi = false)
         cancelPendingVodLoad()
         pendingPlaybackListener?.let { activity.ivsPlayer?.removeListener(it) }
         pendingPlaybackListener = null
@@ -433,6 +469,8 @@ class VodManager(
         vodChatStartTime = null
         vodChannelId = null
         vodChatStartTimeMillis = 0L
+        pendingVodChatSeekTargetMs = null
+        pendingVodChatSeekRequestedAtMs = 0L
         saveWatchProgress()
         currentVideo = null
         
@@ -443,25 +481,45 @@ class VodManager(
     }
 
     /** Called by the seekbar while the user drags (true) and on release (false). */
-    fun setSeekBarSliding(sliding: Boolean) {
+    fun setSeekBarSliding(sliding: Boolean, releasePositionMs: Long? = null) {
         replayBuffer.setSliding(sliding)
         if (sliding) {
+            pendingVodChatSeekTargetMs = null
             vodFetchJob?.cancel()
             vodFetchJob = null
         } else if (replayBuffer.isActive) {
-            // Reset chat and start buffering at the release position right away
-            runVodChatTick()
+            if (releasePositionMs != null && releasePositionMs >= 0L) {
+                onUserSeekRequested(releasePositionMs)
+            } else {
+                // Reset chat and start buffering at the release position right away
+                runVodChatTick()
+            }
         }
     }
 
-    /** Called for discrete user seeks (forward/rewind buttons). */
+    /** Called for discrete user seeks (forward/rewind buttons or seekbar release). */
     fun onUserSeekRequested(targetPositionMs: Long) {
         if (!replayBuffer.isActive) return
+        val clampedTarget = targetPositionMs.coerceAtLeast(0L)
+        pendingVodChatSeekTargetMs = clampedTarget
+        pendingVodChatSeekRequestedAtMs = System.currentTimeMillis()
         vodFetchJob?.cancel()
         vodFetchJob = null
         activity.chatUiManager.chatAdapter.clearMessages()
-        replayBuffer.onExplicitSeek(targetPositionMs)
+        replayBuffer.onExplicitSeek(clampedTarget)
         runVodChatTick()
+    }
+
+    private fun resolveEffectiveVodChatPositionMs(rawPositionMs: Long): Long {
+        val safePos = rawPositionMs.coerceAtLeast(0L)
+        val target = pendingVodChatSeekTargetMs ?: return safePos
+        val closeEnough = kotlin.math.abs(safePos - target) <= VodChatReplayBuffer.SEEK_FORWARD_THRESHOLD_MS
+        val timedOut = System.currentTimeMillis() - pendingVodChatSeekRequestedAtMs >= 3_000L
+        if (closeEnough || timedOut) {
+            pendingVodChatSeekTargetMs = null
+            return safePos
+        }
+        return target
     }
 
     /** One replay tick on the Main thread: seek detection, emission and fetch scheduling. */
@@ -471,7 +529,7 @@ class VodManager(
 
         val playerState = player.state
         val isActive = playerState != Player.State.IDLE && playerState != Player.State.ENDED
-        val currentPositionMs = player.position
+        val currentPositionMs = resolveEffectiveVodChatPositionMs(player.position)
 
         val result = replayBuffer.onPlaybackTick(currentPositionMs, isActive)
 
@@ -483,23 +541,28 @@ class VodManager(
         }
 
         if (result.messagesToEmit.isNotEmpty()) {
-            val filtered = activity.chatUiManager.filterBlacklistedMessages(result.messagesToEmit)
-            if (filtered.isNotEmpty()) {
-                activity.chatUiManager.chatAdapter.addMessages(filtered)
-                if (activity.chatUiManager.isChatAutoScrollEnabled) {
-                    val itemCnt = activity.chatUiManager.chatAdapter.itemCount
-                    if (itemCnt > 0) {
-                        binding.chatRecyclerView.scrollToPosition(itemCnt - 1)
-                    }
-                }
-            }
+            emitVodMessagesToChat(result.messagesToEmit)
         }
 
         result.nextFetch?.let { launchVodFetch(it) }
     }
 
+    private fun emitVodMessagesToChat(messages: List<ChatMessage>) {
+        if (messages.isEmpty()) return
+        val filtered = activity.chatUiManager.filterBlacklistedMessages(messages)
+        if (filtered.isNotEmpty()) {
+            activity.chatUiManager.chatAdapter.addMessages(filtered)
+            if (activity.chatUiManager.isChatAutoScrollEnabled) {
+                val itemCnt = activity.chatUiManager.chatAdapter.itemCount
+                if (itemCnt > 0) {
+                    binding.chatRecyclerView.scrollToPosition(itemCnt - 1)
+                }
+            }
+        }
+    }
+
     /**
-     * Fetches one 5s page on IO, applies it on Main, and chains follow-up pages (100ms apart)
+     * Fetches one 5s page on IO, applies it on Main, and chains follow-up pages
      * while the buffer is below its burst target. Stale generations are discarded by the buffer.
      */
     private fun launchVodFetch(initial: VodChatReplayBuffer.FetchRequest) {
@@ -520,9 +583,14 @@ class VodManager(
                 }
                 if (!isActive) break
 
+                val wasBackfilling = replayBuffer.isBackfilling
                 request = result.fold(
                     onSuccess = { chat ->
-                        replayBuffer.onFetchSuccess(req, chat.messages)
+                        val next = replayBuffer.onFetchSuccess(req, chat.messages)
+                        if (wasBackfilling) {
+                            emitVodMessagesToChat(replayBuffer.drainReadyMessages())
+                        }
+                        next
                     },
                     onFailure = { e ->
                         val delayMs = replayBuffer.onFetchFailure(req)
@@ -530,7 +598,14 @@ class VodManager(
                         null
                     }
                 )
-                if (request != null) kotlinx.coroutines.delay(VOD_CHAIN_DELAY_MS)
+                if (request != null) {
+                    val delayMs = if (replayBuffer.isBackfilling) {
+                        VodChatReplayBuffer.BACKFILL_CHAIN_DELAY_MS
+                    } else {
+                        VOD_CHAIN_DELAY_MS
+                    }
+                    kotlinx.coroutines.delay(delayMs)
+                }
             }
         }
     }
@@ -696,6 +771,9 @@ class VodManager(
         activity.chatUiManager.chatAdapter.setSubscriberBadges(emptyMap())
         
         currentPlaybackMode = PlaybackMode.VOD
+        currentVideo = video
+        currentClip = null // Clear clip when playing VOD
+        activity.currentChannel = channel
         activity.updatePlaybackUI()
         
         // Enable VOD mode in Chat UI
@@ -703,14 +781,6 @@ class VodManager(
 
         activity.ivsPlayer?.pause()
         activity.currentStreamUrl = null
-        currentVideo = video
-        currentClip = null // Clear clip when playing VOD
-
-        // activity.currentChannelIndex and allChannels are private in activity, 
-        // they should remain handled by activity if possible or made internal.
-        // For now, let's see if we can skip updating currentChannelIndex here or make it internal.
-        
-        activity.currentChannel = channel
 
         binding.mobileHeader.visibility = View.GONE
         binding.playerScreenContainer.visibility = View.VISIBLE
@@ -794,7 +864,7 @@ class VodManager(
                 Log.w(TAG, "playVideo: Missing playback URL and video UUID for channel=${channel.slug}")
                 activity.hideLoading()
                 activity.ivsPlayer?.pause()
-                Toast.makeText(activity, activity.getString(R.string.video_url_not_found), Toast.LENGTH_SHORT).show()
+                AppToast.makeText(activity, activity.getString(R.string.video_url_not_found), Toast.LENGTH_SHORT).show()
             } else {
                 vodResolveJob?.cancel()
                 vodResolveJob = lifecycleScope.launch {
@@ -854,7 +924,7 @@ class VodManager(
                             Log.w(TAG, "playVideo: Failed to resolve playback URL for uuid=$videoUuid: ${result.exceptionOrNull()?.message}")
                             activity.hideLoading()
                             activity.ivsPlayer?.pause()
-                            Toast.makeText(activity, activity.getString(R.string.video_url_not_found), Toast.LENGTH_SHORT).show()
+                            AppToast.makeText(activity, activity.getString(R.string.video_url_not_found), Toast.LENGTH_SHORT).show()
                         }
                     }
                 }
@@ -940,7 +1010,7 @@ class VodManager(
     fun playClipById(clipId: String) {
         val sanitizedClipId = clipId.trim().trimEnd('.', ',', '!', '?', ')', ']', '}', ';', ':')
         if (sanitizedClipId.isEmpty()) {
-            Toast.makeText(activity, activity.getString(R.string.clip_url_not_found), Toast.LENGTH_SHORT).show()
+            AppToast.makeText(activity, activity.getString(R.string.clip_url_not_found), Toast.LENGTH_SHORT).show()
             return
         }
         // Cancel any ongoing loading operations
@@ -959,7 +1029,7 @@ class VodManager(
                     withContext(Dispatchers.Main) {
                         if (activity.playerManager.playbackSessionId != resolveSessionId) return@withContext
                         activity.hideLoading()
-                        Toast.makeText(activity, activity.getString(R.string.clip_url_not_found), Toast.LENGTH_SHORT).show()
+                        AppToast.makeText(activity, activity.getString(R.string.clip_url_not_found), Toast.LENGTH_SHORT).show()
                     }
                     return@onSuccess
                 }
@@ -1018,7 +1088,7 @@ class VodManager(
                 withContext(Dispatchers.Main) {
                     if (activity.playerManager.playbackSessionId != resolveSessionId) return@withContext
                     activity.hideLoading()
-                    Toast.makeText(activity, activity.getString(R.string.error_loading_clip, it.message), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, activity.getString(R.string.error_loading_clip, it.message), Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -1084,7 +1154,7 @@ class VodManager(
             refreshChatIdentity(channel.slug, fullChannel)
         } else {
             activity.hideLoading()
-            Toast.makeText(activity, activity.getString(R.string.clip_url_not_found), Toast.LENGTH_SHORT)
+            AppToast.makeText(activity, activity.getString(R.string.clip_url_not_found), Toast.LENGTH_SHORT)
                 .show()
         }
     }
@@ -1302,7 +1372,7 @@ class VodManager(
                         )
                     } else {
                         activity.hideLoading()
-                        Toast.makeText(activity, activity.getString(R.string.clip_url_not_found), Toast.LENGTH_SHORT)
+                        AppToast.makeText(activity, activity.getString(R.string.clip_url_not_found), Toast.LENGTH_SHORT)
                             .show()
                     }
                 }
@@ -1368,7 +1438,7 @@ class VodManager(
         if (videoUuid == null) {
             activity.hideLoading()
             activity.ivsPlayer?.pause()
-            Toast.makeText(activity, activity.getString(R.string.video_url_not_found), Toast.LENGTH_SHORT).show()
+            AppToast.makeText(activity, activity.getString(R.string.video_url_not_found), Toast.LENGTH_SHORT).show()
             return
         }
 
@@ -1397,7 +1467,7 @@ class VodManager(
                 } else {
                     activity.hideLoading()
                     activity.ivsPlayer?.pause()
-                    Toast.makeText(activity, activity.getString(R.string.video_url_not_found), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, activity.getString(R.string.video_url_not_found), Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -1434,7 +1504,7 @@ class VodManager(
                 } else {
                     activity.hideLoading()
                     activity.ivsPlayer?.pause()
-                    Toast.makeText(activity, activity.getString(R.string.clip_url_not_found), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, activity.getString(R.string.clip_url_not_found), Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -1489,7 +1559,7 @@ class VodManager(
             } else {
                 R.string.video_url_not_found
             }
-            Toast.makeText(activity, activity.getString(errorResId), Toast.LENGTH_SHORT).show()
+            AppToast.makeText(activity, activity.getString(errorResId), Toast.LENGTH_SHORT).show()
             return
         }
 
@@ -1863,7 +1933,7 @@ class VodManager(
                      playVideo(video, fullChannel ?: targetChannel, offsetSeconds * 1000L, fromAsyncResolve = true)
                  } else {
                      activity.hideLoading()
-                     Toast.makeText(activity, activity.getString(R.string.video_load_failed), Toast.LENGTH_SHORT).show()
+                     AppToast.makeText(activity, activity.getString(R.string.video_load_failed), Toast.LENGTH_SHORT).show()
                      // Ideally allow user to stay on clip
                  }
              }

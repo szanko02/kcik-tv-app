@@ -12,6 +12,7 @@ package dev.xacnio.kciktv.mobile.ui.chat
 
 import android.app.AlertDialog
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import androidx.lifecycle.lifecycleScope
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.R
@@ -77,11 +78,11 @@ class ChatModerationManager(private val activity: MobilePlayerActivity) {
         activity.lifecycleScope.launch {
             repository.pinMessage(slug, token, messageJson).onSuccess {
                 activity.runOnUiThread {
-                    Toast.makeText(activity, activity.getString(R.string.message_pinned), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, activity.getString(R.string.message_pinned), Toast.LENGTH_SHORT).show()
                 }
             }.onFailure { error ->
                 activity.runOnUiThread {
-                    Toast.makeText(activity, activity.getString(R.string.error_format, error.message), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, activity.getString(R.string.error_format, error.message), Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -99,12 +100,12 @@ class ChatModerationManager(private val activity: MobilePlayerActivity) {
                     activity.lifecycleScope.launch {
                         repository.deleteMessage(chatroomId, message.id, token).onSuccess {
                             activity.runOnUiThread {
-                                Toast.makeText(activity, R.string.mod_delete_success, Toast.LENGTH_SHORT).show()
+                                AppToast.makeText(activity, R.string.mod_delete_success, Toast.LENGTH_SHORT).show()
                                 activity.chatUiManager.chatAdapter.markMessageAsDeleted(message.id)
                             }
                         }.onFailure { error ->
                             activity.runOnUiThread {
-                                Toast.makeText(activity, activity.getString(R.string.chat_error_generic, error.message ?: ""), Toast.LENGTH_SHORT).show()
+                                AppToast.makeText(activity, activity.getString(R.string.chat_error_generic, error.message ?: ""), Toast.LENGTH_SHORT).show()
                             }
                         }
                     }
@@ -123,12 +124,12 @@ class ChatModerationManager(private val activity: MobilePlayerActivity) {
             repository.timeoutUser(slug, username, durationMinutes, token).onSuccess {
                 activity.runOnUiThread {
                     val durationStr = TimeUtils.formatDuration(activity, durationMinutes)
-                    Toast.makeText(activity, activity.getString(R.string.mod_timeout_success, durationStr), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, activity.getString(R.string.mod_timeout_success, durationStr), Toast.LENGTH_SHORT).show()
                 }
             }.onFailure { error ->
                 activity.runOnUiThread {
                     val localizedMsg = getLocalizedModerationError(error.message ?: "")
-                    Toast.makeText(activity, localizedMsg, Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, localizedMsg, Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -155,12 +156,12 @@ class ChatModerationManager(private val activity: MobilePlayerActivity) {
         activity.lifecycleScope.launch {
             repository.banUser(slug, username, token).onSuccess {
                 activity.runOnUiThread {
-                    Toast.makeText(activity, activity.getString(R.string.mod_ban_success, username), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, activity.getString(R.string.mod_ban_success, username), Toast.LENGTH_SHORT).show()
                 }
             }.onFailure { error ->
                 activity.runOnUiThread {
                     val localizedMsg = getLocalizedModerationError(error.message ?: "")
-                    Toast.makeText(activity, localizedMsg, Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, localizedMsg, Toast.LENGTH_SHORT).show()
                 }
             }
         }

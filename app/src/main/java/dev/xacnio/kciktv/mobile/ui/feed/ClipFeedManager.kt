@@ -16,6 +16,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import androidx.lifecycle.lifecycleScope
 import androidx.viewpager2.widget.ViewPager2
 import com.amazonaws.ivs.player.Player
@@ -208,7 +209,7 @@ class ClipFeedManager(private val activity: MobilePlayerActivity) {
         this.hasMore = !initialCursor.isNullOrEmpty()
         this.isLoading = false
         if (clips.isEmpty()) {
-            Toast.makeText(activity, activity.getString(R.string.no_clips_found), Toast.LENGTH_SHORT).show()
+            AppToast.makeText(activity, activity.getString(R.string.no_clips_found), Toast.LENGTH_SHORT).show()
             return
         }
 
@@ -1070,7 +1071,7 @@ class ClipFeedManager(private val activity: MobilePlayerActivity) {
     private fun downloadClip(clip: ClipPlayDetails) {
         val clipId = clip.id ?: return
         
-        Toast.makeText(activity, activity.getString(R.string.download_getting_url), Toast.LENGTH_SHORT).show()
+        AppToast.makeText(activity, activity.getString(R.string.download_getting_url), Toast.LENGTH_SHORT).show()
         
         activity.lifecycleScope.launch(Dispatchers.IO) {
             try {
@@ -1094,7 +1095,7 @@ class ClipFeedManager(private val activity: MobilePlayerActivity) {
             } catch (e: Exception) {
                 android.util.Log.e("ClipFeedManager", "Failed to get download URL", e)
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(activity, activity.getString(R.string.download_url_failed, e.message), Toast.LENGTH_LONG).show()
+                    AppToast.makeText(activity, activity.getString(R.string.download_url_failed, e.message), Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -1106,7 +1107,7 @@ class ClipFeedManager(private val activity: MobilePlayerActivity) {
         val filename = "${sanitizedTitle}_${System.currentTimeMillis()}.mp4"
         
         android.util.Log.d("ClipFeedManager", "Starting direct download: $url")
-        Toast.makeText(activity, activity.getString(R.string.download_starting), Toast.LENGTH_SHORT).show()
+        AppToast.makeText(activity, activity.getString(R.string.download_starting), Toast.LENGTH_SHORT).show()
         
         activity.lifecycleScope.launch(Dispatchers.IO) {
             try {
@@ -1172,13 +1173,13 @@ class ClipFeedManager(private val activity: MobilePlayerActivity) {
                 android.util.Log.d("ClipFeedManager", "Download complete: ${outputFile.absolutePath}")
                 
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(activity, activity.getString(R.string.download_complete, filename), Toast.LENGTH_LONG).show()
+                    AppToast.makeText(activity, activity.getString(R.string.download_complete, filename), Toast.LENGTH_LONG).show()
                 }
                 
             } catch (e: Exception) {
                 android.util.Log.e("ClipFeedManager", "Download failed", e)
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(activity, activity.getString(R.string.download_failed_with_error, e.message), Toast.LENGTH_LONG).show()
+                    AppToast.makeText(activity, activity.getString(R.string.download_failed_with_error, e.message), Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -1394,7 +1395,7 @@ class ClipFeedManager(private val activity: MobilePlayerActivity) {
                                 playClipAtPosition(0)
                             }
                         } else {
-                             Toast.makeText(activity, activity.getString(R.string.no_clips_found), Toast.LENGTH_SHORT).show()
+                             AppToast.makeText(activity, activity.getString(R.string.no_clips_found), Toast.LENGTH_SHORT).show()
                         }
                     }
                     
@@ -1406,7 +1407,7 @@ class ClipFeedManager(private val activity: MobilePlayerActivity) {
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
-                     Toast.makeText(activity, activity.getString(R.string.error_format, e.message), Toast.LENGTH_SHORT).show()
+                     AppToast.makeText(activity, activity.getString(R.string.error_format, e.message), Toast.LENGTH_SHORT).show()
                 }
             } finally {
                 withContext(Dispatchers.Main + kotlinx.coroutines.NonCancellable) {

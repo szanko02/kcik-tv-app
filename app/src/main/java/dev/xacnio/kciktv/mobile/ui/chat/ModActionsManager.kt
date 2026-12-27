@@ -23,6 +23,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.bottomsheet.BottomSheetDialog
@@ -206,7 +207,7 @@ class ModActionsManager(
                     
                     activity.runOnUiThread {
                         if (response.isSuccessful) {
-                            Toast.makeText(activity, R.string.mod_settings_updated, Toast.LENGTH_SHORT).show()
+                            AppToast.makeText(activity, R.string.mod_settings_updated, Toast.LENGTH_SHORT).show()
                             // Update local state
                             activity.currentChatroom = when (field) {
                                 "slow_mode" -> activity.currentChatroom?.copy(slowMode = value as Boolean)
@@ -222,9 +223,9 @@ class ModActionsManager(
                             if (response.code() == 422) {
                                 val errorBody = response.errorBody()?.string()
                                 Log.e(TAG, "Validation error (422): $errorBody")
-                                Toast.makeText(activity, R.string.mod_settings_update_failed, Toast.LENGTH_SHORT).show()
+                                AppToast.makeText(activity, R.string.mod_settings_update_failed, Toast.LENGTH_SHORT).show()
                             } else {
-                                Toast.makeText(activity, R.string.mod_settings_update_failed, Toast.LENGTH_SHORT).show()
+                                AppToast.makeText(activity, R.string.mod_settings_update_failed, Toast.LENGTH_SHORT).show()
                             }
                         }
                         // Re-sync UI (either sets new success state or reverts to previous)
@@ -233,7 +234,7 @@ class ModActionsManager(
                     }
                 } catch (e: Exception) {
                     activity.runOnUiThread {
-                        Toast.makeText(activity, R.string.mod_settings_update_failed, Toast.LENGTH_SHORT).show()
+                        AppToast.makeText(activity, R.string.mod_settings_update_failed, Toast.LENGTH_SHORT).show()
                         updateUI()
                         isUpdating = false
                     }
@@ -246,7 +247,7 @@ class ModActionsManager(
         rowStreamTitle.setOnClickListener {
             val isLive = activity.currentChannel?.isLive == true
             if (!activity.isChannelOwner && !isLive) {
-                Toast.makeText(activity, R.string.mod_error_metadata_offline, Toast.LENGTH_SHORT).show()
+                AppToast.makeText(activity, R.string.mod_error_metadata_offline, Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
             
@@ -288,7 +289,7 @@ class ModActionsManager(
         rowCategory.setOnClickListener {
             val isLive = activity.currentChannel?.isLive == true
             if (!activity.isChannelOwner && !isLive) {
-                Toast.makeText(activity, R.string.mod_error_metadata_offline, Toast.LENGTH_SHORT).show()
+                AppToast.makeText(activity, R.string.mod_error_metadata_offline, Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
 
@@ -309,7 +310,7 @@ class ModActionsManager(
             if (isUpdating) return@setOnCheckedChangeListener
             val isLive = activity.currentChannel?.isLive == true
             if (!activity.isChannelOwner && !isLive) {
-                Toast.makeText(activity, R.string.mod_error_metadata_offline, Toast.LENGTH_SHORT).show()
+                AppToast.makeText(activity, R.string.mod_error_metadata_offline, Toast.LENGTH_SHORT).show()
                 updateUI()
                 return@setOnCheckedChangeListener
             }
@@ -365,18 +366,18 @@ class ModActionsManager(
                                     .updateChatroomSettings(channelSlug, "Bearer $token", requestBody)
                                 activity.runOnUiThread {
                                     if (response.isSuccessful) {
-                                        Toast.makeText(activity, R.string.mod_settings_updated, Toast.LENGTH_SHORT).show()
+                                        AppToast.makeText(activity, R.string.mod_settings_updated, Toast.LENGTH_SHORT).show()
                                         activity.currentChatroom = activity.currentChatroom?.copy(slowMode = true, slowModeInterval = seconds)
                                         activity.updateChatroomHint(activity.currentChatroom)
                                     } else {
-                                        Toast.makeText(activity, R.string.mod_settings_update_failed, Toast.LENGTH_SHORT).show()
+                                        AppToast.makeText(activity, R.string.mod_settings_update_failed, Toast.LENGTH_SHORT).show()
                                     }
                                     updateUI()
                                     isUpdating = false
                                 }
                             } catch (_: Exception) {
                                 activity.runOnUiThread { 
-                                    Toast.makeText(activity, R.string.mod_settings_update_failed, Toast.LENGTH_SHORT).show()
+                                    AppToast.makeText(activity, R.string.mod_settings_update_failed, Toast.LENGTH_SHORT).show()
                                     updateUI()
                                     isUpdating = false
                                 }
@@ -413,18 +414,18 @@ class ModActionsManager(
                                     .updateChatroomSettings(channelSlug, "Bearer $token", requestBody)
                                 activity.runOnUiThread {
                                     if (response.isSuccessful) {
-                                        Toast.makeText(activity, R.string.mod_settings_updated, Toast.LENGTH_SHORT).show()
+                                        AppToast.makeText(activity, R.string.mod_settings_updated, Toast.LENGTH_SHORT).show()
                                         activity.currentChatroom = activity.currentChatroom?.copy(followersMode = true, followersMinDuration = minutes)
                                         activity.updateChatroomHint(activity.currentChatroom)
                                     } else {
-                                        Toast.makeText(activity, R.string.mod_settings_update_failed, Toast.LENGTH_SHORT).show()
+                                        AppToast.makeText(activity, R.string.mod_settings_update_failed, Toast.LENGTH_SHORT).show()
                                     }
                                     updateUI()
                                     isUpdating = false
                                 }
                             } catch (_: Exception) {
                                 activity.runOnUiThread { 
-                                    Toast.makeText(activity, R.string.mod_settings_update_failed, Toast.LENGTH_SHORT).show()
+                                    AppToast.makeText(activity, R.string.mod_settings_update_failed, Toast.LENGTH_SHORT).show()
                                     updateUI()
                                     isUpdating = false
                                 }
@@ -473,7 +474,7 @@ class ModActionsManager(
         // Only allow changing category if live (same logic as in the row click)
         val isLive = activity.currentChannel?.isLive == true
         if (!activity.isChannelOwner && !isLive) {
-            Toast.makeText(activity, R.string.mod_error_metadata_offline, Toast.LENGTH_SHORT).show()
+            AppToast.makeText(activity, R.string.mod_error_metadata_offline, Toast.LENGTH_SHORT).show()
             return
         }
 
@@ -505,7 +506,7 @@ class ModActionsManager(
                 
                 activity.runOnUiThread {
                     if (result.isSuccess) {
-                        Toast.makeText(activity, R.string.mod_settings_updated, Toast.LENGTH_SHORT).show()
+                        AppToast.makeText(activity, R.string.mod_settings_updated, Toast.LENGTH_SHORT).show()
                         // Update local currentChannel
                         val old = activity.currentChannel
                         if (old != null) activity.currentChannel = old.copy(
@@ -515,12 +516,12 @@ class ModActionsManager(
                         )
                         notifyModActionsUpdate()
                     } else {
-                        Toast.makeText(activity, R.string.mod_settings_update_failed, Toast.LENGTH_SHORT).show()
+                        AppToast.makeText(activity, R.string.mod_settings_update_failed, Toast.LENGTH_SHORT).show()
                     }
                 }
             } catch (e: Exception) {
                 activity.runOnUiThread {
-                    Toast.makeText(activity, R.string.mod_settings_update_failed, Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, R.string.mod_settings_update_failed, Toast.LENGTH_SHORT).show()
                 }
                 Log.e(TAG, "Failed manual metadata update", e)
             }
@@ -695,7 +696,7 @@ class ModActionsManager(
         btnConfirm.setOnClickListener {
             val inputValue = customInput.text.toString().toIntOrNull()
             if (inputValue == null) {
-                Toast.makeText(activity, R.string.mod_error_invalid_input, Toast.LENGTH_SHORT).show()
+                AppToast.makeText(activity, R.string.mod_error_invalid_input, Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
 
@@ -709,12 +710,12 @@ class ModActionsManager(
             // Validation
             if (isSlowMode) {
                 if (finalValue !in 1..300) {
-                    Toast.makeText(activity, R.string.mod_error_slow_mode_limit, Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, R.string.mod_error_slow_mode_limit, Toast.LENGTH_SHORT).show()
                     return@setOnClickListener
                 }
             } else {
                 if (finalValue !in 0..525960) {
-                    Toast.makeText(activity, R.string.mod_error_followers_limit, Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, R.string.mod_error_followers_limit, Toast.LENGTH_SHORT).show()
                     return@setOnClickListener
                 }
             }

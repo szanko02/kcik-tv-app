@@ -14,6 +14,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import androidx.recyclerview.widget.LinearLayoutManager
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.R
@@ -34,7 +35,7 @@ class ChatReplyManager(private val activity: MobilePlayerActivity) {
      */
     fun prepareReply(message: ChatMessage) {
         if (!prefs.isLoggedIn) {
-            Toast.makeText(activity, activity.getString(R.string.login_required_chat), Toast.LENGTH_SHORT).show()
+            AppToast.makeText(activity, activity.getString(R.string.login_required_chat), Toast.LENGTH_SHORT).show()
             return
         }
 

@@ -15,6 +15,7 @@ import android.os.Looper
 import android.util.Log
 import android.view.View
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import androidx.lifecycle.lifecycleScope
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.R
@@ -281,6 +282,7 @@ class LiveDvrManager(
             val targetPos = (currentPos - seekAmount).coerceAtLeast(0)
             
             activity.ivsPlayer?.seekTo(targetPos)
+            syncDvrChatReplayForSeek(targetPos)
         }
         rewindAccumulator = 0
     }
@@ -295,7 +297,7 @@ class LiveDvrManager(
         seekTracker.clearLiveEdgeSeek()
     }
 
-    fun clearDvrState() {
+    fun clearDvrState(restoreLiveChatUi: Boolean = false) {
         mainHandler.removeCallbacks(rewindRunnable)
         rewindAccumulator = 0
         seekTracker.clear()
@@ -303,6 +305,33 @@ class LiveDvrManager(
         returnToLiveJob?.cancel()
         returnToLiveJob = null
         activity.isReturningToLive = false
+        activity.vodManager.stopDvrChatReplay(restoreLiveUi = restoreLiveChatUi)
+        if (activity.isPlayerBindingReady() && !activity.isVodPlaying) {
+            activity.binding.returnToLiveButton.visibility = View.GONE
+            activity.binding.returnToLiveButton.setOnClickListener(null)
+        }
+    }
+
+    internal fun syncDvrChatReplayForSeek(targetPositionMs: Long) {
+        val vodManager = activity.vodManager
+        if (vodManager.currentPlaybackMode != VodManager.PlaybackMode.LIVE) return
+        val dvrUrl = activity.dvrPlaybackUrl?.takeIf { it.isNotBlank() } ?: return
+        if (activity.currentStreamUrl != dvrUrl) return
+
+        val clampedTarget = targetPositionMs.coerceAtLeast(0L)
+        if (vodManager.isDvrChatReplayActive) {
+            vodManager.onUserSeekRequested(clampedTarget)
+            return
+        }
+        val channelId = activity.currentChannelId
+            ?: activity.currentChannel?.id?.toLongOrNull()
+            ?: 0L
+        val streamStartMs = activity.playbackStatusManager.streamCreatedAtMillis
+            ?: activity.ivsPlayer?.duration?.takeIf { it > 0L }?.let { System.currentTimeMillis() - it }
+            ?: 0L
+        if (channelId > 0L && streamStartMs > 0L) {
+            vodManager.startDvrChatReplay(channelId, streamStartMs, clampedTarget)
+        }
     }
 
     fun handleRewindRequest(seekPercentage: Int? = null, seekPositionMs: Long? = null) {
@@ -319,7 +348,7 @@ class LiveDvrManager(
         if (isLiveMode && dvrUrl == null) {
             // DVR not available (or URL blank): abort cleanly without touching currentStreamUrl or ivsPlayer
             clearDvrState()
-            Toast.makeText(activity, activity.getString(R.string.dvr_not_available), Toast.LENGTH_SHORT).show()
+            AppToast.makeText(activity, activity.getString(R.string.dvr_not_available), Toast.LENGTH_SHORT).show()
             return
         }
 
@@ -341,7 +370,7 @@ class LiveDvrManager(
         // If we have a valid DVR URL and are not using it yet, switch first.
         if (isLiveMode && dvrUrl != null && currentStreamUrl != dvrUrl) {
             activity.onExplicitPlaybackStarted()
-            Toast.makeText(activity, activity.getString(R.string.dvr_mode_activating), Toast.LENGTH_SHORT).show()
+            AppToast.makeText(activity, activity.getString(R.string.dvr_mode_activating), Toast.LENGTH_SHORT).show()
             
             returnToLiveGuard.invalidate()
             returnToLiveJob?.cancel()
@@ -377,6 +406,15 @@ class LiveDvrManager(
                     activity.ivsPlayer?.play()
                 }
 
+                // Switch chat from live WebSocket to historical DVR replay synced to the rewound position
+                val initialReplayOffsetMs = requestedSeekPositionMs
+                    ?: activity.playbackStatusManager.streamCreatedAtMillis?.let { startMs ->
+                        (System.currentTimeMillis() - startMs - 20_000L).coerceAtLeast(0L)
+                    }
+                if (initialReplayOffsetMs != null) {
+                    syncDvrChatReplayForSeek(initialReplayOffsetMs)
+                }
+
                 // Show controls (but not seekbar in theatre mode)
                 if (!activity.fullscreenToggleManager.isTheatreMode) {
                     activity.binding.playerSeekBar.visibility = View.VISIBLE
@@ -394,7 +432,7 @@ class LiveDvrManager(
                 Log.e("LiveDvrManager", "Failed to load DVR url", e)
                 activity.currentStreamUrl = previousStreamUrl
                 clearDvrState()
-                Toast.makeText(activity, activity.getString(R.string.error_occurred), Toast.LENGTH_SHORT).show()
+                AppToast.makeText(activity, activity.getString(R.string.error_occurred), Toast.LENGTH_SHORT).show()
             }
         } else {
             // Already in DVR mode OR non-live mode (VOD/Clip)
@@ -471,11 +509,12 @@ class LiveDvrManager(
 
         if (!automatic) {
             activity.onExplicitPlaybackStarted()
-            Toast.makeText(activity, activity.getString(R.string.returning_to_live), Toast.LENGTH_SHORT).show()
+            AppToast.makeText(activity, activity.getString(R.string.returning_to_live), Toast.LENGTH_SHORT).show()
         }
         
+        val wasDvrChatActive = activity.vodManager.isDvrChatReplayActive
         // Set flag to bypass VOD checks during transition and capture monotonic request + session token
-        clearDvrState()
+        clearDvrState(restoreLiveChatUi = wasDvrChatActive)
         activity.isReturningToLive = true
         val requestToken = returnToLiveGuard.begin(
             playbackSessionId = activity.playerManager.playbackSessionId,
@@ -513,7 +552,11 @@ class LiveDvrManager(
                             activity.currentStreamUrl = freshPlaybackUrl
                             
                             // Also update the channel's playback URL
-                            activity.currentChannel = channel.copy(playbackUrl = freshPlaybackUrl)
+                            val updatedChannel = channel.copy(playbackUrl = freshPlaybackUrl)
+                            activity.currentChannel = updatedChannel
+                            if (wasDvrChatActive) {
+                                activity.sessionManager.startChannelSession(updatedChannel)
+                            }
                             
                             // Load the fresh live stream URL
                             try {
@@ -538,12 +581,12 @@ class LiveDvrManager(
                                 Log.e("LiveDvrManager", "Failed to load fresh URL", e)
                                 seekTracker.clear()
                                 activity.isReturningToLive = false
-                                Toast.makeText(activity, activity.getString(R.string.error_format, e.message), Toast.LENGTH_SHORT).show()
+                                AppToast.makeText(activity, activity.getString(R.string.error_format, e.message), Toast.LENGTH_SHORT).show()
                             }
                         } else {
                             Log.e("LiveDvrManager", "Fresh playback URL is null or empty")
                             activity.isReturningToLive = false
-                            Toast.makeText(activity, activity.getString(R.string.live_url_not_found), Toast.LENGTH_SHORT).show()
+                            AppToast.makeText(activity, activity.getString(R.string.live_url_not_found), Toast.LENGTH_SHORT).show()
                         }
                     }
                 }.onFailure { error ->
@@ -568,6 +611,9 @@ class LiveDvrManager(
                         val fallbackUrl = channel.playbackUrl?.takeIf { it.isNotBlank() }
                         if (fallbackUrl != null) {
                             activity.currentStreamUrl = fallbackUrl
+                            if (wasDvrChatActive) {
+                                activity.sessionManager.startChannelSession(channel)
+                            }
                             try {
                                 val newSessionId = activity.playerManager.advancePlaybackSession()
                                 seekTracker.armSeekToLiveEdge(fallbackUrl, newSessionId)
@@ -578,10 +624,10 @@ class LiveDvrManager(
                             } catch (e: Exception) {
                                 Log.e("LiveDvrManager", "Failed to load fallback URL", e)
                                 seekTracker.clear()
-                                Toast.makeText(activity, activity.getString(R.string.error_format, e.message), Toast.LENGTH_SHORT).show()
+                                AppToast.makeText(activity, activity.getString(R.string.error_format, e.message), Toast.LENGTH_SHORT).show()
                             }
                         } else {
-                            Toast.makeText(activity, activity.getString(R.string.live_url_not_found), Toast.LENGTH_SHORT).show()
+                            AppToast.makeText(activity, activity.getString(R.string.live_url_not_found), Toast.LENGTH_SHORT).show()
                         }
                     }
                 }
@@ -592,7 +638,7 @@ class LiveDvrManager(
                 activity.runOnUiThread {
                     if (returnToLiveGuard.isCurrentRequest(requestToken)) {
                         activity.isReturningToLive = false
-                        Toast.makeText(activity, activity.getString(R.string.error_format, e.message), Toast.LENGTH_SHORT).show()
+                        AppToast.makeText(activity, activity.getString(R.string.error_format, e.message), Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -623,6 +669,8 @@ class LiveDvrManager(
                 mainHandler.postDelayed({
                     activity.updateSeekBarProgress()
                 }, 200)
+            } else {
+                syncDvrChatReplayForSeek(seekPos)
             }
         }
     }

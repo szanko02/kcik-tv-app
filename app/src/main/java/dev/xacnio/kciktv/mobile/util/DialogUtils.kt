@@ -23,6 +23,7 @@ import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import android.view.View
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import androidx.appcompat.app.AlertDialog
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.mobile.isBlerpExtensionUrl
@@ -338,7 +339,7 @@ object DialogUtils {
                 activity?.enterPiPForChatLink()
                 context.startActivity(externalAppData.first)
             } else if (!openInBrowser(context, targetUrl, enterPipBeforeLaunch = true)) {
-                Toast.makeText(
+                AppToast.makeText(
                     context,
                     context.getString(dev.xacnio.kciktv.R.string.link_open_error, "No browser available"),
                     Toast.LENGTH_SHORT
@@ -347,7 +348,7 @@ object DialogUtils {
         } catch (e: Exception) {
             android.util.Log.e("LinkDetection", "Failed to open link directly, falling back to browser", e)
             if (!openInBrowser(context, targetUrl, enterPipBeforeLaunch = true)) {
-                Toast.makeText(
+                AppToast.makeText(
                     context,
                     context.getString(dev.xacnio.kciktv.R.string.link_open_error, e.message ?: ""),
                     Toast.LENGTH_SHORT
@@ -710,11 +711,11 @@ object DialogUtils {
                             findMobilePlayerActivity(context)?.enterPiPForChatLink()
                             context.startActivity(externalAppData.first)
                         } else {
-                            Toast.makeText(context, context.getString(dev.xacnio.kciktv.R.string.link_open_error, "Unsupported link"), Toast.LENGTH_SHORT).show()
+                            AppToast.makeText(context, context.getString(dev.xacnio.kciktv.R.string.link_open_error, "Unsupported link"), Toast.LENGTH_SHORT).show()
                         }
                     } catch (e: Exception) {
                         android.util.Log.e("LinkDetection", "Failed to launch app", e)
-                        Toast.makeText(context, context.getString(dev.xacnio.kciktv.R.string.link_open_error, e.message), Toast.LENGTH_SHORT).show()
+                        AppToast.makeText(context, context.getString(dev.xacnio.kciktv.R.string.link_open_error, e.message), Toast.LENGTH_SHORT).show()
                     }
                     dialog.dismiss()
                 }
@@ -742,10 +743,10 @@ object DialogUtils {
             btnVisit.setOnClickListener {
                 try {
                     if (!openInBrowser(context, url, enterPipBeforeLaunch = true)) {
-                        Toast.makeText(context, context.getString(dev.xacnio.kciktv.R.string.link_open_error, "Unsupported link"), Toast.LENGTH_SHORT).show()
+                        AppToast.makeText(context, context.getString(dev.xacnio.kciktv.R.string.link_open_error, "Unsupported link"), Toast.LENGTH_SHORT).show()
                     }
                 } catch (e: Exception) {
-                    Toast.makeText(context, context.getString(dev.xacnio.kciktv.R.string.link_open_error, e.message), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(context, context.getString(dev.xacnio.kciktv.R.string.link_open_error, e.message), Toast.LENGTH_SHORT).show()
                 }
                 dialog.dismiss()
             }
@@ -945,7 +946,7 @@ object DialogUtils {
             val clip = android.content.ClipData.newPlainText("URL", url)
             clipboard.setPrimaryClip(clip)
             if (!prefs.chatNoCopyToastEnabled && android.os.Build.VERSION.SDK_INT <= android.os.Build.VERSION_CODES.S_V2) {
-                Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+                AppToast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
             }
             bottomSheetDialog.dismiss()
         }
@@ -1017,10 +1018,10 @@ object DialogUtils {
                         findMobilePlayerActivity(context)?.enterPiPForChatLink()
                         context.startActivity(intent)
                     } else {
-                        Toast.makeText(context, "Failed to open app", Toast.LENGTH_SHORT).show()
+                        AppToast.makeText(context, "Failed to open app", Toast.LENGTH_SHORT).show()
                     }
                 } catch (e: Exception) {
-                    Toast.makeText(context, "Failed to open app: ${e.message}", Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(context, "Failed to open app: ${e.message}", Toast.LENGTH_SHORT).show()
                 }
                 bottomSheetDialog.dismiss()
             }
@@ -1046,7 +1047,7 @@ object DialogUtils {
 
         btnExternal?.setOnClickListener {
             if (!openInBrowser(context, url, enterPipBeforeLaunch = true)) {
-                Toast.makeText(context, "Failed to open browser", Toast.LENGTH_SHORT).show()
+                AppToast.makeText(context, "Failed to open browser", Toast.LENGTH_SHORT).show()
             }
             bottomSheetDialog.dismiss()
         }

@@ -148,11 +148,31 @@ class VodChatReplayBufferTest {
 
     @Test
     fun startWithOffsetAppliesBackfill() {
-        buf.start(channel, start, initialOffsetMs = 30_000)
-        assertEquals(start + 30_000 - SEEK_BACKFILL_MS, buf.nextPageStartMs)
-        val r = buf.onPlaybackTick(30_000, true)
+        buf.start(channel, start, initialOffsetMs = 60_000)
+        assertEquals(start + 60_000 - SEEK_BACKFILL_MS, buf.nextPageStartMs)
+        assertTrue(buf.isBackfilling)
+        val r = buf.onPlaybackTick(60_000, true)
         assertFalse(r.didSeekReset)
-        assertEquals(start + 27_500, r.nextFetch!!.pageStartMs)
+        assertEquals(start + 60_000 - SEEK_BACKFILL_MS, r.nextFetch!!.pageStartMs)
+    }
+
+    @Test
+    fun seekBackfillLoads30sWindowAndCapsBurstTo30Messages() {
+        buf.start(channel, start, initialOffsetMs = 120_000)
+        assertEquals(30_000L, SEEK_BACKFILL_MS)
+        val req = buf.onPlaybackTick(120_000, true).nextFetch!!
+        assertEquals(start + 90_000, req.pageStartMs)
+        assertTrue(buf.isBackfilling)
+
+        val flood = (1..45).map { i -> msg("m$i", 90_000L + i * 100L) }
+        val next = buf.onFetchSuccess(req, flood)
+        assertNotNull(next)
+        assertEquals(start + 95_000, next!!.pageStartMs)
+
+        val drained = buf.drainReadyMessages()
+        assertEquals(VodChatReplayBuffer.SEEK_BACKFILL_MAX_MESSAGES, drained.size)
+        assertEquals("m16", drained.first().id)
+        assertEquals("m45", drained.last().id)
     }
 
     @Test

@@ -21,6 +21,7 @@ import android.widget.ImageButton
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import dev.xacnio.kciktv.R
@@ -235,7 +236,7 @@ class CreatePollBottomSheet : BottomSheetDialogFragment() {
         val token = prefs.authToken
 
         if (token.isNullOrEmpty()) {
-            Toast.makeText(requireContext(), getString(R.string.login_required), Toast.LENGTH_SHORT).show()
+            AppToast.makeText(requireContext(), getString(R.string.login_required), Toast.LENGTH_SHORT).show()
             return
         }
 
@@ -254,7 +255,7 @@ class CreatePollBottomSheet : BottomSheetDialogFragment() {
                 )
 
                 if (result.isSuccess) {
-                    Toast.makeText(requireContext(), getString(R.string.poll_created), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(requireContext(), getString(R.string.poll_created), Toast.LENGTH_SHORT).show()
                     dismiss()
                 } else {
                     val errorMessage = result.exceptionOrNull()?.message ?: getString(R.string.poll_create_failed, "")

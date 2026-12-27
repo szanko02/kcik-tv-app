@@ -84,7 +84,7 @@ class PlaybackControlManager(
                 if (duration > 0) {
                     val newPos = (player.position + 10000).coerceAtMost(duration)
                     player.seekTo(newPos)
-                    if (activity.isVodPlaying) {
+                    if (activity.isVodPlaying || activity.vodManager.isDvrChatReplayActive) {
                         activity.vodManager.onUserSeekRequested(newPos)
                     }
                     showSeekAnimation(+10)
@@ -182,13 +182,53 @@ class PlaybackControlManager(
             override fun onStartTrackingTouch(seekBar: SeekBar?) {
                 mainHandler.removeCallbacks(activity.hideOverlayRunnable)
                 stopProgressUpdater()
-                if (activity.isVodPlaying) {
+                val isDvrActive = !activity.isVodPlaying &&
+                    activity.dvrPlaybackUrl != null &&
+                    activity.currentStreamUrl == activity.dvrPlaybackUrl
+                if (activity.isVodPlaying || isDvrActive) {
                     activity.vodManager.setSeekBarSliding(true)
                 }
             }
             override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                val isDvrActive = !activity.isVodPlaying &&
+                    activity.dvrPlaybackUrl != null &&
+                    activity.currentStreamUrl == activity.dvrPlaybackUrl
                 if (activity.isVodPlaying) {
-                    activity.vodManager.setSeekBarSliding(false)
+                    val player = activity.ivsPlayer
+                    val duration = player?.duration ?: 0L
+                    val targetPos = if (duration > 0L && seekBar != null) {
+                        ((duration * seekBar.progress) / 1000L).coerceIn(0L, duration)
+                    } else {
+                        null
+                    }
+                    if (targetPos != null && player != null) {
+                        player.seekTo(targetPos)
+                    }
+                    activity.vodManager.setSeekBarSliding(false, targetPos)
+                } else if (isDvrActive) {
+                    val player = activity.ivsPlayer
+                    val duration = player?.duration ?: 0L
+                    val createdAt = activity.playbackStatusManager.streamCreatedAtMillis
+                    val targetPos = if (seekBar != null) {
+                        if (createdAt != null && duration > 0L) {
+                            val totalMs = (System.currentTimeMillis() - createdAt).coerceAtLeast(duration)
+                            ((totalMs * seekBar.progress) / 1000L).coerceIn(0L, duration)
+                        } else if (duration > 0L) {
+                            ((duration * seekBar.progress) / 1000L).coerceIn(0L, duration)
+                        } else {
+                            null
+                        }
+                    } else {
+                        null
+                    }
+                    if (targetPos != null && player != null) {
+                        player.seekTo(targetPos)
+                    }
+                    if (activity.vodManager.isDvrChatReplayActive) {
+                        activity.vodManager.setSeekBarSliding(false, targetPos)
+                    } else if (targetPos != null) {
+                        activity.liveDvrManager.syncDvrChatReplayForSeek(targetPos)
+                    }
                 }
                 // If in Live mode and DVR is available, trigger DVR switch on release
                 val isVodMode = (activity.currentStreamUrl == activity.dvrPlaybackUrl && activity.dvrPlaybackUrl != null) || activity.isVodPlaying

@@ -25,6 +25,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -417,7 +418,7 @@ class ChannelProfileManager(
                         }.onFailure { error ->
                             loadedProfileSlug = null // Failed, allow retry
                             loadedProfileOwnerKey = null
-                            Toast.makeText(activity, activity.getString(R.string.channel_load_failed, error.message), Toast.LENGTH_SHORT).show()
+                            AppToast.makeText(activity, activity.getString(R.string.channel_load_failed, error.message), Toast.LENGTH_SHORT).show()
                         }
                     }
                 }
@@ -431,7 +432,7 @@ class ChannelProfileManager(
                     }
                     loadedProfileSlug = null
                     loadedProfileOwnerKey = null
-                    Toast.makeText(activity, activity.getString(R.string.operation_failed, e.message), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, activity.getString(R.string.operation_failed, e.message), Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -495,7 +496,7 @@ class ChannelProfileManager(
                         val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
                         activity.startActivity(intent)
                     } catch (e: Exception) {
-                        Toast.makeText(activity, activity.getString(R.string.link_open_failed), Toast.LENGTH_SHORT).show()
+                        AppToast.makeText(activity, activity.getString(R.string.link_open_failed), Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -1052,7 +1053,18 @@ class ChannelProfileManager(
                         val homeList = videos.take(6)
                         val homeAdapter = dev.xacnio.kciktv.shared.ui.adapter.ChannelVideoAdapter(homeList, prefs) { video ->
                              val channel = loadedChannel ?: ChannelItem(
-                                 (video.channelId ?: 0L).toString(), channelSlug, channelSlug, video.sessionTitle ?: activity.getString(R.string.video_default_title), 0, null, null, null, null, null, "tr"
+                                 id = (video.channelId ?: 0L).toString(),
+                                 slug = channelSlug,
+                                 username = channelSlug,
+                                 title = video.sessionTitle ?: activity.getString(R.string.video_default_title),
+                                 viewerCount = 0,
+                                 thumbnailUrl = null,
+                                 profilePicUrl = null,
+                                 playbackUrl = null,
+                                 categoryName = null,
+                                 categorySlug = null,
+                                 language = "tr",
+                                 isLive = video.isLive == true
                              )
                              activity.playVideo(video.toChannelVideo(), channel)
                         }
@@ -1435,7 +1447,7 @@ class ChannelProfileManager(
             val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             clipboard.setPrimaryClip(ClipData.newPlainText("Channel URL", channelUrl))
             if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2) {
-                Toast.makeText(
+                AppToast.makeText(
                     activity,
                     activity.getString(R.string.profile_link_copied),
                     Toast.LENGTH_SHORT
@@ -1494,9 +1506,9 @@ class ChannelProfileManager(
                 } else {
                     R.string.profile_live_notifications_unmuted_toast
                 }
-                Toast.makeText(activity, activity.getString(toastRes, displayName), Toast.LENGTH_SHORT).show()
+                AppToast.makeText(activity, activity.getString(toastRes, displayName), Toast.LENGTH_SHORT).show()
                 if (!prefs.liveNotificationsEnabled) {
-                    Toast.makeText(activity, R.string.live_notifications_enable_first, Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, R.string.live_notifications_enable_first, Toast.LENGTH_SHORT).show()
                 }
             }
         } else {
@@ -1543,7 +1555,7 @@ class ChannelProfileManager(
                 } else {
                     R.string.profile_removed_favorite_toast
                 }
-                Toast.makeText(activity, activity.getString(toastRes, displayName), Toast.LENGTH_SHORT).show()
+                AppToast.makeText(activity, activity.getString(toastRes, displayName), Toast.LENGTH_SHORT).show()
             }
         } else {
             optionFavorite?.visibility = View.GONE

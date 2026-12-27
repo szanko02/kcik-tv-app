@@ -8,6 +8,8 @@
  */
 package dev.xacnio.kciktv.shared.ui.adapter
 
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
+
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -167,7 +169,7 @@ class EmoteAdapter(
                 if (canUse) {
                     onEmoteClick(emote)
                 } else {
-                    android.widget.Toast.makeText(
+                    AppToast.makeText(
                         itemView.context,
                         itemView.context.getString(R.string.emote_available_only_for_subscribers),
                         android.widget.Toast.LENGTH_SHORT
@@ -178,7 +180,7 @@ class EmoteAdapter(
             // Long press to show emote name
             itemView.setOnLongClickListener {
                 val suffix = if (emote.subscribersOnly) itemView.context.getString(R.string.emote_subscriber_only_suffix) else ""
-                android.widget.Toast.makeText(itemView.context, emote.name + suffix, android.widget.Toast.LENGTH_SHORT).show()
+                AppToast.makeText(itemView.context, emote.name + suffix, android.widget.Toast.LENGTH_SHORT).show()
                 true
             }
         }

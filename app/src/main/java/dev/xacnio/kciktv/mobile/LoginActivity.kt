@@ -22,6 +22,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import androidx.activity.ComponentActivity
 import androidx.cardview.widget.CardView
 import androidx.lifecycle.lifecycleScope
@@ -853,7 +854,7 @@ class LoginActivity : ComponentActivity() {
                         val newOwnerKey = PreloadCache.accountOwnerKey(prefs.userId, prefs.username, prefs.authToken)
                         NotificationWorkScheduler.clearAccountState(this@LoginActivity, newOwnerKey)
                         NotificationWorkScheduler.syncLiveStreamCheck(this@LoginActivity, prefs)
-                        Toast.makeText(this@LoginActivity, getString(R.string.login_success_welcome, username), Toast.LENGTH_LONG).show()
+                        AppToast.makeText(this@LoginActivity, getString(R.string.login_success_welcome, username), Toast.LENGTH_LONG).show()
                         setResult(android.app.Activity.RESULT_OK)
                         finish()
                     }
@@ -898,7 +899,7 @@ class LoginActivity : ComponentActivity() {
                 binding.loginErrorText.visibility = View.VISIBLE
 
                 if (is2FaMode) {
-                    Toast.makeText(this@LoginActivity, errorMsg, Toast.LENGTH_LONG).show()
+                    AppToast.makeText(this@LoginActivity, errorMsg, Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -1401,7 +1402,7 @@ class LoginActivity : ComponentActivity() {
                                 removeAllCookies(null)
                                 flush()
                             }
-                            Toast.makeText(this@LoginActivity, getString(R.string.login_success_cookie), Toast.LENGTH_LONG).show()
+                            AppToast.makeText(this@LoginActivity, getString(R.string.login_success_cookie), Toast.LENGTH_LONG).show()
                             setResult(android.app.Activity.RESULT_OK)
                             finish()
                          }
@@ -1554,7 +1555,7 @@ class LoginActivity : ComponentActivity() {
             binding.otpSubtitle.text = getString(R.string.verify_2fa_desc)
         }
         
-        Toast.makeText(this, if(isOtp) getString(R.string.otp_required_title) else getString(R.string.twofa_required), Toast.LENGTH_SHORT).show()
+        AppToast.makeText(this, if(isOtp) getString(R.string.otp_required_title) else getString(R.string.twofa_required), Toast.LENGTH_SHORT).show()
     }
     
     // Check if OTP is full and submit

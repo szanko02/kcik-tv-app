@@ -12,6 +12,7 @@ package dev.xacnio.kciktv.mobile.ui.channel
 
 import android.util.Log
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import androidx.lifecycle.lifecycleScope
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.R
@@ -68,7 +69,7 @@ class ChannelLoadManager(private val activity: MobilePlayerActivity) {
             val channelDetail = result.getOrElse {
                 prefetch.cancel()
                 activity.hideLoading()
-                Toast.makeText(
+                AppToast.makeText(
                     activity, activity.getString(R.string.channel_not_found, slug), Toast.LENGTH_SHORT
                 ).show()
                 return@launch

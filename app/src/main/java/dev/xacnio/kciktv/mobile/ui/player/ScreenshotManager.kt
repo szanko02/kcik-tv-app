@@ -20,6 +20,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.R
 
@@ -85,11 +86,11 @@ class ScreenshotManager(private val activity: MobilePlayerActivity) {
                     if (result == android.view.PixelCopy.SUCCESS) {
                         saveScreenshotToGallery(bitmap)
                     } else {
-                        activity.runOnUiThread { Toast.makeText(activity, activity.getString(R.string.screenshot_error, result), Toast.LENGTH_SHORT).show() }
+                        activity.runOnUiThread { AppToast.makeText(activity, activity.getString(R.string.screenshot_error, result), Toast.LENGTH_SHORT).show() }
                     }
                 }, Handler(Looper.getMainLooper()))
             } else {
-                Toast.makeText(activity, activity.getString(R.string.android_version_not_supported), Toast.LENGTH_SHORT).show()
+                AppToast.makeText(activity, activity.getString(R.string.android_version_not_supported), Toast.LENGTH_SHORT).show()
             }
         } else {
             // Try fallback drawing (may not work for DRM or SurfaceView but good for UI)
@@ -99,7 +100,7 @@ class ScreenshotManager(private val activity: MobilePlayerActivity) {
                 playerView.draw(canvas)
                 saveScreenshotToGallery(bitmap)
             } catch (e: Exception) {
-                Toast.makeText(activity, activity.getString(R.string.screenshot_failed), Toast.LENGTH_SHORT).show()
+                AppToast.makeText(activity, activity.getString(R.string.screenshot_failed), Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -143,11 +144,11 @@ class ScreenshotManager(private val activity: MobilePlayerActivity) {
                     resolver.update(imageUri, contentValues, null, null)
                 }
 
-                activity.runOnUiThread { Toast.makeText(activity, activity.getString(R.string.screenshot_saved), Toast.LENGTH_SHORT).show() }
+                activity.runOnUiThread { AppToast.makeText(activity, activity.getString(R.string.screenshot_saved), Toast.LENGTH_SHORT).show() }
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to save screenshot", e)
-            activity.runOnUiThread { Toast.makeText(activity, activity.getString(R.string.save_error, e.message), Toast.LENGTH_SHORT).show() }
+            activity.runOnUiThread { AppToast.makeText(activity, activity.getString(R.string.save_error, e.message), Toast.LENGTH_SHORT).show() }
         }
     }
 }

@@ -18,6 +18,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -793,7 +794,7 @@ class BrowseManager(private val activity: MobilePlayerActivity) {
                     isBrowseLiveLoading = false
                     updateBrowseShimmer(false)
                     binding.browseScreenContainer.browseSwipeRefresh.isRefreshing = false
-                    Toast.makeText(activity, activity.getString(R.string.streams_load_failed, e.message), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, activity.getString(R.string.streams_load_failed, e.message), Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -916,7 +917,7 @@ class BrowseManager(private val activity: MobilePlayerActivity) {
                     updateBrowseShimmer(false)
                     binding.browseScreenContainer.browseSwipeRefresh.isRefreshing = false
                     if (!isLoadMore) {
-                         Toast.makeText(activity, activity.getString(R.string.categories_load_failed), Toast.LENGTH_SHORT).show()
+                         AppToast.makeText(activity, activity.getString(R.string.categories_load_failed), Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -1053,13 +1054,13 @@ class BrowseManager(private val activity: MobilePlayerActivity) {
                             updateHeartIcon(btn, isFollowed)
                             if (isFollowed) {
                                 followedCategorySlugs.add(slug)
-                                Toast.makeText(activity, activity.getString(R.string.followed), Toast.LENGTH_SHORT).show()
+                                AppToast.makeText(activity, activity.getString(R.string.followed), Toast.LENGTH_SHORT).show()
                             } else {
                                 followedCategorySlugs.remove(slug)
-                                Toast.makeText(activity, activity.getString(R.string.unfollowed), Toast.LENGTH_SHORT).show()
+                                AppToast.makeText(activity, activity.getString(R.string.unfollowed), Toast.LENGTH_SHORT).show()
                             }
                         }.onFailure {
-                             Toast.makeText(activity, activity.getString(R.string.operation_failed_code, 0), Toast.LENGTH_SHORT).show()
+                             AppToast.makeText(activity, activity.getString(R.string.operation_failed_code, 0), Toast.LENGTH_SHORT).show()
                         }
                     }
                 }
@@ -1394,13 +1395,13 @@ class BrowseManager(private val activity: MobilePlayerActivity) {
             if (currentlyBlocked) {
                 prefs.removeBlockedCategory(category.name)
                 updateBlockButtonState(false)
-                Toast.makeText(activity, activity.getString(R.string.category_unhidden_toast), Toast.LENGTH_SHORT).show()
+                AppToast.makeText(activity, activity.getString(R.string.category_unhidden_toast), Toast.LENGTH_SHORT).show()
                 applyCategoryBlockedUi(false)
                 loadCategoryStreams()
             } else {
                 prefs.addBlockedCategory(category.name)
                 updateBlockButtonState(true)
-                Toast.makeText(activity, activity.getString(R.string.category_hidden_toast), Toast.LENGTH_SHORT).show()
+                AppToast.makeText(activity, activity.getString(R.string.category_hidden_toast), Toast.LENGTH_SHORT).show()
                 applyCategoryBlockedUi(true)
             }
         }
@@ -1502,12 +1503,12 @@ class BrowseManager(private val activity: MobilePlayerActivity) {
                     }
                 }.onFailure {
                     withContext(Dispatchers.Main) {
-                         Toast.makeText(activity, activity.getString(R.string.category_load_failed), Toast.LENGTH_SHORT).show()
+                         AppToast.makeText(activity, activity.getString(R.string.category_load_failed), Toast.LENGTH_SHORT).show()
                     }
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(activity, activity.getString(R.string.operation_failed, e.message), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, activity.getString(R.string.operation_failed, e.message), Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -1734,7 +1735,7 @@ class BrowseManager(private val activity: MobilePlayerActivity) {
                     activity.followingManager.loadFollowedCategories()
                 }.onFailure {
                     updateFollowButtonState(currentStatus) // Revert state UI
-                    Toast.makeText(activity, activity.getString(R.string.error_generic), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, activity.getString(R.string.error_generic), Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -1791,7 +1792,7 @@ class BrowseManager(private val activity: MobilePlayerActivity) {
     private fun showBlockedCategoriesDialog() {
         val blockedList = prefs.blockedCategories.toList().sorted().toMutableList()
         if (blockedList.isEmpty()) {
-            Toast.makeText(activity, activity.getString(R.string.no_blocked_categories_toast), Toast.LENGTH_SHORT).show()
+            AppToast.makeText(activity, activity.getString(R.string.no_blocked_categories_toast), Toast.LENGTH_SHORT).show()
             return
         }
 
@@ -1828,7 +1829,7 @@ class BrowseManager(private val activity: MobilePlayerActivity) {
 
                 holder.unblockBtn.setOnClickListener {
                     prefs.removeBlockedCategory(categoryName)
-                    Toast.makeText(activity, activity.getString(R.string.category_unblocked_toast, categoryName), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, activity.getString(R.string.category_unblocked_toast, categoryName), Toast.LENGTH_SHORT).show()
                     
                     blockedList.removeAt(position)
                     notifyItemRemoved(position)
@@ -2033,7 +2034,7 @@ class BrowseManager(private val activity: MobilePlayerActivity) {
                             container.categoryEmptyState.visibility = View.GONE
                         }
                     }.onFailure {
-                        Toast.makeText(activity, activity.getString(R.string.clips_load_failed), Toast.LENGTH_SHORT).show()
+                        AppToast.makeText(activity, activity.getString(R.string.clips_load_failed), Toast.LENGTH_SHORT).show()
                     }
                     container.categoryClipsLoadingMore.visibility = View.GONE
                     container.categoryDetailsSwipeRefresh.isRefreshing = false
@@ -2044,7 +2045,7 @@ class BrowseManager(private val activity: MobilePlayerActivity) {
                     container.categoryClipsLoadingMore.visibility = View.GONE
                     container.categoryDetailsSwipeRefresh.isRefreshing = false
                     container.categoryClipsShimmer.root.visibility = View.GONE
-                    Toast.makeText(activity, activity.getString(R.string.clips_load_failed), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(activity, activity.getString(R.string.clips_load_failed), Toast.LENGTH_SHORT).show()
                 }
             }
         }

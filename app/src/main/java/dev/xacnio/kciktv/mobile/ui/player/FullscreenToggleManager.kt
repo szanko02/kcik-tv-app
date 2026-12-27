@@ -27,6 +27,7 @@ import android.view.WindowManager
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -619,7 +620,7 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
                             AppPreferences.SIDE_CHAT_WIDTH_DEFAULT,
                             persist = true
                         )
-                        Toast.makeText(activity, R.string.side_chat_width_reset_toast, Toast.LENGTH_SHORT).show()
+                        AppToast.makeText(activity, R.string.side_chat_width_reset_toast, Toast.LENGTH_SHORT).show()
                     }
                     lastDraggedPercent = -1
                     updateSideChatHandleVisibility()
@@ -1033,7 +1034,7 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         applyChatOverlayAppearance()
         if (showFeedback) {
             val toastRes = if (isTheatreFitMode) R.string.theatre_mode_fit_toast else R.string.theatre_mode_fill_toast
-            Toast.makeText(activity, toastRes, Toast.LENGTH_SHORT).show()
+            AppToast.makeText(activity, toastRes, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -1639,7 +1640,7 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         applyChatOverlayAppearance()
 
         // Show toast
-        Toast.makeText(activity, R.string.theatre_mode_enabled, Toast.LENGTH_SHORT).show()
+        AppToast.makeText(activity, R.string.theatre_mode_enabled, Toast.LENGTH_SHORT).show()
     }
     
     // Theatre mode chat heights
@@ -2830,7 +2831,7 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
                 VideoScaleMode.ZOOM -> R.string.video_scale_zoom
                 VideoScaleMode.FILL -> R.string.video_scale_fill
             }
-            Toast.makeText(
+            AppToast.makeText(
                 activity,
                 activity.getString(R.string.video_scale_mode_toast, activity.getString(labelRes)),
                 Toast.LENGTH_SHORT
@@ -2887,7 +2888,7 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
                 LandscapeChatMode.SIDE_BY_SIDE -> R.string.landscape_chat_mode_switched_side_by_side
                 LandscapeChatMode.OVERLAY -> R.string.landscape_chat_mode_switched_overlay
             }
-            Toast.makeText(activity, toastRes, Toast.LENGTH_SHORT).show()
+            AppToast.makeText(activity, toastRes, Toast.LENGTH_SHORT).show()
         }
     }
 

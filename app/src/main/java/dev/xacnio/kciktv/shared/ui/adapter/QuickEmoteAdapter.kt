@@ -18,6 +18,8 @@
  */
 package dev.xacnio.kciktv.shared.ui.adapter
 
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
+
 import android.graphics.Bitmap
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.Animatable
@@ -258,7 +260,7 @@ class QuickEmoteAdapter(
                 if (canUse) {
                     onEmoteClick(emote)
                 } else {
-                    android.widget.Toast.makeText(
+                    AppToast.makeText(
                         itemView.context,
                         itemView.context.getString(R.string.emote_available_only_for_subscribers),
                         android.widget.Toast.LENGTH_SHORT

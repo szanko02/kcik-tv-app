@@ -20,6 +20,7 @@ import android.view.animation.AccelerateDecelerateInterpolator
 import android.widget.TextView
 import android.widget.ImageView
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import androidx.lifecycle.LifecycleCoroutineScope
 import com.bumptech.glide.Glide
 import com.google.android.material.button.MaterialButton
@@ -136,12 +137,12 @@ class ChatRulesManager(
                     showRulesFromText(channel, rulesText, isViewOnly)
                  } else {
                      withContext(Dispatchers.Main) {
-                         Toast.makeText(context, context.getString(R.string.chat_rules_not_found), Toast.LENGTH_SHORT).show()
+                         AppToast.makeText(context, context.getString(R.string.chat_rules_not_found), Toast.LENGTH_SHORT).show()
                      }
                  }
             }.onFailure {
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, context.getString(R.string.chat_rules_load_error), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(context, context.getString(R.string.chat_rules_load_error), Toast.LENGTH_SHORT).show()
                 }
             }
         }

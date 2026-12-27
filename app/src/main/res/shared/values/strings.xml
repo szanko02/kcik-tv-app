@@ -1553,6 +1553,10 @@
     <string name="notif_update_text">Version %1$s is available to download</string>
     <string name="notif_live_title">%1$s is live</string>
     <string name="notif_live_default_text">Started a live stream</string>
+    <string name="notif_live_group_title">Live Streams</string>
+    <string name="notif_live_group_summary">%1$d streams live</string>
+    <string name="notif_mentions_group_title">Chat Mentions</string>
+    <string name="notif_mentions_group_summary">%1$d new messages</string>
     <string name="setting_update_notify">Update Notifications</string>
     <string name="setting_update_notify_desc">Notify in the background when a new version is released</string>
     <string name="setting_update_check_interval">Update Check Interval</string>
@@ -1585,6 +1589,13 @@
     <string name="tv_vod_back_to_channel">Channel</string>
     <string name="tv_vod_rewind_15s">-15s</string>
     <string name="tv_vod_forward_15s">+15s</string>
+    <string name="tv_vod_jump_to_time">Go to time</string>
+    <string name="tv_vod_jump_to_time_title">Go to timestamp</string>
+    <string name="tv_vod_jump_to_time_hint">Up/Down: adjust • Left/Right: switch • OK: go</string>
+    <string name="tv_vod_jump_hours">Hours</string>
+    <string name="tv_vod_jump_minutes">Minutes</string>
+    <string name="tv_vod_jump_seconds">Seconds</string>
+    <string name="tv_vod_jump_action">Go</string>
     <string name="tv_vod_ended">Broadcast ended</string>
     <string name="tv_open_channel_hint">Open channel for past broadcasts</string>
     <string name="tv_speed">Speed</string>
@@ -1592,6 +1603,9 @@
     <string name="tv_vod_count">%d videos</string>
     <string name="tv_play">Play</string>
     <string name="tv_pause">Pause</string>
+    <string name="tv_quick_rewind">Rewind</string>
+    <string name="tv_dvr_badge">DVR</string>
+    <string name="tv_dvr_return_to_live">Live</string>
 
     <!-- Diagnostics & Logs -->
     <string name="settings_diagnostics">Diagnostics &amp; Logs</string>
@@ -1687,6 +1701,7 @@
     <string name="tv_daily_reward_login_required">Sign in to open your daily case and track watch time</string>
     <string name="tv_daily_reward_skip_hint">Press Back or OK to skip animation</string>
     <string name="tv_vod_chat_replay">VOD • Chat Replay</string>
+    <string name="tv_dvr_chat_replay">DVR • Chat Replay</string>
     <string name="tv_vod_chat_unavailable">Chat replay unavailable</string>
 
     <!-- TV QR Login Status -->

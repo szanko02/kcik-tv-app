@@ -16,6 +16,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.viewpager2.widget.ViewPager2
@@ -546,7 +547,7 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
      */
     fun openFeed(channels: List<ChannelItem>, startIndex: Int = 0) {
         if (channels.isEmpty()) {
-            Toast.makeText(activity, activity.getString(R.string.no_streams_available), Toast.LENGTH_SHORT).show()
+            AppToast.makeText(activity, activity.getString(R.string.no_streams_available), Toast.LENGTH_SHORT).show()
             return
         }
         resetFeedListSession()
@@ -658,7 +659,7 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
         categoryName: String? = null
     ) {
         if (initialStreams.isEmpty()) {
-            Toast.makeText(activity, activity.getString(R.string.no_streams_available), Toast.LENGTH_SHORT).show()
+            AppToast.makeText(activity, activity.getString(R.string.no_streams_available), Toast.LENGTH_SHORT).show()
             return
         }
         resetFeedListSession()
@@ -1383,7 +1384,7 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
     private fun toggleFollow(stream: ChannelItem) {
         val token = activity.prefs.authToken
         if (token == null) {
-            Toast.makeText(activity, activity.getString(R.string.login_required), Toast.LENGTH_SHORT).show()
+            AppToast.makeText(activity, activity.getString(R.string.login_required), Toast.LENGTH_SHORT).show()
             return
         }
             
@@ -1414,7 +1415,7 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
                 },
                 onError = { error ->
                     activity.runOnUiThread {
-                        Toast.makeText(activity, activity.getString(R.string.error_format, error), Toast.LENGTH_SHORT).show()
+                        AppToast.makeText(activity, activity.getString(R.string.error_format, error), Toast.LENGTH_SHORT).show()
                          if (currentPosition >= 0 && currentPosition < streamsList.size && streamsList[currentPosition].slug == stream.slug) {
                              val holder = getViewHolder(currentPosition)
                              holder?.setFollowLoading(false)
@@ -1801,7 +1802,7 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
                         return@withContext
                     }
                     if (firstPageFailed) {
-                        Toast.makeText(activity, activity.getString(R.string.streams_load_failed), Toast.LENGTH_SHORT).show()
+                        AppToast.makeText(activity, activity.getString(R.string.streams_load_failed), Toast.LENGTH_SHORT).show()
                         return@withContext
                     }
 
@@ -1839,7 +1840,7 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
                             }
                         }
                     } else {
-                        Toast.makeText(activity, activity.getString(R.string.no_streams_available), Toast.LENGTH_SHORT).show()
+                        AppToast.makeText(activity, activity.getString(R.string.no_streams_available), Toast.LENGTH_SHORT).show()
                     }
                 }
             } catch (e: CancellationException) {
@@ -1847,7 +1848,7 @@ class StreamFeedManager(private val activity: MobilePlayerActivity) {
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     if (canApplyFeedSession(sessionId)) {
-                        Toast.makeText(activity, activity.getString(R.string.streams_load_failed), Toast.LENGTH_SHORT).show()
+                        AppToast.makeText(activity, activity.getString(R.string.streams_load_failed), Toast.LENGTH_SHORT).show()
                     }
                 }
             } finally {

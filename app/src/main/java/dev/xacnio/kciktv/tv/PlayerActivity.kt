@@ -40,6 +40,7 @@ import android.widget.ImageView
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import android.widget.CheckBox
 import android.widget.LinearLayout
 import androidx.fragment.app.FragmentActivity
@@ -212,6 +213,12 @@ class PlayerActivity : FragmentActivity() {
     private var activeViewerLivestreamId: Long? = null
     private var pendingVodResumePos: Long = 0L
     private var vodLoadJob: Job? = null
+    private var tvLiveDvrUrl: String? = null
+    private var tvLiveDvrSlug: String? = null
+    private var tvLiveDvrPrefetchJob: Job? = null
+    private var tvLiveDvrLoadJob: Job? = null
+    private var pendingTvDvrRewindSeconds: Int = 0
+    private var pendingTvDvrTargetMs: Long? = null
     private var initialChannelsJob: Job? = null
     private var deepLinkJob: Job? = null
     private val revealVideoHandler = Handler(Looper.getMainLooper())
@@ -683,7 +690,7 @@ class PlayerActivity : FragmentActivity() {
                     setPowerSavingPlayback(true)
                     // Move to back to exit PIP and hide app
                     moveTaskToBack(true)
-                    Toast.makeText(this@PlayerActivity, getString(R.string.background_audio_active), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(this@PlayerActivity, getString(R.string.background_audio_active), Toast.LENGTH_SHORT).show()
                     updateMediaSessionState()
                 }
                 CONTROL_TYPE_NEXT -> {
@@ -1172,7 +1179,7 @@ class PlayerActivity : FragmentActivity() {
                 deepLinkJob?.cancel()
                 initialChannelsJob?.cancel()
                 if (!prefs.isLoggedIn) {
-                    Toast.makeText(this, getString(R.string.not_logged_in), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(this, getString(R.string.not_logged_in), Toast.LENGTH_SHORT).show()
                     if (allChannels.isEmpty()) {
                         currentListMode = ListMode.GLOBAL
                         return false
@@ -1267,7 +1274,7 @@ class PlayerActivity : FragmentActivity() {
                             stopVodPlaybackIfActive()
                             openChannelProfileBySlug(fallbackSlug)
                         } else {
-                            Toast.makeText(
+                            AppToast.makeText(
                                 this@PlayerActivity,
                                 getString(R.string.deeplink_unsupported),
                                 Toast.LENGTH_SHORT
@@ -1289,14 +1296,14 @@ class PlayerActivity : FragmentActivity() {
                     openChannelProfileBySlug(slug)
                     return true
                 }
-                Toast.makeText(this, getString(R.string.deeplink_unsupported), Toast.LENGTH_SHORT).show()
+                AppToast.makeText(this, getString(R.string.deeplink_unsupported), Toast.LENGTH_SHORT).show()
                 return allChannels.isNotEmpty()
             }
             is KickDeepLink.Browse,
             is KickDeepLink.Category,
             is KickDeepLink.Search,
             is KickDeepLink.WebFallback -> {
-                Toast.makeText(this, getString(R.string.deeplink_unsupported), Toast.LENGTH_SHORT).show()
+                AppToast.makeText(this, getString(R.string.deeplink_unsupported), Toast.LENGTH_SHORT).show()
                 return allChannels.isNotEmpty()
             }
         }
@@ -1783,11 +1790,11 @@ class PlayerActivity : FragmentActivity() {
         if (isFitToScreen) {
             // Fit to screen (default) - video fills screen, may crop edges
             binding.playerView.resizeMode = com.amazonaws.ivs.player.ResizeMode.FILL
-            Toast.makeText(this, getString(R.string.format_fit), Toast.LENGTH_SHORT).show()
+            AppToast.makeText(this, getString(R.string.format_fit), Toast.LENGTH_SHORT).show()
         } else {
             // 16:9 format (may have black bars, no cropping)
             binding.playerView.resizeMode = com.amazonaws.ivs.player.ResizeMode.FIT
-            Toast.makeText(this, "16:9", Toast.LENGTH_SHORT).show()
+            AppToast.makeText(this, "16:9", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -1992,7 +1999,7 @@ class PlayerActivity : FragmentActivity() {
                         cookieManager.flush()
                         
                         updateDrawerUserInfo()
-                        Toast.makeText(this, getString(R.string.logged_out), Toast.LENGTH_SHORT).show()
+                        AppToast.makeText(this, getString(R.string.logged_out), Toast.LENGTH_SHORT).show()
                         if (currentListMode == ListMode.FOLLOWING) {
                             switchListMode(ListMode.GLOBAL)
                         }
@@ -2039,7 +2046,7 @@ class PlayerActivity : FragmentActivity() {
         }
         
         if (mode == ListMode.FOLLOWING && !prefs.isLoggedIn) {
-            Toast.makeText(this, getString(R.string.not_logged_in), Toast.LENGTH_SHORT).show()
+            AppToast.makeText(this, getString(R.string.not_logged_in), Toast.LENGTH_SHORT).show()
             return
         }
         
@@ -3770,7 +3777,7 @@ class PlayerActivity : FragmentActivity() {
                     prefs.saveAuth(token, username, profilePic, userId, slug)
                     prefs.commitActiveAccountToList()
                     updateDrawerUserInfo()
-                    Toast.makeText(this@PlayerActivity, getString(R.string.login_success, username), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(this@PlayerActivity, getString(R.string.login_success, username), Toast.LENGTH_SHORT).show()
                     tvQrExchangeJob = null
                     hideLoginPanel()
 
@@ -3851,7 +3858,7 @@ class PlayerActivity : FragmentActivity() {
                         prefs.commitActiveAccountToList()
 
                         updateDrawerUserInfo()
-                        Toast.makeText(this@PlayerActivity, getString(R.string.login_success, username), Toast.LENGTH_SHORT).show()
+                        AppToast.makeText(this@PlayerActivity, getString(R.string.login_success, username), Toast.LENGTH_SHORT).show()
                         tvEmailLoginJob = null
                         hideLoginPanel()
                         reconnectViewerSessionAfterAuthChange()
@@ -4058,6 +4065,7 @@ class PlayerActivity : FragmentActivity() {
         // Apply to Quick Menu Buttons
         applyThemeToQuickButton(binding.btnChannelsQuick, themeColor, onAccent = palette.onAccent)
         applyThemeToQuickButton(binding.btnQuickMenuChannel, themeColor, onAccent = palette.onAccent)
+        applyThemeToQuickButton(binding.btnRewindQuick, themeColor, onAccent = palette.onAccent)
         applyThemeToQuickButton(binding.btnQualityQuick, themeColor, onAccent = palette.onAccent)
         applyThemeToQuickButton(binding.btnRefreshQuick, themeColor, onAccent = palette.onAccent)
         applyThemeToQuickButton(binding.btnStatsQuick, themeColor, onAccent = palette.onAccent)
@@ -4191,10 +4199,16 @@ class PlayerActivity : FragmentActivity() {
                 openChannelProfile(channel)
             }
         }
+        binding.btnRewindQuick.setOnClickListener {
+            hideAllOverlays()
+            enterTvLiveDvrMode(rewindSeconds = 20)
+        }
         binding.btnQualityQuick.setOnClickListener { toggleQualityMenu() }
         binding.btnRefreshQuick.setOnClickListener {
             hideAllOverlays()
-            if (isVodPlaybackActive()) {
+            if (isLiveDvrActive()) {
+                returnToLiveFromTvDvr()
+            } else if (isVodPlaybackActive()) {
                 val activeVideo = tvVodPlaybackController.currentVideo
                 val activeChannel = tvVodPlaybackController.currentChannel
                 if (activeVideo != null && activeChannel != null) {
@@ -4219,8 +4233,12 @@ class PlayerActivity : FragmentActivity() {
         return ::tvVodPlaybackController.isInitialized && tvVodPlaybackController.isActive
     }
 
+    internal fun isLiveDvrActive(): Boolean {
+        return ::tvVodPlaybackController.isInitialized && tvVodPlaybackController.isLiveDvr
+    }
+
     private fun isVodSessionOrLoading(): Boolean {
-        return isVodPlaybackActive() || vodLoadJob?.isActive == true
+        return isVodPlaybackActive() || vodLoadJob?.isActive == true || tvLiveDvrLoadJob?.isActive == true
     }
 
     private fun setupTvProfileAndVod() {
@@ -4265,7 +4283,9 @@ class PlayerActivity : FragmentActivity() {
             prefs = prefs,
             okHttpClient = RetrofitClient.okHttpClient,
             playerProvider = { ivsPlayer },
-            hasPendingInitialSeekProvider = { pendingVodResumePos > 0L },
+            hasPendingInitialSeekProvider = {
+                pendingVodResumePos > 0L || pendingTvDvrRewindSeconds > 0 || pendingTvDvrTargetMs != null
+            },
             isPausedProvider = {
                 isUserPaused || (::tvVodPlaybackController.isInitialized && tvVodPlaybackController.isPaused)
             },
@@ -4313,6 +4333,9 @@ class PlayerActivity : FragmentActivity() {
                 if (::tvVodChatReplayController.isInitialized) {
                     tvVodChatReplayController.onScrubbingChanged(sliding)
                 }
+            },
+            onReturnToLive = {
+                returnToLiveFromTvDvr()
             }
         )
 
@@ -4328,7 +4351,9 @@ class PlayerActivity : FragmentActivity() {
                 binding.tvVodChatHeader.visibility = View.GONE
             }
             TvVodChatReplayController.HeaderState.REPLAYING -> {
-                binding.tvVodChatHeader.text = getString(R.string.tv_vod_chat_replay)
+                binding.tvVodChatHeader.text = getString(
+                    if (isLiveDvrActive()) R.string.tv_dvr_chat_replay else R.string.tv_vod_chat_replay
+                )
                 binding.tvVodChatHeader.visibility = View.VISIBLE
             }
             TvVodChatReplayController.HeaderState.UNAVAILABLE -> {
@@ -4467,7 +4492,11 @@ class PlayerActivity : FragmentActivity() {
     private fun stopVodPlaybackIfActive() {
         vodLoadJob?.cancel()
         vodLoadJob = null
+        tvLiveDvrLoadJob?.cancel()
+        tvLiveDvrLoadJob = null
         pendingVodResumePos = 0L
+        pendingTvDvrRewindSeconds = 0
+        pendingTvDvrTargetMs = null
         val wasVodActive = (::tvVodPlaybackController.isInitialized && tvVodPlaybackController.isActive) ||
             (::tvVodChatReplayController.isInitialized && tvVodChatReplayController.isVodActive)
         if (::tvVodChatReplayController.isInitialized && wasVodActive) {
@@ -4485,10 +4514,234 @@ class PlayerActivity : FragmentActivity() {
         }
     }
 
+    private fun prefetchLiveDvrUrl(channel: ChannelItem) {
+        tvLiveDvrPrefetchJob?.cancel()
+        tvLiveDvrPrefetchJob = null
+        if (!channel.isLive) {
+            tvLiveDvrUrl = null
+            tvLiveDvrSlug = null
+            return
+        }
+        val slug = channel.slug
+        val channelId = activeViewerChannelId ?: channel.id.toLongOrNull()
+        tvLiveDvrPrefetchJob = lifecycleScope.launch {
+            val resolved = repository.getLiveDvrPlaybackUrl(slug, channelId)
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+            val current = allChannels.getOrNull(currentChannelIndex)
+            if (current?.slug.equals(slug, ignoreCase = true) && current?.isLive == true) {
+                tvLiveDvrUrl = resolved
+                tvLiveDvrSlug = slug
+            }
+        }
+    }
+
+    private fun enterTvLiveDvrMode(rewindSeconds: Int = 20) {
+        val channel = allChannels.getOrNull(currentChannelIndex) ?: return
+        if (!channel.isLive) {
+            AppToast.makeText(this, getString(R.string.dvr_not_available), Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (isLiveDvrActive()) {
+            tvVodPlaybackController.seekBy(-rewindSeconds * 1000L)
+            tvVodPlaybackController.showControls(focusSeekBar = true)
+            currentState = MenuState.VOD_CONTROLS
+            return
+        }
+        if (tvLiveDvrLoadJob?.isActive == true) return
+
+        val slug = channel.slug
+        val cachedUrl = tvLiveDvrUrl?.takeIf {
+            it.isNotBlank() && tvLiveDvrSlug.equals(slug, ignoreCase = true)
+        }
+        AppToast.makeText(this, getString(R.string.dvr_mode_activating), Toast.LENGTH_SHORT).show()
+
+        tvLiveDvrLoadJob = lifecycleScope.launch {
+            val resolvedChannelId = activeViewerChannelId ?: channel.id.toLongOrNull()
+            val dvrUrl = cachedUrl ?: repository
+                .getLiveDvrPlaybackUrl(slug, resolvedChannelId)
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+
+            if (coroutineContext[kotlinx.coroutines.Job]?.isActive != true || isFinishing || isDestroyed) return@launch
+            val activeChannel = allChannels.getOrNull(currentChannelIndex)
+            if (activeChannel == null || !activeChannel.slug.equals(slug, ignoreCase = true) || !activeChannel.isLive) {
+                tvLiveDvrLoadJob = null
+                return@launch
+            }
+
+            if (dvrUrl == null) {
+                tvLiveDvrLoadJob = null
+                AppToast.makeText(this@PlayerActivity, getString(R.string.dvr_not_available), Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+
+            tvLiveDvrUrl = dvrUrl
+            tvLiveDvrSlug = slug
+
+            DiagnosticLogger.i("TvPlayer", "enterTvLiveDvrMode: slug=$slug rewindSec=$rewindSeconds")
+            cancelRevealVideoRunnable()
+            vodLoadJob?.cancel()
+            vodLoadJob = null
+            loadingJob?.cancel()
+            loadingJob = null
+            zapHandler.removeCallbacksAndMessages(null)
+            stopRecoveryPolling()
+            stopStabilityWatchdog()
+            resetRetryCount()
+            hideError()
+            refreshHandler.removeCallbacks(activeChannelRefreshRunnable)
+            uptimeHandler.removeCallbacks(uptimeRunnable)
+
+            // Disconnect live Pusher chat & viewer session before switching to historical DVR chat replay
+            chatConnectJob?.cancel()
+            chatConnectJob = null
+            clearPendingTvChatBuffer()
+            mockChatSource?.stop()
+            mockChatSource = null
+            chatWebSocket?.disconnect()
+            lastSubscribedSlug = null
+            activeViewerChannelSlug = null
+            activeViewerChannelId = null
+            activeViewerLivestreamId = null
+            if (::tvViewerSessionController.isInitialized) {
+                tvViewerSessionController.disconnect()
+            }
+            if (::tvVodChatReplayController.isInitialized) {
+                tvVodChatReplayController.stopVod()
+            }
+            chatAdapter?.clearMessages()
+
+            if (::tvChannelProfileOverlay.isInitialized) {
+                tvChannelProfileOverlay.hide()
+            }
+            binding.playerContainer.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+            hideAllOverlays()
+            binding.offlineBannerView.visibility = View.GONE
+            binding.btnOfflineOpenChannel.visibility = View.GONE
+            binding.loadingThumbnailView.visibility = View.GONE
+            binding.sidebarLoadingBar.visibility = View.VISIBLE
+
+            isUserPaused = false
+            binding.playerView.visibility = View.VISIBLE
+            ivsPlayer?.pause()
+            appliedLiveHighStabilityBuffer = null
+            ivsPlayer?.setRebufferToLive(false)
+            ivsPlayer?.setLiveLowLatencyEnabled(false)
+            ivsPlayer?.playbackRate = 1.0f
+
+            val startMs = streamCreatedAtMillis ?: activeChannel.startTimeMillis
+            val estDurationMs = startMs?.let { (System.currentTimeMillis() - it).coerceAtLeast(0L) } ?: 0L
+            val estTargetMs = if (estDurationMs > 0L) {
+                (estDurationMs - rewindSeconds * 1000L).coerceAtLeast(0L)
+            } else {
+                0L
+            }
+            pendingVodResumePos = 0L
+            pendingTvDvrRewindSeconds = rewindSeconds
+            pendingTvDvrTargetMs = null
+
+            tvVodPlaybackController.startLiveDvr(
+                channel = activeChannel,
+                streamStartTimeMs = startMs,
+                initialPositionMs = estTargetMs,
+                knownDurationMs = estDurationMs
+            )
+
+            val isoStartTime = startMs?.let { ts ->
+                java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).apply {
+                    timeZone = java.util.TimeZone.getTimeZone("UTC")
+                }.format(java.util.Date(ts))
+            }
+            val syntheticDvrVideo = ListChannelVideo(
+                id = activeViewerLivestreamId ?: 0L,
+                slug = activeChannel.slug,
+                channelId = resolvedChannelId,
+                createdAt = isoStartTime,
+                sessionTitle = activeChannel.title,
+                isLive = true,
+                startTime = isoStartTime,
+                source = dvrUrl,
+                duration = estDurationMs.takeIf { it > 0L },
+                language = activeChannel.language,
+                viewerCount = activeChannel.viewerCount,
+                thumbnail = null,
+                views = null,
+                video = null,
+                channel = null,
+                categories = null
+            )
+
+            if (::tvVodChatReplayController.isInitialized) {
+                tvVodChatReplayController.updateEnvironment(
+                    isChatVisible = isChatVisible,
+                    isPipMode = isPipMode,
+                    isActivityStarted = isActivityStarted
+                )
+                tvVodChatReplayController.bindVod(
+                    video = syntheticDvrVideo,
+                    channel = activeChannel,
+                    playbackUrl = dvrUrl,
+                    initialOffsetMs = estTargetMs
+                )
+            }
+
+            currentState = if (tvVodPlaybackController.isControlsVisible) {
+                MenuState.VOD_CONTROLS
+            } else {
+                MenuState.NONE
+            }
+
+            awaitPlayerSurfaceReady()
+            if (isFinishing || isDestroyed) {
+                tvLiveDvrLoadJob = null
+                return@launch
+            }
+            onNewPlaybackSourceLoading(liveSlug = null)
+            ivsPlayer?.load(Uri.parse(dvrUrl))
+            ivsPlayer?.play()
+            tvLiveDvrLoadJob = null
+        }
+    }
+
+    private fun applyPendingTvDvrSeekIfNeeded(durationOverrideMs: Long? = null) {
+        if (!isLiveDvrActive()) return
+        if (pendingTvDvrRewindSeconds <= 0 && pendingTvDvrTargetMs == null) return
+        val effectiveDuration = durationOverrideMs?.takeIf { it > 0L } ?: (ivsPlayer?.duration ?: 0L)
+        val targetMs = TvVodScrubPolicy.resolveInitialDvrSeekMs(
+            durationMs = effectiveDuration,
+            rewindSeconds = pendingTvDvrRewindSeconds,
+            explicitTargetMs = pendingTvDvrTargetMs
+        ) ?: return
+
+        pendingTvDvrRewindSeconds = 0
+        pendingTvDvrTargetMs = null
+        try {
+            ivsPlayer?.seekTo(targetMs)
+        } catch (_: Exception) {}
+        tvVodPlaybackController.onExternalSeekApplied(targetMs, effectiveDuration)
+        if (::tvVodChatReplayController.isInitialized) {
+            tvVodChatReplayController.onExplicitSeek(targetMs)
+        }
+    }
+
+    private fun returnToLiveFromTvDvr(automatic: Boolean = false) {
+        if (!isLiveDvrActive()) return
+        if (!automatic) {
+            AppToast.makeText(this, getString(R.string.returning_to_live), Toast.LENGTH_SHORT).show()
+        }
+        DiagnosticLogger.i("TvPlayer", "returnToLiveFromTvDvr: automatic=$automatic slug=${allChannels.getOrNull(currentChannelIndex)?.slug}")
+        playCurrentChannel(useZapDelay = false, showInfo = !automatic)
+    }
+
     private fun playVodInTv(video: ListChannelVideo, channel: ChannelItem, startTimeMs: Long = 0L) {
         DiagnosticLogger.i("TvPlayer", "playVodInTv: slug=${channel.slug} videoId=${video.id}")
         cancelRevealVideoRunnable()
         vodLoadJob?.cancel()
+        tvLiveDvrLoadJob?.cancel()
+        tvLiveDvrLoadJob = null
+        pendingTvDvrRewindSeconds = 0
+        pendingTvDvrTargetMs = null
         loadingJob?.cancel()
         loadingJob = null
         zapHandler.removeCallbacksAndMessages(null)
@@ -4555,7 +4808,7 @@ class PlayerActivity : FragmentActivity() {
                     tvVodPlaybackController.stopVod()
                 }
                 binding.sidebarLoadingBar.visibility = View.GONE
-                Toast.makeText(
+                AppToast.makeText(
                     this@PlayerActivity,
                     getString(R.string.error_network_unavailable),
                     Toast.LENGTH_SHORT
@@ -4712,7 +4965,9 @@ class PlayerActivity : FragmentActivity() {
                     setTvKeepScreenOn(true)
                     scheduleTvStallBackoffReset()
 
-                    if (isVodPlaybackActive() && pendingVodResumePos > 0L) {
+                    if (isLiveDvrActive()) {
+                        applyPendingTvDvrSeekIfNeeded()
+                    } else if (isVodPlaybackActive() && pendingVodResumePos > 0L) {
                         val seekPos = pendingVodResumePos
                         pendingVodResumePos = 0L
                         try {
@@ -4764,7 +5019,9 @@ class PlayerActivity : FragmentActivity() {
                     val isMetered = isMobileDataActive()
                     applyQualityPolicyForCurrentSource(isMetered)
                     lastIsMobile = isMetered
-                    if (isVodPlaybackActive() && pendingVodResumePos > 0L) {
+                    if (isLiveDvrActive()) {
+                        applyPendingTvDvrSeekIfNeeded()
+                    } else if (isVodPlaybackActive() && pendingVodResumePos > 0L) {
                         val seekPos = pendingVodResumePos
                         pendingVodResumePos = 0L
                         try {
@@ -4785,6 +5042,10 @@ class PlayerActivity : FragmentActivity() {
                         )
                     ) {
                         setTvKeepScreenOn(false)
+                    }
+                    if (isLiveDvrActive()) {
+                        returnToLiveFromTvDvr(automatic = true)
+                        return
                     }
                     if (isVodPlaybackActive()) {
                         tvVodPlaybackController.onVodEnded()
@@ -4818,10 +5079,21 @@ class PlayerActivity : FragmentActivity() {
                     "onError: code=${exception.code} vod=${isVodPlaybackActive()} slug=${allChannels.getOrNull(currentChannelIndex)?.slug} msg=${exception.message}",
                     exception
                 )
+                if (isLiveDvrActive()) {
+                    binding.sidebarLoadingBar.visibility = View.GONE
+                    Log.e(TAG, "Live DVR playback error: ${exception.message}")
+                    AppToast.makeText(
+                        this@PlayerActivity,
+                        getString(R.string.dvr_not_available),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    returnToLiveFromTvDvr(automatic = true)
+                    return
+                }
                 if (isVodPlaybackActive()) {
                     binding.sidebarLoadingBar.visibility = View.GONE
                     Log.e(TAG, "VOD playback error: ${exception.message}")
-                    Toast.makeText(
+                    AppToast.makeText(
                         this@PlayerActivity,
                         getString(R.string.error_network_unavailable),
                         Toast.LENGTH_SHORT
@@ -4857,7 +5129,15 @@ class PlayerActivity : FragmentActivity() {
                 }
             }
             override fun onCue(cue: Cue) {}
-            override fun onDurationChanged(duration: Long) {}
+            override fun onDurationChanged(duration: Long) {
+                if (duration > 0L) {
+                    runOnUiThread {
+                        if (isLiveDvrActive()) {
+                            applyPendingTvDvrSeekIfNeeded(durationOverrideMs = duration)
+                        }
+                    }
+                }
+            }
             override fun onMetadata(type: String, data: ByteBuffer) {
                 // Optimization: Parse metadata on a background thread to avoid UI jank
                 val dataCopy = data.duplicate()
@@ -5068,6 +5348,10 @@ class PlayerActivity : FragmentActivity() {
 
         stopVodPlaybackIfActive()
         cancelRevealVideoRunnable()
+        tvLiveDvrPrefetchJob?.cancel()
+        tvLiveDvrPrefetchJob = null
+        tvLiveDvrUrl = null
+        tvLiveDvrSlug = null
 
         zapHandler.removeCallbacksAndMessages(null)
         loadingJob?.cancel()
@@ -5212,6 +5496,7 @@ class PlayerActivity : FragmentActivity() {
                     ivsPlayer?.pause()
                     ivsPlayer?.load(Uri.parse(resolvedUrl))
                     ivsPlayer?.play()
+                    prefetchLiveDvrUrl(channel)
                 } else {
                     DiagnosticLogger.w("TvPlayer", "playCurrentChannel: stream URL unavailable for ${channel.slug}, scheduling retry")
                     scheduleRetry()
@@ -5379,44 +5664,55 @@ class PlayerActivity : FragmentActivity() {
     private fun showInfoOverlay() {
         if (TvQrLoginStateMachine.shouldSuppressInfoOverlay(currentState.name)) return
         hideHandler.removeCallbacks(hideRunnable)
-        
-        val isAlreadyVisible = binding.channelInfoOverlay.visibility == View.VISIBLE && binding.channelInfoOverlay.translationY == 0f
+
+        val wasShowingInfo = currentState == MenuState.INFO &&
+            binding.channelInfoOverlay.visibility == View.VISIBLE
 
         // Don't close sidebar/drawer for info overlay, they can coexist
         val isMenuOpen = currentState == MenuState.SIDEBAR || currentState == MenuState.DRAWER
         if (!isMenuOpen && currentState != MenuState.INFO) {
             hideAllOverlays()
         }
-        
+
+        // Cancel any in-flight hide animation and its stale GONE end action before revealing
+        binding.channelInfoOverlay.animate().withEndAction(null).cancel()
         binding.channelInfoOverlay.visibility = View.VISIBLE
         setInfoOverlayMarqueeActive(true)
-        binding.channelInfoOverlay.translationX = 0f // Reset horizontal translation
-        
-        if (isAlreadyVisible) {
-            // Clean up any ongoing animations and stay at final position
-            binding.channelInfoOverlay.animate().cancel()
-            binding.channelInfoOverlay.translationY = 0f
-            binding.channelInfoOverlay.alpha = 1f
+        binding.channelInfoOverlay.translationX = 0f
+
+        uptimeHandler.removeCallbacks(uptimeRunnable)
+        uptimeHandler.post(uptimeRunnable)
+
+        if (wasShowingInfo) {
+            if (prefs.animationsEnabled &&
+                (binding.channelInfoOverlay.translationY != 0f || binding.channelInfoOverlay.alpha < 1f)
+            ) {
+                binding.channelInfoOverlay.animate()
+                    .translationY(0f)
+                    .alpha(1f)
+                    .setDuration(180)
+                    .setInterpolator(android.view.animation.DecelerateInterpolator())
+                    .withEndAction(null)
+                    .start()
+            } else {
+                binding.channelInfoOverlay.translationY = 0f
+                binding.channelInfoOverlay.alpha = 1f
+            }
         } else if (prefs.animationsEnabled) {
-            binding.channelInfoOverlay.translationY = 220.toPx()
+            binding.channelInfoOverlay.translationY = 36.toPx()
             binding.channelInfoOverlay.alpha = 0f
             binding.channelInfoOverlay.animate()
                 .translationY(0f)
                 .alpha(1f)
-                .setDuration(400)
+                .setDuration(240)
                 .setInterpolator(android.view.animation.DecelerateInterpolator())
-                .withStartAction {
-                    uptimeHandler.removeCallbacks(uptimeRunnable)
-                    uptimeHandler.post(uptimeRunnable)
-                }
+                .withEndAction(null)
                 .start()
         } else {
             binding.channelInfoOverlay.translationY = 0f
             binding.channelInfoOverlay.alpha = 1f
-            uptimeHandler.removeCallbacks(uptimeRunnable)
-            uptimeHandler.post(uptimeRunnable)
         }
-        
+
         // Only change state if we are not in a menu (Sidebar/Drawer has higher priority for keys)
         if (!isMenuOpen) {
             currentState = MenuState.INFO
@@ -5449,6 +5745,7 @@ class PlayerActivity : FragmentActivity() {
         
         binding.btnChannelsQuick.visibility = View.VISIBLE
         binding.btnQuickMenuChannel.visibility = if (currentChannel != null) View.VISIBLE else View.GONE
+        binding.btnRewindQuick.visibility = if (isLive) View.VISIBLE else View.GONE
         binding.btnQualityQuick.visibility = if (isLive) View.VISIBLE else View.GONE
         binding.btnStatsQuick.visibility = if (isLive) View.VISIBLE else View.GONE
         binding.btnRefreshQuick.visibility = View.VISIBLE
@@ -5474,13 +5771,15 @@ class PlayerActivity : FragmentActivity() {
             else -> visibleButtons.firstOrNull()
         }
         
+        binding.quickMenuOverlay.animate().withEndAction(null).cancel()
         if (prefs.animationsEnabled) {
-            binding.quickMenuOverlay.translationY = 50f
+            binding.quickMenuOverlay.translationY = 36.toPx()
             binding.quickMenuOverlay.alpha = 0f
             binding.quickMenuOverlay.animate()
                 .translationY(0f)
                 .alpha(1f)
-                .setDuration(300)
+                .setDuration(240)
+                .setInterpolator(android.view.animation.DecelerateInterpolator())
                 .withEndAction {
                     if (currentState == MenuState.QUICK_MENU) {
                         targetButton?.requestFocus()
@@ -5780,33 +6079,58 @@ class PlayerActivity : FragmentActivity() {
         tagScrollAnimator?.cancel()
         binding.tagScrollView.scrollTo(0, 0)
         
-        val animDuration = 250L
+        val animDuration = 220L
         if (prefs.animationsEnabled) {
+            binding.menuScrim.animate().withEndAction(null).cancel()
             binding.menuScrim.animate().alpha(0f).setDuration(animDuration).withEndAction { binding.menuScrim.visibility = View.GONE }.start()
-            
-            if (binding.sidebarMenu.visibility == View.VISIBLE) 
+
+            if (binding.sidebarMenu.visibility == View.VISIBLE) {
+                binding.sidebarMenu.animate().withEndAction(null).cancel()
                 binding.sidebarMenu.animate().translationX(-400f).alpha(0f).setDuration(animDuration).withEndAction { binding.sidebarMenu.visibility = View.GONE }.start()
-            
-            if (binding.channelInfoOverlay.visibility == View.VISIBLE)
-                 binding.channelInfoOverlay.animate().translationY(200.toPx()).alpha(0f).setDuration(animDuration).withEndAction { binding.channelInfoOverlay.visibility = View.GONE }.start()
-            
-            if (binding.quickMenuOverlay.visibility == View.VISIBLE)
-                 binding.quickMenuOverlay.animate().translationY(50f).alpha(0f).setDuration(animDuration).withEndAction { binding.quickMenuOverlay.visibility = View.GONE }.start()
-            
-            if (binding.drawerPanel.visibility == View.VISIBLE)
+            }
+
+            if (binding.channelInfoOverlay.visibility == View.VISIBLE) {
+                binding.channelInfoOverlay.animate().withEndAction(null).cancel()
+                binding.channelInfoOverlay.animate().translationY(36.toPx()).alpha(0f).setDuration(200L).withEndAction {
+                    binding.channelInfoOverlay.visibility = View.GONE
+                    binding.channelInfoOverlay.translationY = 0f
+                }.start()
+            }
+
+            if (binding.quickMenuOverlay.visibility == View.VISIBLE) {
+                binding.quickMenuOverlay.animate().withEndAction(null).cancel()
+                binding.quickMenuOverlay.animate().translationY(36.toPx()).alpha(0f).setDuration(200L).withEndAction {
+                    binding.quickMenuOverlay.visibility = View.GONE
+                    binding.quickMenuOverlay.translationY = 0f
+                }.start()
+            }
+
+            if (binding.drawerPanel.visibility == View.VISIBLE) {
+                binding.drawerPanel.animate().withEndAction(null).cancel()
                 binding.drawerPanel.animate().translationX(-drawerWidthPx()).setDuration(animDuration).withEndAction { binding.drawerPanel.visibility = View.GONE }.start()
-            
-            if (binding.loginPanel.visibility == View.VISIBLE)
+            }
+
+            if (binding.loginPanel.visibility == View.VISIBLE) {
+                binding.loginPanel.animate().withEndAction(null).cancel()
                 binding.loginPanel.animate().alpha(0f).setDuration(animDuration).withEndAction { binding.loginPanel.visibility = View.GONE }.start()
-                
-            if (binding.qualityPopup.visibility == View.VISIBLE)
+            }
+
+            if (binding.qualityPopup.visibility == View.VISIBLE) {
+                binding.qualityPopup.animate().withEndAction(null).cancel()
                 binding.qualityPopup.animate().alpha(0f).translationY(20f).setDuration(animDuration).withEndAction { binding.qualityPopup.visibility = View.GONE }.start()
-            
-            if (binding.matureWarningOverlay.visibility == View.VISIBLE)
+            }
+
+            if (binding.matureWarningOverlay.visibility == View.VISIBLE) {
+                binding.matureWarningOverlay.animate().withEndAction(null).cancel()
                 binding.matureWarningOverlay.animate().alpha(0f).setDuration(animDuration).withEndAction { binding.matureWarningOverlay.visibility = View.GONE }.start()
+            }
         } else {
+            binding.channelInfoOverlay.animate().withEndAction(null).cancel()
+            binding.quickMenuOverlay.animate().withEndAction(null).cancel()
             binding.channelInfoOverlay.visibility = View.GONE
+            binding.channelInfoOverlay.translationY = 0f
             binding.quickMenuOverlay.visibility = View.GONE
+            binding.quickMenuOverlay.translationY = 0f
             binding.sidebarMenu.visibility = View.GONE
             binding.menuScrim.visibility = View.GONE
             binding.drawerPanel.visibility = View.GONE
@@ -6032,13 +6356,13 @@ class PlayerActivity : FragmentActivity() {
                         }
                         if (isFinishing || isDestroyed) return@launch
                         result.onSuccess { savedPath ->
-                            Toast.makeText(
+                            AppToast.makeText(
                                 this@PlayerActivity,
                                 getString(R.string.diag_saved_to, savedPath),
                                 Toast.LENGTH_LONG
                             ).show()
                         }.onFailure { err ->
-                            Toast.makeText(
+                            AppToast.makeText(
                                 this@PlayerActivity,
                                 getString(R.string.diag_save_failed, err.message ?: "unknown"),
                                 Toast.LENGTH_LONG
@@ -6059,13 +6383,13 @@ class PlayerActivity : FragmentActivity() {
                         }
                         if (isFinishing || isDestroyed) return@launch
                         result.onSuccess { savedPath ->
-                            Toast.makeText(
+                            AppToast.makeText(
                                 this@PlayerActivity,
                                 getString(R.string.diag_saved_to, savedPath),
                                 Toast.LENGTH_LONG
                             ).show()
                         }.onFailure { err ->
-                            Toast.makeText(
+                            AppToast.makeText(
                                 this@PlayerActivity,
                                 getString(R.string.diag_save_failed, err.message ?: "unknown"),
                                 Toast.LENGTH_LONG
@@ -6075,7 +6399,7 @@ class PlayerActivity : FragmentActivity() {
                 }
                 "diag_clear_logs" -> {
                     DiagnosticLogger.clearAllLogs()
-                    Toast.makeText(this, getString(R.string.diag_logs_cleared), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(this, getString(R.string.diag_logs_cleared), Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -6398,13 +6722,13 @@ class PlayerActivity : FragmentActivity() {
             .setPositiveButton(R.string.save) { _, _ ->
                 savedOrCleared = true
                 onSave(editText.text?.toString()?.trim().orEmpty())
-                Toast.makeText(this, R.string.chat_blacklist_saved, Toast.LENGTH_SHORT).show()
+                AppToast.makeText(this, R.string.chat_blacklist_saved, Toast.LENGTH_SHORT).show()
                 showChatSettingsSidebar(initialFocusId = focusId)
             }
             .setNeutralButton(R.string.chat_blacklist_clear) { _, _ ->
                 savedOrCleared = true
                 onSave("")
-                Toast.makeText(this, R.string.chat_blacklist_cleared, Toast.LENGTH_SHORT).show()
+                AppToast.makeText(this, R.string.chat_blacklist_cleared, Toast.LENGTH_SHORT).show()
                 showChatSettingsSidebar(initialFocusId = focusId)
             }
             .setNegativeButton(R.string.cancel, null)
@@ -6671,7 +6995,7 @@ class PlayerActivity : FragmentActivity() {
             val raw = editText.text?.toString()
             if (MaterialYouPalette.parseSeedHex(raw) == null) {
                 editText.error = getString(R.string.palette_custom_hex_error)
-                Toast.makeText(this, getString(R.string.palette_custom_hex_error), Toast.LENGTH_SHORT).show()
+                AppToast.makeText(this, getString(R.string.palette_custom_hex_error), Toast.LENGTH_SHORT).show()
                 editText.requestFocus()
                 return@setOnClickListener
             }
@@ -6705,7 +7029,7 @@ class PlayerActivity : FragmentActivity() {
                 try {
                     startActivity(intent)
                 } catch (_: android.content.ActivityNotFoundException) {
-                    Toast.makeText(this, getString(R.string.tv_no_browser_found), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(this, getString(R.string.tv_no_browser_found), Toast.LENGTH_SHORT).show()
                 }
             } else if (item.id == "coffee") {
                 showBoostySupportDialog()
@@ -6791,7 +7115,7 @@ class PlayerActivity : FragmentActivity() {
                 try {
                     startActivity(intent)
                 } catch (_: android.content.ActivityNotFoundException) {
-                    Toast.makeText(this, getString(R.string.tv_no_browser_found), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(this, getString(R.string.tv_no_browser_found), Toast.LENGTH_SHORT).show()
                 }
             }
             .setNegativeButton(getString(R.string.close), null)
@@ -7048,7 +7372,7 @@ class PlayerActivity : FragmentActivity() {
                 btnLater.isEnabled = true
                 btnUpdate.alpha = 1f
                 btnLater.alpha = 1f
-                Toast.makeText(this, getString(R.string.apk_not_found), Toast.LENGTH_SHORT).show()
+                AppToast.makeText(this, getString(R.string.apk_not_found), Toast.LENGTH_SHORT).show()
                 dialog.dismiss()
             }
         }
@@ -7286,6 +7610,10 @@ class PlayerActivity : FragmentActivity() {
         loadingJob = null
         vodLoadJob?.cancel()
         vodLoadJob = null
+        tvLiveDvrPrefetchJob?.cancel()
+        tvLiveDvrPrefetchJob = null
+        tvLiveDvrLoadJob?.cancel()
+        tvLiveDvrLoadJob = null
         if (::tvVodPlaybackController.isInitialized && tvVodPlaybackController.isActive) {
             tvVodPlaybackController.stopVod()
         }
@@ -7543,6 +7871,8 @@ class PlayerActivity : FragmentActivity() {
                 binding.focusSink.requestFocus()
             } else if (isChatVisible) {
                 hideChat()
+            } else if (isLiveDvrActive()) {
+                returnToLiveFromTvDvr()
             } else {
                 val ch = tvVodPlaybackController.currentChannel
                 stopVodPlaybackIfActive()
@@ -7965,11 +8295,21 @@ class PlayerActivity : FragmentActivity() {
                     true
                 }
                 KeyEvent.KEYCODE_CHANNEL_UP,
-                KeyEvent.KEYCODE_CHANNEL_DOWN,
                 KeyEvent.KEYCODE_PAGE_UP,
+                KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                    if (isLiveDvrActive()) {
+                        nextChannel()
+                    }
+                    true
+                }
+                KeyEvent.KEYCODE_CHANNEL_DOWN,
                 KeyEvent.KEYCODE_PAGE_DOWN,
-                KeyEvent.KEYCODE_MEDIA_NEXT,
-                KeyEvent.KEYCODE_MEDIA_PREVIOUS -> true
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                    if (isLiveDvrActive()) {
+                        previousChannel()
+                    }
+                    true
+                }
                 in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9,
                 in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> true
                 else -> super.onKeyDown(keyCode, event)
@@ -8057,6 +8397,13 @@ class PlayerActivity : FragmentActivity() {
             KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
                 previousChannel()
                 return true
+            }
+            KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                if (currentState == MenuState.NONE || currentState == MenuState.INFO || currentState == MenuState.QUICK_MENU) {
+                    hideAllOverlays()
+                    enterTvLiveDvrMode(rewindSeconds = 20)
+                    return true
+                }
             }
             // Numeric keys (0-9)
             in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> {
@@ -8490,7 +8837,7 @@ class PlayerActivity : FragmentActivity() {
             currentChannelIndex = targetChannel - 1
             playCurrentChannel()
         } else {
-            Toast.makeText(this, getString(R.string.channel_not_found, input), Toast.LENGTH_SHORT).show()
+            AppToast.makeText(this, getString(R.string.channel_not_found, input), Toast.LENGTH_SHORT).show()
         }
         
         hideChannelInputOverlay()
@@ -9506,7 +9853,7 @@ class PlayerActivity : FragmentActivity() {
     private fun playMyChannel() {
         val mySlug = prefs.userSlug?.takeIf { it.isNotBlank() } ?: prefs.username
         if (mySlug.isNullOrBlank()) {
-            Toast.makeText(this, getString(R.string.not_logged_in), Toast.LENGTH_SHORT).show()
+            AppToast.makeText(this, getString(R.string.not_logged_in), Toast.LENGTH_SHORT).show()
             return
         }
         val normalizedSlug = mySlug.trim().lowercase()

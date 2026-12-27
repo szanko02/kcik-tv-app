@@ -6,6 +6,29 @@
 
 ## [Unreleased]
 
+## [2.7.1] - 2026-12-27
+
+### Добавлено
+- **Перемотка прямого эфира (Live DVR) с синхронным чатом на телефоне и Android TV (`LiveDvrManager`, `VodManager`, `PlaybackControlManager`, `TvVodPlaybackController`, `tv/PlayerActivity`):**
+  - На мобильном при отмотке лайв-стрима (`-10 с`, `+10 с`, ползунок) живой Pusher-чат автоматически отключается, поле ввода скрывается и запускается `VodChatReplayBuffer` с историей чата, синхронизированной с отмотанным временем (с 30-секундной догрузкой сообщений); при возврате в эфир живой чат и поле ввода восстанавливаются.
+  - В режиме Android TV добавлена перемотка прямого эфира: кнопка «Перемотка» (`btnRewindQuick`) в быстром меню, прямой запуск по `KEYCODE_MEDIA_REWIND`, фоновый предзапрос DVR-URL (`prefetchLiveDvrUrl`), режим `TvVodPlaybackController.PlaybackMode.LIVE_DVR` с ползунком, `±15 с`, «К времени», скоростью `0.5x–2x`, бейджем отставания `DVR • -MM:SS`, кнопкой «В эфир», автовозвратом у края эфира и синхронным повтором чата (`TvVodChatReplayController`, заголовок `DVR • Повтор чата`).
+- **Переход к точному времени в записях и DVR на Android TV (`TvVodPlaybackController`, `layout_tv_vod_controls.xml`):**
+  - Добавлена кнопка «К времени» (`btnTvVodJumpToTime`) и D-pad диалог выбора Ч:М:С (Вверх/Вниз `±1` / удержание `±5`, Влево/Вправо смена поля, OK переход) с мгновенной синхронизацией чата.
+- **Группировка уведомлений (`NotificationGroupHelper`, `StreamLiveNotificationWorker`, `MentionsManager`):**
+  - При накоплении 2 и более активных уведомлений о стримах или упоминаниях автоматически публикуется сворачиваемое summary-уведомление (`setGroupSummary(true)`, `InboxStyle`, `GROUP_ALERT_CHILDREN` без дублирования звука и с акцентным цветом темы).
+- **Фирменные тосты с иконкой Kick (`AppToast`, `layout_app_toast.xml`, `AndroidManifest.xml`):**
+  - Все 312 вызовов `Toast.makeText` в 46 файлах переведены на `AppToast.makeText`: в foreground отображается тёмная капсула с иконкой Kick под акцент активной темы (устраняет баг Android 12+ SystemUI с зелёным роботом после обновления APK поверх), с безопасным fallback на системный `Toast` в фоне/PiP; в манифест добавлен `android:roundIcon` для `<application>` и всех 7 `<activity-alias>`.
+
+### Исправлено
+- **Перемотка ползунка записей (VOD) пультом на Android TV (`TvVodPlaybackController`, `TvVodScrubPolicy`):** перехват `DPAD_LEFT`/`DPAD_RIGHT` на `tvVodSeekBar` до `AbsSeekBar.onKeyDown()` с ускоряющимся шагом (`15 → 30 → 60 → 120 с`), фиксацией по отпусканию / `350 мс`, удержанием позиции на время буферизации (`1800 мс`) и видимой рамкой фокуса.
+- **Пустой чат после перемотки VOD (`VodChatReplayBuffer`, `VodManager`, `TvVodChatReplayController`):** догрузка истории перед точкой перемотки увеличена до `30 с` (до 30 последних сообщений быстрой цепочкой по `25 мс` с немедленным сбросом в ленту и 3-секундным окном стабилизации позиции на мобильном).
+- **Кнопка «Вернуться в эфир» на записях и офлайн-каналах (`PlaybackStatusManager`, `ChannelUiManager`, `ChannelProfileManager`, `VodManager`):** кнопка скрыта на завершённых VOD, клипах и офлайн-каналах и показывается только в режиме Live DVR или на активной записи текущего прямого эфира (`video.isLive && channel.isLive`).
+- **Обрезанный значок уведомлений (`ic_notification.xml`):** масштаб логотипа скорректирован с `1.85` до `1.20`, чтобы логотип не выходил за границы viewport и не обрезался круглой маской Android 12+.
+- **Рывок панели информации о канале по `OK` на Android TV (`tv/PlayerActivity`):** отменены незавершённые анимации с `withEndAction(null).cancel()`, уменьшен ход выезда `channelInfoOverlay` и `quickMenuOverlay` с `220 dp` до `36 dp` (`240 мс`), аптайм обновляется до старта анимации.
+
+### Тесты
+- Добавлены `TvVodScrubPolicyTest`, `AppToastPolicyTest`, `NotificationGroupHelperTest`; расширены `VodChatReplayBufferTest` и `PlaybackStatusPolicyTest` — всего **81** набор / **636** юнит-тестов.
+
 ## [2.7.0] - 2026-12-25
 
 ### Добавлено

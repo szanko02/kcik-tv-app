@@ -12,6 +12,7 @@ import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -97,12 +98,12 @@ class QRScannerActivity : AppCompatActivity() {
             ?: intent.getStringExtra(KickDeepLinkParser.EXTRA_DEEP_LINK_URL)
         val payload = TvLoginPolicy.parseTvLinkUri(rawUrl)
         if (payload == null) {
-            Toast.makeText(this, R.string.invalid_qr_code, Toast.LENGTH_SHORT).show()
+            AppToast.makeText(this, R.string.invalid_qr_code, Toast.LENGTH_SHORT).show()
             finish()
             return true
         }
         if (prefs.authToken == null) {
-            Toast.makeText(this, R.string.login_required, Toast.LENGTH_LONG).show()
+            AppToast.makeText(this, R.string.login_required, Toast.LENGTH_LONG).show()
             finish()
             return true
         }
@@ -138,11 +139,11 @@ class QRScannerActivity : AppCompatActivity() {
             if (uuid != null && code != null) {
                 showConfirmationUI(uuid, code)
             } else {
-                Toast.makeText(this, R.string.invalid_qr_code, Toast.LENGTH_SHORT).show()
+                AppToast.makeText(this, R.string.invalid_qr_code, Toast.LENGTH_SHORT).show()
                 barcodeScannerView.resume()
             }
         } catch (e: Exception) {
-            Toast.makeText(this, R.string.invalid_qr_code, Toast.LENGTH_SHORT).show()
+            AppToast.makeText(this, R.string.invalid_qr_code, Toast.LENGTH_SHORT).show()
             barcodeScannerView.resume()
         }
     }
@@ -200,7 +201,7 @@ class QRScannerActivity : AppCompatActivity() {
     private fun sendRequest(uuid: String, code: String) {
         val token = prefs.authToken
         if (token == null) {
-            Toast.makeText(this, R.string.login_required, Toast.LENGTH_SHORT).show()
+            AppToast.makeText(this, R.string.login_required, Toast.LENGTH_SHORT).show()
             if (isDeepLinkSession) {
                 finish()
             } else {
@@ -222,16 +223,16 @@ class QRScannerActivity : AppCompatActivity() {
                 }
 
                 if (response.isSuccessful) {
-                    Toast.makeText(this@QRScannerActivity, R.string.request_sent, Toast.LENGTH_LONG).show()
+                    AppToast.makeText(this@QRScannerActivity, R.string.request_sent, Toast.LENGTH_LONG).show()
                     finish()
                 } else {
                     val errorMsg = response.errorBody()?.string() ?: response.code().toString()
-                    Toast.makeText(this@QRScannerActivity, getString(R.string.request_failed, errorMsg), Toast.LENGTH_LONG).show()
+                    AppToast.makeText(this@QRScannerActivity, getString(R.string.request_failed, errorMsg), Toast.LENGTH_LONG).show()
                      // Re-enable on failure so they can try again or cancel
                     btnConfirm.isEnabled = true
                 }
             } catch (e: Exception) {
-                Toast.makeText(this@QRScannerActivity, getString(R.string.request_failed, e.message.toString()), Toast.LENGTH_LONG).show()
+                AppToast.makeText(this@QRScannerActivity, getString(R.string.request_failed, e.message.toString()), Toast.LENGTH_LONG).show()
                 btnConfirm.isEnabled = true
             }
         }
@@ -256,7 +257,7 @@ class QRScannerActivity : AppCompatActivity() {
         if (requestCode == 1 && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
             startScanning()
         } else {
-            Toast.makeText(this, "Camera permission required", Toast.LENGTH_SHORT).show()
+            AppToast.makeText(this, "Camera permission required", Toast.LENGTH_SHORT).show()
             finish()
         }
     }

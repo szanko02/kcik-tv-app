@@ -16,6 +16,7 @@ import android.widget.Button
 import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
@@ -164,16 +165,16 @@ class GiftShopBottomSheet : BottomSheetDialogFragment() {
                     } else {
                         getString(R.string.gift_sent_success)
                     }
-                    Toast.makeText(requireContext(), msg, Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(requireContext(), msg, Toast.LENGTH_SHORT).show()
                     dismiss()
                 } else if (successCount > 0) {
-                    Toast.makeText(requireContext(), getString(R.string.gift_sent_success) + " ($successCount/$quantity) - $lastError", Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(requireContext(), getString(R.string.gift_sent_success) + " ($successCount/$quantity) - $lastError", Toast.LENGTH_SHORT).show()
                     sendButton.isEnabled = true
                     sendButton.text = getString(R.string.send_action)
                 } else {
                     sendButton.isEnabled = true
                     sendButton.text = getString(R.string.send_action)
-                    Toast.makeText(requireContext(), getString(R.string.gift_send_failed, lastError ?: ""), Toast.LENGTH_SHORT).show()
+                    AppToast.makeText(requireContext(), getString(R.string.gift_send_failed, lastError ?: ""), Toast.LENGTH_SHORT).show()
                 }
             }
         }

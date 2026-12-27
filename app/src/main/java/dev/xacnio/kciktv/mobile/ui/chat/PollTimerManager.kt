@@ -14,6 +14,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.widget.Toast
+import dev.xacnio.kciktv.shared.ui.toast.AppToast
 import dev.xacnio.kciktv.mobile.MobilePlayerActivity
 import dev.xacnio.kciktv.R
 import dev.xacnio.kciktv.shared.data.model.PollData
@@ -147,7 +148,7 @@ class PollTimerManager(
             val result = repository.voteInPoll(slug, token, optionId)
             if (result.isFailure) {
                 activity.runOnUiThread {
-                    Toast.makeText(
+                    AppToast.makeText(
                         activity,
                         activity.getString(R.string.vote_failed, result.exceptionOrNull()?.message),
                         Toast.LENGTH_SHORT

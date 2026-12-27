@@ -27,6 +27,7 @@ import dev.xacnio.kciktv.shared.data.model.ChannelItem
 import dev.xacnio.kciktv.shared.data.prefs.AppPreferences
 import dev.xacnio.kciktv.shared.data.repository.ChannelRepository
 import dev.xacnio.kciktv.shared.data.util.PreloadCache
+import dev.xacnio.kciktv.shared.ui.theme.ThemeEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -45,6 +46,7 @@ class StreamLiveNotificationWorker(
         const val EXTRA_OPEN_CHANNEL_SLUG = "open_channel_slug"
         private const val MAX_NOTIFICATIONS_PER_CYCLE = 5
         private const val LIVE_GROUP_KEY = "kciktv.live_streams"
+        internal const val LIVE_SUMMARY_NOTIFICATION_ID = 900_100
         private val pollMutex = Mutex()
     }
 
@@ -184,6 +186,8 @@ class StreamLiveNotificationWorker(
 
         NotificationChannels.ensureChannels(applicationContext)
         val manager = NotificationManagerCompat.from(applicationContext)
+        val accentColor = ThemeEngine.resolveAccentColor(applicationContext, prefs)
+        val postedEntries = mutableListOf<NotificationGroupHelper.GroupEntry>()
 
         for (snap in diff.toNotify.take(MAX_NOTIFICATIONS_PER_CYCLE)) {
             try {
@@ -209,6 +213,7 @@ class StreamLiveNotificationWorker(
                     NotificationChannels.CHANNEL_LIVE_STREAMS
                 )
                     .setSmallIcon(R.drawable.ic_notification)
+                    .setColor(accentColor)
                     .setContentTitle(title)
                     .setContentText(body)
                     .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -217,9 +222,11 @@ class StreamLiveNotificationWorker(
                     .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
                     .setGroup(LIVE_GROUP_KEY)
+                    .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
                     .build()
 
                 manager.notify(notificationId, notification)
+                postedEntries.add(NotificationGroupHelper.GroupEntry(title = title, text = body))
             } catch (se: SecurityException) {
                 Log.w(TAG, "Missing notification permission while posting live alert for ${snap.slug}", se)
                 break
@@ -227,9 +234,35 @@ class StreamLiveNotificationWorker(
                 Log.e(TAG, "Failed to post live notification for ${snap.slug}", e)
             }
         }
+
+        if (postedEntries.isNotEmpty()) {
+            val summaryIntent = Intent(applicationContext, MobilePlayerActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val summaryPendingIntent = PendingIntent.getActivity(
+                applicationContext,
+                LIVE_SUMMARY_NOTIFICATION_ID,
+                summaryIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            NotificationGroupHelper.postSummaryIfNeeded(
+                context = applicationContext,
+                channelId = NotificationChannels.CHANNEL_LIVE_STREAMS,
+                groupKey = LIVE_GROUP_KEY,
+                summaryId = LIVE_SUMMARY_NOTIFICATION_ID,
+                summaryTitle = applicationContext.getString(R.string.notif_live_group_title),
+                summaryCountFormatter = { count ->
+                    applicationContext.getString(R.string.notif_live_group_summary, count)
+                },
+                accentColor = accentColor,
+                contentIntent = summaryPendingIntent,
+                category = NotificationCompat.CATEGORY_RECOMMENDATION,
+                fallbackEntries = postedEntries
+            )
+        }
     }
 
-    private fun notificationIdForSlug(slug: String): Int {
+    internal fun notificationIdForSlug(slug: String): Int {
         val hash = slug.trim().lowercase(Locale.ROOT).hashCode()
         return (hash and 0x0FFFFFFF) or 0x10000000
     }

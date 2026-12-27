@@ -255,4 +255,47 @@ class PlaybackStatusPolicyTest {
         assertFalse(disabled.shouldPoll)
         assertFalse(disabled.shouldShow)
     }
+
+    @Test
+    fun shouldShowReturnToLiveForVod_onlyForLiveInProgressVodOnLiveChannel() {
+        assertTrue(
+            PlaybackStatusPolicy.shouldShowReturnToLiveForVod(
+                isVodMode = true,
+                videoIsLive = true,
+                channelIsLive = true
+            )
+        )
+        // Offline channel with stale videoIsLive=true -> MUST be hidden
+        assertFalse(
+            PlaybackStatusPolicy.shouldShowReturnToLiveForVod(
+                isVodMode = true,
+                videoIsLive = true,
+                channelIsLive = false
+            )
+        )
+        // Finished past VOD on a live channel -> MUST be hidden
+        assertFalse(
+            PlaybackStatusPolicy.shouldShowReturnToLiveForVod(
+                isVodMode = true,
+                videoIsLive = false,
+                channelIsLive = true
+            )
+        )
+        // Finished VOD on offline channel -> MUST be hidden
+        assertFalse(
+            PlaybackStatusPolicy.shouldShowReturnToLiveForVod(
+                isVodMode = true,
+                videoIsLive = false,
+                channelIsLive = false
+            )
+        )
+        // Clip mode -> MUST be hidden
+        assertFalse(
+            PlaybackStatusPolicy.shouldShowReturnToLiveForVod(
+                isVodMode = false,
+                videoIsLive = true,
+                channelIsLive = true
+            )
+        )
+    }
 }
